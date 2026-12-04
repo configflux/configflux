@@ -14,8 +14,8 @@ pub(crate) enum ConditionExpr {
     And(Box<ConditionExpr>, Box<ConditionExpr>),
     Or(Box<ConditionExpr>, Box<ConditionExpr>),
     /// Cardinality operator `any_of(e1, …, eN)` — OR-reduction over its
-    /// children (ADR-0006 §4). Children are held in source order; parsing is
-    /// added by configflux-ccs.3 and BDD lowering by configflux-ccs.4-6.
+    /// children (ADR-0006 §4). Children are held in source order; parsing and
+    /// BDD lowering were added after the AST shape.
     AnyOf(Vec<ConditionExpr>),
     /// Cardinality operator `all_of(e1, …, eN)` — AND-reduction over its
     /// children (ADR-0006 §4). Children are held in source order.
@@ -26,7 +26,7 @@ pub(crate) enum ConditionExpr {
     ExactlyOneOf(Vec<ConditionExpr>),
     /// Facet-to-facet comparison `a == b` / `a != b`, where the right-hand
     /// side is an UNQUOTED identifier naming another declared facet or binding
-    /// (configflux-secb.2, ADR-0057 §D5 — an amendment to ADR-0006's grammar).
+    /// (ADR-0057 §D5 — an amendment to ADR-0006's grammar).
     ///
     /// `a == b` holds iff both sides are bound to the same value. It is NOT a
     /// merge: the two facets stay independently bindable, and only this
@@ -229,7 +229,7 @@ impl AstParser<'_> {
                 value,
             })));
         }
-        // configflux-secb.2 / ADR-0057 §D5: an UNQUOTED identifier names
+        // ADR-0057 §D5: an UNQUOTED identifier names
         // another facet or binding, and the predicate becomes a facet-to-facet
         // comparison. Whether the name is actually declared is not a parsing
         // question — `link_verify::validate_constraints` decides it, so the

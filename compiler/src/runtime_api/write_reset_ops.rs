@@ -133,9 +133,12 @@ pub fn set_parameter(request: SetParameterRequest) -> SetParameterResult {
         return set_parameter_failed(model_hash, resolve_hash, scope, path, vec![diagnostic]);
     }
 
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, operation_now_unix_ms) {
-        return set_parameter_failed(model_hash, resolve_hash, scope, path, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, operation_now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return set_parameter_failed(model_hash, resolve_hash, scope, path, vec![diagnostic]);
+        }
+    };
 
     let validated = match validate_runtime_write(
         &snapshot,
@@ -157,7 +160,7 @@ pub fn set_parameter(request: SetParameterRequest) -> SetParameterResult {
     let previous_effective_value =
         effective_parameter_value(&snapshot, &scope_root, &request.path, &baseline_parameter.value);
     let requested_value = request.value;
-    // Operator identity/justification for this write (configflux-irid). When the
+    // Operator identity/justification for this write. When the
     // caller omits `actor`, fall back to the default dirty actor so the emitted
     // events and audit entry keep their prior identity. `reason` is sanitized by
     // `apply_dirty_write`; sanitize the event/audit copy the same way so an empty
@@ -261,6 +264,7 @@ pub fn set_parameter(request: SetParameterRequest) -> SetParameterResult {
         scope,
         path: request.path,
         runtime_snapshot: Some(snapshot),
+        applied_resets,
         parameter: Some(parameter),
         unsat_core: None,
         error_count: diagnostics.error_count,
@@ -350,15 +354,18 @@ pub fn set_parameters_atomically(
             vec![diagnostic],
         );
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return set_parameters_atomically_failed(
-            model_hash,
-            resolve_hash,
-            scope,
-            Vec::new(),
-            vec![diagnostic],
-        );
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return set_parameters_atomically_failed(
+                model_hash,
+                resolve_hash,
+                scope,
+                Vec::new(),
+                vec![diagnostic],
+            );
+        }
+    };
 
     let identity_before = match compute_configuration_identity(&snapshot) {
         Ok(identity) => identity,
@@ -376,9 +383,9 @@ pub fn set_parameters_atomically(
         request.expected_working_configuration_id.as_deref()
     {
         // Ahead of the comparison and behind nothing — the same placement as the
-        // commit gate (configflux-11wx), and like it holding a PRESENT field to
+        // commit gate, and like it holding a PRESENT field to
         // the gate exactly as sent rather than trimming a blank into an absence
-        // or a padded digest into a match (configflux-8gah). This operation
+        // or a padded digest into a match. This operation
         // answers both faults with one code, so the message is what tells a
         // malformed value apart from a working configuration that genuinely moved.
         if !is_sha256_hex(expected_working_configuration_id) {
@@ -546,6 +553,7 @@ pub fn set_parameters_atomically(
         resolve_hash,
         scope,
         runtime_snapshot: Some(snapshot),
+        applied_resets,
         applied_count,
         rejected_paths: Vec::new(),
         dirty_generation_max,
@@ -598,15 +606,9 @@ pub fn list_dirty_parameters(request: ListDirtyParametersRequest) -> ListDirtyPa
             vec![diagnostic],
         );
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return list_dirty_parameters_failed(
-            model_hash,
-            resolve_hash,
-            scope,
-            scope_root,
-            vec![diagnostic],
-        );
-    }
+    // A read returns no snapshot, so it applies no due reset (ADR-0066 D2): it
+    // reports the expiry, and the caller's next call that applies resets
+    // reverts the write.
 
     let normalized_scope_root = match normalize_scope_root(&request.scope_root) {
         Some(scope_root) => scope_root,
@@ -656,6 +658,15 @@ pub fn list_dirty_parameters(request: ListDirtyParametersRequest) -> ListDirtyPa
         .collect();
     dirty_paths.sort();
     dirty_paths.dedup();
+    let mut expired_paths: Vec<String> = snapshot
+        .dirty_metadata
+        .get(&normalized_scope_root)
+        .into_iter()
+        .flatten()
+        .filter(|(_, metadata)| dirty_entry_expired(metadata, now_unix_ms))
+        .map(|(path, _)| canonical_runtime_path(&normalized_scope_root, path))
+        .collect();
+    expired_paths.sort();
 
     let diagnostics = DiagnosticsReport {
         schema_version: PRODUCT_SCHEMA_VERSION,
@@ -672,6 +683,7 @@ pub fn list_dirty_parameters(request: ListDirtyParametersRequest) -> ListDirtyPa
         scope_root: normalized_scope_root,
         dirty_count: dirty_paths.len() as u32,
         dirty_paths,
+        expired_paths,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -708,9 +720,7 @@ pub fn get_dirty_metadata(request: GetDirtyMetadataRequest) -> GetDirtyMetadataR
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return get_dirty_metadata_failed(model_hash, resolve_hash, scope, path, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return get_dirty_metadata_failed(model_hash, resolve_hash, scope, path, vec![diagnostic]);
-    }
+    // No reset pass: a read reports the expiry instead (ADR-0066 D2).
 
     let resolved = match resolve_runtime_path(&snapshot, &request.path, "request.path") {
         Ok(value) => value,
@@ -724,6 +734,9 @@ pub fn get_dirty_metadata(request: GetDirtyMetadataRequest) -> GetDirtyMetadataR
         .and_then(|entries| entries.get(&resolved.path))
         .cloned();
     let dirty = metadata.is_some();
+    let expired = metadata
+        .as_ref()
+        .is_some_and(|entry| dirty_entry_expired(entry, now_unix_ms));
 
     let diagnostics = DiagnosticsReport {
         schema_version: PRODUCT_SCHEMA_VERSION,
@@ -739,6 +752,7 @@ pub fn get_dirty_metadata(request: GetDirtyMetadataRequest) -> GetDirtyMetadataR
         scope,
         path: resolved.canonical_path,
         dirty,
+        expired,
         scope_root: Some(resolved.scope_root),
         metadata,
         error_count: diagnostics.error_count,
@@ -774,9 +788,12 @@ pub fn set_auto_reset_policy(request: SetAutoResetPolicyRequest) -> SetAutoReset
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return set_auto_reset_policy_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return set_auto_reset_policy_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return set_auto_reset_policy_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
 
     let mut policy = request.auto_reset_policy;
     if policy.default_timeout_ms == 0 {
@@ -817,6 +834,7 @@ pub fn set_auto_reset_policy(request: SetAutoResetPolicyRequest) -> SetAutoReset
         resolve_hash,
         scope,
         runtime_snapshot: Some(snapshot),
+        applied_resets,
         auto_reset_policy: Some(policy),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,

@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-ok46: fail-closed assertion at the resolve-time metadata sink.
+//! Fail-closed assertion at the resolve-time metadata sink.
 //!
-//! `configflux-qofj` closed the TOML route to the silent safety-default sink in
+//! An earlier fix closed the TOML route to the silent safety-default sink in
 //! `resolver.rs` (safety=QM / lifecycle=Runtime / access=Technician via
 //! `unwrap_or`). The JSON ingest path (`add_chunk_json_with_source` /
 //! `add_chunk_auto`) shares that sink and is intentionally unguarded: ADR-0027
@@ -92,7 +92,7 @@ fn sil_rated_definition() -> HashMap<String, Parameter> {
     definitions
 }
 
-/// configflux-y11i: a TWO-LEVEL definition chain that CUE export never emits but
+/// A TWO-LEVEL definition chain that CUE export never emits but
 /// is structurally valid in hand-crafted JSON:
 ///   grandparent definition declares safety=sil3 (+ lifecycle/access);
 ///   intermediate definition {inherits: grandparent} OMITS all three;
@@ -270,9 +270,9 @@ fn resolve_non_inheriting_param_keeps_defaults_when_fields_missing() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-y11i: transitive (multi-level) definition-chain hardening.
+// Transitive (multi-level) definition-chain hardening.
 //
-// ok46 closed the one-level case (child param vs IMMEDIATE parent definition).
+// The one-level case (child param vs IMMEDIATE parent definition) is closed.
 // These tests pin the transitive case: the child's immediate parent is itself
 // an intermediate definition whose own `inherits` points at a grandparent that
 // declares the metadata. Walking the definition->definition chain must surface

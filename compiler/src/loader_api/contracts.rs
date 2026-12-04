@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// configflux-y2ai: the resolve-hash pre-image and the selection-state pre-image
+// The resolve-hash pre-image and the selection-state pre-image
 // live in the leaf `crate::resolve_hash` module, which `runtime_api` imports
 // too, so the loader's emission and the runtime's recomputation cannot drift
 // apart. `SelectionStateCanonical` is also the whole pre-image of
@@ -10,7 +10,7 @@
 use crate::resolve_hash::SelectionStateCanonical;
 
 /// Re-exported so the public path `compiler::loader_api::RESOLVE_HASH_SELECTION_FIELDS`
-/// is unchanged by the configflux-y2ai consolidation. The const itself belongs
+/// is unchanged by the resolve-hash consolidation. The const itself belongs
 /// beside the pre-image it describes; see `crate::resolve_hash`.
 pub use crate::resolve_hash::RESOLVE_HASH_SELECTION_FIELDS;
 
@@ -44,7 +44,7 @@ pub const E_SELECTION_UNSATISFIABLE: &str = "E_SELECTION_UNSATISFIABLE";
 /// registry: cause = selection could not reach a usable solver model: the package's solver-model reference is empty, the artifact will not load, or it carries no symbol table; remedy = recompile the model so a complete solver model is emitted beside the package, and keep the two together whenever the package is copied or moved
 pub const E_SELECTION_SOLVER_MODEL_UNAVAILABLE: &str = "E_SELECTION_SOLVER_MODEL_UNAVAILABLE";
 // The selection surface's internal-fault family (ADR-0030), with exactly three
-// meanings as narrowed by Amendment 2 (configflux-eclx): a solver-owned
+// meanings as narrowed by Amendment 2: a solver-owned
 // `options`/`select`/`set-parameter` query that faults internally (D4), a
 // conflict the solver reports without a labeled core (ADR-0031 D3), and a
 // `.ccm` that cannot hold a value the model sources DECLARE for a closed facet
@@ -57,6 +57,8 @@ pub const E_SELECTION_SOLVER_MODEL_UNAVAILABLE: &str = "E_SELECTION_SOLVER_MODEL
 // what the total BDD refuses. That case is now `E_SELECTION_CONFLICT`.
 /// registry: cause = one of exactly three internal faults, none of them a usage error: the solver faulted while adjudicating the request, it reported a conflict without producing the minimal conflicting set, or the compiled model does not carry a value the model sources declare for a closed facet, which the message names; remedy = re-run with the same inputs to confirm. The third case is a stale compiled model and is fixed by recompiling; the other two are defects, to be reported with the model package and the exact sequence of selections
 pub const E_SELECTION_ENGINE_DIVERGENCE: &str = "E_SELECTION_ENGINE_DIVERGENCE";
+/// registry: cause = the solver stopped at its fixed search budget before reaching a verdict for this request; remedy = narrow the request by selecting more facets first, or report the model, since the budget is a product constant.
+pub const E_SELECTION_SOLVER_BUDGET_EXHAUSTED: &str = "E_SELECTION_SOLVER_BUDGET_EXHAUSTED";
 /// registry: cause = the scope selector could not be parsed, or names a form the resolver does not recognize; remedy = use a supported selector such as component:<id>, platform:<id>, platform:all, or all
 pub const E_RESOLVE_SCOPE_INVALID: &str = "E_RESOLVE_SCOPE_INVALID";
 /// registry: cause = the model could not be loaded for resolution, a declared constraint carries an expression the resolver cannot parse, or the package declares a symbol that violates the authored-symbol rule, so resolution fails closed rather than skipping the rule; remedy = recompile the model with the current toolchain, and correct any constraint expression the diagnostic names
@@ -399,13 +401,13 @@ pub struct ResolveResult {
     // A device carries a `.ccm` and a `resolve.result.json`, never the chunk
     // set, so this envelope is the ONLY channel by which closed-ness reaches
     // the runtime — where it lets an explain/rejection core that mentions a
-    // closed facet only negatively still name the constraint it breaks
-    // (configflux-pt6v, configflux-tkwt). Declared immediately AFTER the two
+    // closed facet only negatively still name the constraint it breaks.
+    // Declared immediately AFTER the two
     // resolve-time provenance maps (`defaulted_choices` and, since ADR-0057 §D6,
     // `implied_choices`) and deliberately not between them: it is not one of
     // them. ADR-0060's own text called it a third "resolve-time provenance
     // field" in its migration list while arguing the opposite everywhere else;
-    // the paragraph below is the operative reading (configflux-secb.3).
+    // the paragraph below is the operative reading.
     // Skip-if-empty keeps every facet-free model's envelope byte-identical.
     //
     // NOT a lineage field, and it MUST NOT be folded into
@@ -464,7 +466,7 @@ pub struct ExportResolvedResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics_ref: Option<String>,
     pub diagnostics: DiagnosticsReport,
-    /// Tool-identity stamp (ADR-0044 D1 / `configflux-pq2w.1`). This is an
+    /// Tool-identity stamp (ADR-0044 D1). This is an
     /// ENVELOPE-ONLY builder (no output dir → no sidecar file), so identity
     /// rides this additive optional field instead. Never enters `resolve_hash`
     /// (computed over `SelectionState`/resolved output, not this envelope), so
@@ -587,7 +589,7 @@ pub struct ExportSoftwareBomResult {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub diagnostics_ref: Option<String>,
     pub diagnostics: DiagnosticsReport,
-    /// Tool-identity stamp (ADR-0044 D1 / `configflux-pq2w.1`). Envelope-only
+    /// Tool-identity stamp (ADR-0044 D1). Envelope-only
     /// builder (no output dir → no sidecar file); identity rides this additive
     /// optional field. The hashed SBOM `generator`/`generated_at` stay frozen
     /// (D1.5) — this field lives on the RESULT envelope, NOT inside
@@ -717,16 +719,16 @@ struct SelectionConstraintModel {
     //     in every resolved configuration.
     //
     // Conflating them is the defect ADR-0054 exists to end: it is what let a
-    // branch selector prune an option model-wide (configflux-9xxq) and what let
+    // branch selector prune an option model-wide and what let
     // a policy written as a phantom component be enforced on two of the three
-    // public surfaces and ignored on the third (configflux-4sjk). A constraint
+    // public surfaces and ignored on the third. A constraint
     // also carries an ID, which a selector has no notion of and which
     // `cfx explain` needs to name a violated policy.
     //
     // Deliberately, a constraint does NOT widen `facet_domains`: a policy
     // asserts over a domain, it never creates one. `link_verify::
     // validate_constraints` enforces every facet named here is DECLARED, not
-    // merely condition-inferred — ADR-0054 §5.2 amendment, configflux-6j91.
+    // merely condition-inferred — ADR-0054 §5.2 amendment.
     constraints: Vec<SelectionConstraint>,
 }
 
@@ -739,7 +741,7 @@ struct SelectionConstraintModel {
 /// violation, not enough to REPORT one. Carrying the text and the source id
 /// here is what lets a rejected `apply_selection` render exactly the ADR-0054
 /// §6 diagnostic `resolve` renders, instead of a second, vaguer message for
-/// the same policy (configflux-narb).
+/// the same policy.
 #[derive(Debug, Clone)]
 struct SelectionConstraint {
     /// The authored constraint id — what `cfx explain` and the §6 diagnostic
@@ -763,7 +765,7 @@ struct SelectionConstraint {
 /// what `constraints` passes through verbatim per ADR-0054 §1). But ADR-0054
 /// §6's rejection diagnostic specifies `source_id` = "the chunk that declared
 /// the constraint", so the loader records it beside the config rather than
-/// inside it (configflux-emmg).
+/// inside it.
 ///
 /// The map is filled on the chunk walk `load_resolve_model` ALREADY performs,
 /// from the `IrChunkRef.source_id` that loop ALREADY holds — no second pass
@@ -808,7 +810,7 @@ pub struct ModelHandle {
     pub index_ref: String,
     pub chunk_set_ref: String,
     /// Path to the sibling `.ccm` artifact directory emitted alongside the
-    /// CMP package (configflux-9hi2). Downstream callers (`solver::Session::
+    /// CMP package. Downstream callers (`solver::Session::
     /// load_ccm`, ADR-0017 §2) locate and load the v2 multi-part `.ccm` here.
     /// Resolved as `<cmp_manifest_dir>/ccm`. Defaults to empty for handles
     /// produced before this field existed; consumers treat empty as

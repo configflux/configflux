@@ -2,7 +2,12 @@
 
 Status: frozen
 Date: 2026-02-14
-Depends on: `docs/runtime-v2-contract.md`, `docs/runtime-v2-hash-delta-protocol.md`
+Depends on: [`docs/runtime-v2-contract.md`](runtime-v2-contract.md), [`docs/runtime-v2-hash-delta-protocol.md`](runtime-v2-hash-delta-protocol.md)
+
+This document is the transport contract. The runtime ships the transport
+abstraction of section 2 and its in-process types; no concrete MQTT client is
+part of the current distribution. A reference implementation and its conformance
+harness are planned, with no version promised.
 
 ## 1. Scope
 
@@ -122,7 +127,7 @@ Conflict behavior:
 
 ## 9. Security Binding
 
-1. Transport sessions use TLS per `docs/runtime-v2-security-envelope.md`.
+1. Transport sessions use TLS per [`docs/runtime-v2-security-envelope.md`](runtime-v2-security-envelope.md).
 2. Auth identity metadata is attached to transport session context.
 3. Secret-bearing fields are never emitted in diagnostics or plain logs.
 

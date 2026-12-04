@@ -1,6 +1,6 @@
 # Bazel build for vendored CUDD 3.0.0 (BSD-3-Clause).
 #
-# Per ADR-0004 §3 second-pass amendment (2026-05-09, configflux-7hn2),
+# Per ADR-0004 §3 second-pass amendment (2026-05-09),
 # CUDD is consumed in-tree as a hand-authored cc_library — no autotools,
 # no rules_foreign_cc, no http_archive, no network or build-time fetches.
 # The upstream `cplusplus/` and `nanotrav/` directories are excluded

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-p0jz.1 / ADR-0058 §D1-§D3: `compile-object` turns ONE unit into a
+//! ADR-0058 §D1-§D3: `compile-object` turns ONE unit into a
 //! content-addressed object directory — the unit's chunk IR files exactly as
 //! the package stores them, plus a header that merges the unit's interface and
 //! records the hashes of the interface objects it was compiled against.
@@ -397,6 +397,7 @@ fn t6_object_chunk_files_are_byte_identical_to_the_packages() {
         ],
         output_dir: Some(cmp_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -449,6 +450,7 @@ fn t6b_the_packages_chunk_files_are_a_function_of_the_model_not_of_the_run() {
             source_manifest: sources(),
             output_dir: Some(dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });

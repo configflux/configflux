@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx explain` golden/JSON-passthrough/exit-code/
-# determinism validation (configflux-2awb.3 / CFX-2, ADR-0042 §3 + ADR-0031).
+# determinism validation (CFX-2, ADR-0042 §3 + ADR-0031).
 # Resolves the real product binaries and the committed cross-facet
 # `s_labeled_mus` scenario fixtures from runfiles, then hands them to the Python
 # driver, which does the byte-identical comparison against the interpreter

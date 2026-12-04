@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx resolve` differential/determinism/exit-code/golden
-# validation (configflux-2awb.2 / CFX-1, ADR-0042 §5). Resolves the real product
+# validation (CFX-1, ADR-0042 §5). Resolves the real product
 # binaries and scenario fixtures from runfiles, then hands them to the Python
 # driver, which does the byte-identical comparison against the interpreter
 # envelope path. Mirrors the runfiles-resolution pattern of the examples/ e2e

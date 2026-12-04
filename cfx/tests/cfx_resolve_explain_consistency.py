@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # Consistency check: `cfx resolve` and `cfx explain` must AGREE on satisfiability
-# for identical input (configflux-sc69). The regression this pins is the
+# for identical input. The regression this pins is the
 # scope=all resolve-context path: at scope=all a selection of
 # cooling_brand+cooling_model+pump_type (region omitted) makes the S1 `eu_label`
 # component's `region == 'eu'` condition unevaluable, so `cfx resolve` reports the
@@ -19,21 +19,21 @@
 # satisfiable. `--format json` emits the existing `ResolveResult` schema (the
 # resolve failure envelope), and repeated runs are byte-identical.
 #
-# The same agreement is asserted one level up, on the REMEDIATION PATH
-# (configflux-0qk2): the "run: cfx explain ..." command `cfx resolve` prints on a
+# The same agreement is asserted one level up, on the REMEDIATION PATH:
+# the "run: cfx explain ..." command `cfx resolve` prints on a
 # rejection must reproduce the selection it just refused. When part of that
 # selection arrives via `--selection-file`, a hint rebuilt from the `--select`
 # flags alone describes a different selection, so the two verbs contradict each
 # other through the pointer even though each is individually correct.
 #
 # The same agreement is asserted a third time on SOLVER-INFERRED BINDING
-# (configflux-secb.3, ADR-0057 §D6). A selection that FORCES a second facet is
+# (ADR-0057 §D6). A selection that FORCES a second facet is
 # satisfiable, and both verbs have to say so — which explain can only do if its
 # resolve-context check runs through the `session_compose` seam that performs
 # the inference. See `check_implied_agreement`.
 #
-# Wherever inference fires, that agreement is asserted across all THREE verbs
-# (configflux-cvey). `cfx options` never runs the §D6 fixpoint: it asks the
+# Wherever inference fires, that agreement is asserted across all THREE verbs.
+# `cfx options` never runs the §D6 fixpoint: it asks the
 # solver session for each facet's still-valid set. So `options` and `resolve`
 # agreeing about a forced facet is two independent computations over one model
 # landing on the same answer, and only a check that drives both can say they
@@ -43,7 +43,7 @@
 # defects a user meets: a listing narrowed to a value resolve will not bind, or
 # a guided walk still asking a question resolve has already answered.
 #
-# And a fourth time on the LOWERED CONJUNCTS (configflux-secb.5, ADR-0057 §D4).
+# And a fourth time on the LOWERED CONJUNCTS (ADR-0057 §D4).
 # A binding's `derive` table and a requirement's `accepts` list are not authored
 # constraints; they become root conjuncts through a lowering, and each of the
 # three surfaces reads that lowering separately — the emitter for the `.ccm`
@@ -74,7 +74,7 @@ SAT_SELECTS = UNSAT_SELECTS + [("region", "eu")]
 # The tag the S1 `eu_label` condition references and this selection leaves unbound.
 UNBOUND_TAG = "region"
 
-# configflux-0qk2. Each case splits a rejected selection across the two input
+# Each case splits a rejected selection across the two input
 # channels — part in the --selection-file, part in --select flags — so a hint
 # rebuilt from the flags alone NECESSARILY describes a different selection. The
 # two cases cover the two ways that goes wrong, and `expect` is the token the
@@ -111,7 +111,7 @@ HINT_CASES = (
         "expect": "immutable",
     },
     {
-        # configflux-zz2g. The hero rejection again, reached through paths that
+        # The hero rejection again, reached through paths that
         # carry shell metacharacters -- a space and a single quote in both the
         # model directory and the selection file's. The hint is a command the
         # user is told to PASTE; unquoted, a shell re-splits these paths and the
@@ -128,8 +128,8 @@ HINT_CASES = (
         "subdir": "selection dir 'x' with spaces",
     },
     {
-        # configflux-egyj. The S1 rejection again, this time through the term
-        # zz2g deliberately left raw. A `--select` pair is not a path, but that
+        # The S1 rejection again, this time through the term the path-quoting
+        # fix deliberately left raw. A `--select` pair is not a path, but that
         # is not what made the paths dangerous -- a space was. Facet ids and
         # option ids are plain strings on every input this rejection reads (the
         # model's `values` list, and this selection file's context tags), so the
@@ -156,7 +156,7 @@ HINT_CASES = (
     },
 )
 
-# configflux-secb.3. The `s_facet_equality` pack declares two closed facets over
+# The `s_facet_equality` pack declares two closed facets over
 # {c1, c2}, both defaulting to c1, tied by `groups_equal`:
 # `sorter_container == line_container`. Choosing the NON-default value for one
 # leaves the other exactly one valid option, so the constraints decide it.
@@ -165,7 +165,7 @@ IMPLIED_EXPECTED = {"sorter_container": "c2"}
 # The constraint explain used to blame when it resolved without the implication.
 IMPLIED_CONSTRAINT = "groups_equal"
 
-# configflux-cvey. The shape ADR-0057 §D6 names in its OWN context section
+# The shape ADR-0057 §D6 names in its OWN context section
 # ("For factory A it is container 1"): the `s_requires_accepts` pack's `derive`
 # table maps the site to the container, so `--select site=factory_b` alone
 # decides `line_container`. `mode` follows from THAT — the edge service is the
@@ -185,7 +185,7 @@ DERIVED_EXPECTED = {"line_container": "c2", "mode": "y"}
 DERIVED_CONTROL_SELECTS = [("site", "factory_a")]
 DERIVED_CONTROL_EXPECTED = {"line_container": "c1"}
 
-# configflux-rzyd. The SAME `s_requires_accepts` pack at the two selections that
+# The SAME `s_requires_accepts` pack at the two selections that
 # separate "impossible" from "not said enough yet" — the pair `cfx resolve` used
 # to collapse into one exit code, in the direction that hid the cause.
 #
@@ -249,7 +249,7 @@ def compile_scenario(compiler, defs, components, out_dir):
 
 def compile_sources(compiler, sources, out_dir):
     """As `compile_scenario`, for a pack of more than two chunks. The
-    configflux-secb.5 fixture is three authoring units (ADR-0057 §D1)."""
+    requires/accepts fixture is three authoring units (ADR-0057 §D1)."""
     os.makedirs(out_dir, exist_ok=True)
     cmd = [compiler, "compile"]
     for source in sources:
@@ -371,7 +371,7 @@ def implied_from_stdout(stdout):
 
 
 def check_inference_agreement(cfx, manifest, work, label, selects, expected):
-    """configflux-cvey: all THREE verbs must agree on every input where
+    """All THREE verbs must agree on every input where
     inference fires — the claim the cases above only ever make about two of them.
 
     `cfx explain` reaches the same verdict as `cfx resolve` because its
@@ -475,7 +475,7 @@ def check_inference_agreement(cfx, manifest, work, label, selects, expected):
 
 
 def check_implied_agreement(cfx, manifest, work):
-    """configflux-secb.3: the two verbs must agree about a binding the
+    """The two verbs must agree about a binding the
     CONSTRAINTS force, not just about one the user typed.
 
     `cfx resolve` binds `sorter_container` by inference and succeeds. `cfx
@@ -488,7 +488,7 @@ def check_implied_agreement(cfx, manifest, work):
     here — and it is reachable in both directions, so neither verb may be
     trusted to speak for the other.
 
-    configflux-cvey brings `cfx options` in through the shared check, so the
+    `cfx options` comes in through the shared check, so the
     agreement this case asserts covers all three verbs rather than two. What
     stays here is the part specific to THIS fixture: the constraint explain
     blamed while it resolved without the implication."""
@@ -504,7 +504,7 @@ def check_implied_agreement(cfx, manifest, work):
         )
 
 
-# configflux-bmjt. The SAME `s_facet_equality` pack, with the deciding value
+# The SAME `s_facet_equality` pack, with the deciding value
 # delivered as an immutable CONTEXT TAG rather than a `--select` flag. A tag is
 # part of the deployment environment — ADR-0057 §D6 ranks it directly below an
 # explicit choice, it does not make it invisible — so all THREE verbs have to
@@ -520,7 +520,7 @@ TAG_SURVIVING = "c2"
 TAG_IMPLIED_LINE = "implied: sorter_container=c2"
 
 
-# configflux-secb.5. Each case is a selection the model's LOWERED conjuncts
+# Each case is a selection the model's LOWERED conjuncts
 # forbid, paired with the attribution id both verbs must blame it on.
 LOWERED_CASES = [
     (
@@ -540,7 +540,7 @@ LOWERED_SAT_SELECTS = [("site", "factory_a")]
 
 
 def check_lowered_agreement(cfx, manifest, work):
-    """configflux-secb.5: the two verbs must agree about a rule NOBODY WROTE.
+    """The two verbs must agree about a rule NOBODY WROTE.
 
     A `derive` table and an `accepts` list are authoring constructs that lower
     to root conjuncts (ADR-0057 §D4). `cfx resolve` evaluates them off the
@@ -609,7 +609,7 @@ def check_lowered_agreement(cfx, manifest, work):
 
 
 def check_derived_binding_verdicts(cfx, manifest, work):
-    """configflux-rzyd: an unsatisfiable selection is exit 3 even when the
+    """An unsatisfiable selection is exit 3 even when the
     contradiction leaves a DERIVED binding with no value, and a merely
     underspecified one is still exit 2.
 
@@ -626,7 +626,7 @@ def check_derived_binding_verdicts(cfx, manifest, work):
     cases and is the reason for neither."""
     print("[cfx-consistency] derived/unsat: an impossible selection is exit 3, not a usage error")
 
-    out_dir = os.path.join(work, "rzyd_unsat_out")
+    out_dir = os.path.join(work, "derived_unsat_out")
     resolve = cfx_resolve(cfx, manifest, UNSAT_DERIVED_SELECTS, out_dir)
     if resolve.returncode != EXIT_UNSAT:
         fail(
@@ -656,7 +656,7 @@ def check_derived_binding_verdicts(cfx, manifest, work):
 
     print("[cfx-consistency] derived/underspecified: a merely unbound binding stays exit 2")
 
-    out_dir = os.path.join(work, "rzyd_unbound_out")
+    out_dir = os.path.join(work, "derived_unbound_out")
     resolve = cfx_resolve(cfx, manifest, UNDERSPECIFIED_SELECTS, out_dir)
     if resolve.returncode != EXIT_USAGE:
         fail(
@@ -673,7 +673,7 @@ def check_derived_binding_verdicts(cfx, manifest, work):
 
 
 def check_tag_bound_agreement(cfx, manifest, work):
-    """configflux-bmjt: the three verbs must agree about a facet a CONTEXT TAG
+    """The three verbs must agree about a facet a CONTEXT TAG
     decides, not only about one a `--select` flag decides.
 
     `session_compose` builds a solver session per verb, and only the ADR-0057
@@ -826,7 +826,7 @@ def write_selection_file(path, case):
 def suggested_command(stderr):
     """The `run: ...` suffix of the unsat guidance line, VERBATIM.
 
-    Deliberately not split here (configflux-zz2g). The line is a command the
+    Deliberately not split here. The line is a command the
     user is told to paste, so the only parse that means anything is the one a
     POSIX shell performs; splitting on whitespace would make a path with a
     space look fine to the test and broken to the user."""
@@ -840,7 +840,7 @@ def suggested_command(stderr):
 
 
 def check_hint_reproduces_selection(cfx, manifests, work, case):
-    """configflux-0qk2: resolve's "run: cfx explain ..." pointer must reproduce
+    """Resolve's "run: cfx explain ..." pointer must reproduce
     the selection it just refused.
 
     This is the resolve/explain agreement the checks above assert, at the level
@@ -850,25 +850,25 @@ def check_hint_reproduces_selection(cfx, manifests, work, case):
     stderr and run verbatim, so any hint that reproduces the refused selection
     passes, whichever way it encodes it.
 
-    configflux-zz2g sharpens "verbatim": the line is parsed the way a POSIX
+    The path-quoting fix sharpens "verbatim": the line is parsed the way a POSIX
     shell parses it and executed BY one, so a hint that only works because the
     test rebuilt its argv by hand no longer passes.
 
-    configflux-egyj widens it from the paths to EVERY term the hint
+    The pair-quoting fix widens it from the paths to EVERY term the hint
     interpolates: a `--select` pair has to survive that parse as one argument
     too, or the pasted command reaches `cfx explain` as a malformed pair plus a
     positional the verb does not take."""
     label = case["label"]
     print(f"[cfx-consistency] hint {label}: suggested command must explain the same selection")
 
-    # configflux-zz2g: a case may ask for a working directory whose name carries
+    # A case may ask for a working directory whose name carries
     # shell metacharacters, so the paths the hint interpolates are ones a shell
     # would re-split.
     work_dir = os.path.join(work, case["subdir"]) if case.get("subdir") else work
     os.makedirs(work_dir, exist_ok=True)
     manifest = manifests[case["model"]]
     # Keyed on the CASE, not on the model: two cases may drive the same pack
-    # (configflux-egyj added a second S1 one), and a name keyed on the model
+    # (the pair-quoting fix added a second S1 one), and a name keyed on the model
     # would have them overwrite each other's selection file.
     slug = label.replace("/", "_").replace("-", "_")
     sel_path = os.path.join(work_dir, f"hint_{slug}_selection.json")
@@ -909,20 +909,20 @@ def check_hint_reproduces_selection(cfx, manifests, work, case):
     except ValueError as exc:
         # An unbalanced quote. A line a shell cannot even parse is the worst
         # form of the same defect, and it must read as a verdict rather than as
-        # a traceback from the harness (configflux-egyj).
+        # a traceback from the harness.
         fail(
             f"hint {label}: a POSIX shell cannot parse the printed hint at all ({exc}) -- "
             f"an interpolated term left it unbalanced.\nprinted: {printed}"
         )
     if not argv or argv[0] != "cfx":
         fail(f"hint {label}: guidance line must suggest a cfx command; got {printed!r}")
-    # configflux-zz2g: every path the hint names has to survive that parse as
+    # Every path the hint names has to survive that parse as
     # ONE argument. Unquoted, a directory with a space in it becomes two argv
     # entries and the pasted command addresses files that do not exist -- and
     # the reason line above it has already refused the user's selection, so this
     # pointer is the only thing between them and the explanation.
     #
-    # configflux-egyj: and so does every `--select` pair. The pair is ONE
+    # And so does every `--select` pair. The pair is ONE
     # argument by contract -- cfx splits it on the first `=` itself -- so a
     # space anywhere in the facet id or the option id hands `cfx explain` a
     # malformed pair followed by a positional it does not accept. Checked here
@@ -1030,7 +1030,7 @@ def main():
             env_path("HERO_COMPONENTS"),
             os.path.join(workroot, "hero_cmp"),
         ),
-        # configflux-zz2g: the same hero pack, compiled into a directory whose
+        # The same hero pack, compiled into a directory whose
         # name carries a space and a single quote, so `--model` in the printed
         # hint is a path a shell would re-split. Compiled rather than copied
         # from the entry above: the manifest is what cfx is handed, and copying

@@ -36,7 +36,7 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -44,7 +44,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;

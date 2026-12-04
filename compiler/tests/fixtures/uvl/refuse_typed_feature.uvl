@@ -1,0 +1,4 @@
+features
+    r
+        optional
+            Integer size

@@ -1,13 +1,13 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Multi-part v2 CCM wire-format emission — configflux-vmlb, per
+//! Multi-part v2 CCM wire-format emission, per
 //! ADR-0012 §4 and ADR-0005 Amendment 1 §11–§16.
 //!
 //! This module owns the top-level `<out>/ccm/` layout: it runs the
 //! partitioner from `super::partitioner`, emits one sibling
 //! `partition-NNNN/` subdirectory per cluster (plus an optional
-//! `partition-bridge/`), writes the top-level `ccm.manifest.json` /
-//! `ccm.symbols.json` / `partition-manifest.json`, and computes the
+//! `partition-bridge/`), then hands the partition hashes to
+//! `super::top_level`, which writes the top-level files and computes the
 //! ADR-0012 §5 top-level `ccm_hash` chain.
 //!
 //! The v2 layout is **always multi-part**, even for single-partition
@@ -16,28 +16,26 @@
 //!
 //! Determinism: same `(ConditionModel, heuristic, construction,
 //! cluster_size)` produces bit-identical output bytes on disk. The
-//! partitioner is deterministic (configflux-0qo3); per-partition
+//! partitioner is deterministic; per-partition
 //! emission reuses the v1 byte-stable hash recipe (ADR-0005 §5) with
 //! the v2 domain tag; the top-level hash chains over per-partition
 //! hashes in emission order.
 
 use super::partitioner::{partition, BridgeSpec, ClusterSpec};
 use super::timings::{stage, StageTimings};
+use super::top_level::{serialize_top_level, union_symbols, write_file, TopLevelInput};
 use super::var_order::{compute_variable_order, VarOrderHeuristic};
 use super::{
-    algorithm_params_pub, build_bdd_bin_via_construction, json_line, node_count_of,
+    build_bdd_bin_via_construction, emit_zero_partition_ccm_dir_with, node_count_of,
     parse_condition_model, serialize_per_partition_manifest, serialize_symbols, ConditionExpr,
-    ConditionModel, Construction, MemoAdaptation, CCM_HASH_DOMAIN_TAG,
-    CCM_PARTITION_MANIFEST_SCHEMA_VERSION, CCM_SCHEMA_VERSION,
+    ConditionModel, Construction, MemoAdaptation, CUDD_NODE_BUDGET_UNSUPPORTED,
+    DEFAULT_BDD_NODE_BUDGET,
 };
-// configflux-9pjy.3 / ADR-0039 §7: the compile-time progress signal. The
+// ADR-0039 §7: the compile-time progress signal. The
 // emitter drives the VarOrder → BddApplyLoop band; `None` keeps the
 // byte-identical default path (ADR-0005 Amendment 2).
 use crate::progress::{ApplyProgress, Phase, ProgressTracker};
-use anyhow::{Context, Result};
-use serde::Serialize;
-use sha2::{Digest, Sha256};
-use std::collections::BTreeMap;
+use anyhow::{bail, Context, Result};
 use std::path::Path;
 
 /// Filename of the partition index living in `<out>/ccm/`.
@@ -46,7 +44,7 @@ pub(crate) const PARTITION_MANIFEST_FILENAME: &str = "partition-manifest.json";
 /// Directory name for the bridge partition (literal; not numeric).
 pub(crate) const BRIDGE_PARTITION_DIR: &str = "partition-bridge";
 
-/// Cross-partition advisory threshold (configflux-9pjy.4 / ADR-0039 §5):
+/// Cross-partition advisory threshold (ADR-0039 §5):
 /// if a partition's post-build RSS reaches `0.85 ×` the soft budget, record
 /// an advisory that the effective `cluster_size` was too large for the
 /// budget. Same `0.85` ratio the live memo shrink uses; an integer
@@ -55,7 +53,7 @@ const ADVISORY_TRIGGER_NUM: u64 = 85;
 const ADVISORY_TRIGGER_DEN: u64 = 100;
 
 /// Aggregated soft-budget outcome of a multi-part emission
-/// (configflux-9pjy.4 / ADR-0039 §5). Metadata only — it never enters the
+/// (ADR-0039 §5). Metadata only — it never enters the
 /// byte-stable artifact (ADR-0005 §6); the emitter returns it so the
 /// compile summary can surface (a) how far the live memo shrink pushed the
 /// cap and (b) the next-run "cluster_size too large for the budget"
@@ -79,6 +77,8 @@ pub(crate) struct EmitBudgetOutcome {
     /// precedence decision); `None` on the unbudgeted path. `usize::MAX`
     /// means single-partition collapse (no `--cluster-size`).
     pub(crate) effective_cluster_size: Option<usize>,
+    /// Decision-diagram nodes the emission allocated (ADR-0077 D4).
+    pub(crate) allocated_nodes: usize,
 }
 
 /// Per-partition build telemetry (ADR-0012 §Consequences). Emitted to
@@ -113,6 +113,7 @@ pub(crate) fn emit_multi_part(
     cluster_size: usize,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     t: Option<&mut StageTimings>,
 ) -> Result<EmitBudgetOutcome> {
     emit_multi_part_with_progress(
@@ -123,13 +124,14 @@ pub(crate) fn emit_multi_part(
         cluster_size,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         None,
         t,
     )
 }
 
 /// As [`emit_multi_part`], plus the optional compile-time progress tracker
-/// (configflux-9pjy.3 / ADR-0039 §7). The tracker drives the VarOrder →
+/// (ADR-0039 §7). The tracker drives the VarOrder →
 /// BddApplyLoop band: it marks variable ordering complete on entry to the
 /// partition loop and threads a per-partition [`ApplyProgress`] (carrying
 /// each partition's clause-share base offset) into the apply loop, so the
@@ -139,13 +141,18 @@ pub(crate) fn emit_multi_part(
 /// `ProgressTracker::finish`. `progress = None` keeps the byte-identical
 /// default path (ADR-0005 Amendment 2).
 ///
-/// configflux-9pjy.4 / ADR-0039 §5: `rss_budget_kib` (the soft RSS budget
+/// ADR-0039 §5: `rss_budget_kib` (the soft RSS budget
 /// in KiB) threads into each partition's apply loop to drive the live
 /// memo-cap shrink, and the returned [`EmitBudgetOutcome`] aggregates the
 /// per-partition adaptation plus the cross-partition advisory. The advisory
 /// is **next-run metadata only** — the partition layout is byte-stable and
 /// is never re-split mid-run (ADR-0012 determinism). `rss_budget_kib = None`
 /// keeps the byte-identical default path and yields the zeroed outcome.
+///
+/// ADR-0077 D4: the in-crate diagram is built under `node_budget` nodes for
+/// the whole model (`None` = [`DEFAULT_BDD_NODE_BUDGET`]). A model that needs
+/// more, or a budget of 0, is written with no partition for the SAT engine.
+/// The CUDD construction refuses an explicit budget.
 #[allow(clippy::too_many_arguments)]
 pub(crate) fn emit_multi_part_with_progress(
     model: &ConditionModel,
@@ -155,9 +162,19 @@ pub(crate) fn emit_multi_part_with_progress(
     cluster_size: usize,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     mut progress: Option<&mut ProgressTracker>,
     mut t: Option<&mut StageTimings>,
 ) -> Result<EmitBudgetOutcome> {
+    let node_limit = match construction {
+        Construction::Cudd if node_budget.is_some() => bail!(CUDD_NODE_BUDGET_UNSUPPORTED),
+        Construction::Cudd => None,
+        Construction::InCrate => Some(node_budget.unwrap_or(DEFAULT_BDD_NODE_BUDGET)),
+    };
+    if node_limit == Some(0) {
+        emit_zero_partition_ccm_dir_with(model, dir, heuristic, construction)?;
+        return Ok(EmitBudgetOutcome::default());
+    }
     let parsed = stage(&mut t, |s| &mut s.clause_parse, || {
         parse_condition_model(model)
     })?;
@@ -169,7 +186,7 @@ pub(crate) fn emit_multi_part_with_progress(
             .with_context(|| format!("Failed to create CCM dir '{}'", dir.display()))
     })?;
 
-    // configflux-9pjy.3: variable ordering precedes the apply loop; mark
+    // Variable ordering precedes the apply loop; mark
     // the VarOrder phase complete so the reported pct sits at the apply
     // baseline before the first clause is folded.
     if let Some(p) = progress.as_deref_mut() {
@@ -177,23 +194,26 @@ pub(crate) fn emit_multi_part_with_progress(
     }
 
     let mut per_partition_hashes: Vec<[u8; 32]> = Vec::with_capacity(plan.clusters.len() + 1);
-    let mut union_symbols: Vec<(String, String)> = Vec::new();
     let mut total_var_count: u64 = 0;
     let mut total_node_count: u64 = 0;
     // Cumulative clauses processed in prior partitions — the base offset
     // each partition's ApplyProgress adds to its in-partition count so the
     // global apply fraction is monotonic across partition boundaries.
     let mut clauses_done: usize = 0;
-    // configflux-9pjy.4: fold the per-partition adaptation + advisory into
+    // Fold the per-partition adaptation + advisory into
     // the emit-wide outcome as we go (metadata; never touches output bytes).
     let mut outcome = EmitBudgetOutcome::default();
     // The advisory threshold in KiB, computed once when an RSS budget is set.
     let advisory_trigger_kib = rss_budget_kib
         .map(|b| b.saturating_mul(ADVISORY_TRIGGER_NUM) / ADVISORY_TRIGGER_DEN);
+    // ADR-0077 D4: the partition directories written so far, removed again
+    // when the node budget runs out.
+    let mut written: Vec<std::path::PathBuf> = Vec::new();
 
     for (idx, cluster) in plan.clusters.iter().enumerate() {
         let sub_dir = dir.join(format!("partition-{idx:04}"));
-        let digest = emit_cluster_partition(
+        let remaining = node_limit.map(|limit| limit.saturating_sub(outcome.allocated_nodes));
+        let Some(digest) = emit_cluster_partition(
             model,
             &parsed,
             cluster,
@@ -202,24 +222,27 @@ pub(crate) fn emit_multi_part_with_progress(
             construction,
             memo_cap,
             rss_budget_kib,
+            remaining,
             Some(idx),
             progress.as_deref_mut().map(|p| (p, clauses_done, total_clauses)),
             t.as_deref_mut(),
-        )?;
+        )?
+        else {
+            return abandon_diagram(model, dir, heuristic, construction, &written, outcome);
+        };
+        written.push(sub_dir);
         clauses_done = clauses_done.saturating_add(cluster.clause_indices.len());
         fold_partition_outcome(&mut outcome, &digest, advisory_trigger_kib);
         per_partition_hashes.push(digest.ccm_hash_raw);
         total_var_count = total_var_count.saturating_add(digest.var_count as u64);
         total_node_count = total_node_count.saturating_add(digest.node_count);
-        for v in &cluster.variables {
-            union_symbols.push(v.clone());
-        }
     }
 
     let has_bridge = plan.bridge.is_some();
     if let Some(bridge) = &plan.bridge {
         let sub_dir = dir.join(BRIDGE_PARTITION_DIR);
-        let digest = emit_bridge_partition(
+        let remaining = node_limit.map(|limit| limit.saturating_sub(outcome.allocated_nodes));
+        let Some(digest) = emit_bridge_partition(
             model,
             &parsed,
             bridge,
@@ -228,136 +251,77 @@ pub(crate) fn emit_multi_part_with_progress(
             construction,
             memo_cap,
             rss_budget_kib,
+            remaining,
             progress.as_deref_mut().map(|p| (p, clauses_done, total_clauses)),
             t.as_deref_mut(),
-        )?;
+        )?
+        else {
+            return abandon_diagram(model, dir, heuristic, construction, &written, outcome);
+        };
         clauses_done = clauses_done.saturating_add(bridge.clause_indices.len());
         let _ = clauses_done;
         fold_partition_outcome(&mut outcome, &digest, advisory_trigger_kib);
         per_partition_hashes.push(digest.ccm_hash_raw);
         total_var_count = total_var_count.saturating_add(digest.var_count as u64);
         total_node_count = total_node_count.saturating_add(digest.node_count);
-        for v in &bridge.variables {
-            union_symbols.push(v.clone());
-        }
     }
 
-    // Build dedup'd union symbols for the top-level convenience
-    // surface (per-partition `ccm.symbols.json` files are
-    // authoritative; the top-level is a sorted union).
-    let (top_symbols_json, top_manifest_bytes, partition_manifest_bytes, partition_count_label) =
-        stage(&mut t, |s| &mut s.manifest_serialize, || {
-            let mut seen: BTreeMap<(String, String), ()> = BTreeMap::new();
-            for v in union_symbols.drain(..) {
-                seen.insert(v, ());
-            }
-            let union_symbols: Vec<(String, String)> =
-                seen.into_iter().map(|(k, _)| k).collect();
-            let top_symbols_json = serialize_symbols(&union_symbols)?;
-
-            let partition_names: Vec<String> = (0..plan.clusters.len())
-                .map(|i| format!("partition-{i:04}"))
-                .chain(if has_bridge {
-                    Some(BRIDGE_PARTITION_DIR.to_string()).into_iter()
-                } else {
-                    None.into_iter()
-                })
-                .collect();
-
-            // ADR-0054 §5.4 roster. `root_index` is the constraint's
-            // position in `model.constraints`, which `parse_condition_model`
-            // preserves as a contiguous block in the root AND-fold.
-            // Synthesized cardinality conjuncts are NOT rostered.
-            let roster: Vec<ConstraintRosterEntry> = model
-                .constraints
+    // The top-level symbol table is the sorted union of the per-partition
+    // tables (each partition's own `ccm.symbols.json` stays authoritative for
+    // its diagram); the clause section is indexed by it (ADR-0077 D3).
+    let partition_names: Vec<String> = (0..plan.clusters.len())
+        .map(|i| format!("partition-{i:04}"))
+        .chain(has_bridge.then(|| BRIDGE_PARTITION_DIR.to_string()))
+        .collect();
+    let partition_count_label = partition_names.len();
+    let files = stage(&mut t, |s| &mut s.manifest_serialize, || {
+        let symbols = union_symbols(
+            plan.clusters
                 .iter()
-                .enumerate()
-                .map(|(i, (id, condition))| ConstraintRosterEntry {
-                    condition,
-                    id,
-                    root_index: i as u32,
-                })
-                .collect();
-
-            // Top-level pre-image: canonical JSON of the top-level
-            // manifest WITHOUT `ccm_hash` per ADR-0005 §5 Step 3
-            // elision.
-            let top_pre = TopLevelPreimage {
-                algorithm: construction.algorithm_tag(),
-                algorithm_params: &algorithm_params_pub(heuristic, construction),
-                bound_model_hash: &model.bound_model_hash,
-                constraints: &roster,
-                node_count: total_node_count,
-                partition_manifest: PARTITION_MANIFEST_FILENAME,
-                schema_version: CCM_SCHEMA_VERSION,
-                var_count: total_var_count as u32,
-            };
-            let top_manifest_canon = serde_json::to_vec(&top_pre)?;
-
-            // partition-manifest pre-image: canonical JSON WITHOUT
-            // `top_level_ccm_hash` per ADR-0012 §5 Step 2.
-            let pm_preimage = PartitionManifestPreimage {
-                has_bridge,
-                partitions: &partition_names,
-                schema_version: CCM_PARTITION_MANIFEST_SCHEMA_VERSION,
-            };
-            let pm_canon = serde_json::to_vec(&pm_preimage)?;
-
-            // ADR-0012 §5 Step 3 hash assembly.
-            let mut hasher = Sha256::new();
-            hasher.update(CCM_HASH_DOMAIN_TAG);
-            hasher.update(&top_manifest_canon);
-            hasher.update(b"\n");
-            hasher.update(&pm_canon);
-            hasher.update(b"\n");
-            for h in &per_partition_hashes {
-                hasher.update(h);
-            }
-            let top_level_ccm_hash_raw: [u8; 32] = hasher.finalize().into();
-            let top_level_ccm_hash_hex = hex32(&top_level_ccm_hash_raw);
-
-            let top_manifest_bytes = json_line(&TopLevelManifestOut {
-                algorithm: construction.algorithm_tag(),
-                algorithm_params: &algorithm_params_pub(heuristic, construction),
-                bound_model_hash: &model.bound_model_hash,
-                ccm_hash: &top_level_ccm_hash_hex,
-                constraints: &roster,
-                construction_wall_time_us: 0,
-                emitted_at: "1970-01-01T00:00:00Z",
-                node_count: total_node_count,
-                partition_manifest: PARTITION_MANIFEST_FILENAME,
-                schema_version: CCM_SCHEMA_VERSION,
-                var_count: total_var_count as u32,
-            })?;
-            let partition_manifest_bytes = json_line(&PartitionManifestOut {
-                has_bridge,
-                partitions: &partition_names,
-                schema_version: CCM_PARTITION_MANIFEST_SCHEMA_VERSION,
-                top_level_ccm_hash: &top_level_ccm_hash_hex,
-            })?;
-
-            Ok((
-                top_symbols_json,
-                top_manifest_bytes,
-                partition_manifest_bytes,
-                partition_names.len(),
-            ))
-        })?;
-
-    stage(&mut t, |s| &mut s.disk_write, || {
-        write_file(dir, "ccm.manifest.json", top_manifest_bytes)?;
-        write_file(dir, "ccm.symbols.json", top_symbols_json)?;
-        write_file(dir, PARTITION_MANIFEST_FILENAME, partition_manifest_bytes)?;
-        Ok(())
+                .map(|c| c.variables.as_slice())
+                .chain(plan.bridge.iter().map(|b| b.variables.as_slice())),
+        );
+        serialize_top_level(TopLevelInput {
+            model,
+            parsed: &parsed,
+            symbols,
+            heuristic,
+            construction,
+            partition_names,
+            has_bridge,
+            partition_hashes: &per_partition_hashes,
+            node_count: total_node_count,
+            var_count: total_var_count as u32,
+        })
     })?;
+
+    stage(&mut t, |s| &mut s.disk_write, || files.write(dir))?;
 
     emit_partition_telemetry(None, partition_count_label, total_node_count);
 
     Ok(outcome)
 }
 
+/// ADR-0077 D4: the node budget ran out. Remove the partition directories
+/// this emission wrote and write the artifact with no partition instead.
+fn abandon_diagram(
+    model: &ConditionModel,
+    dir: &Path,
+    heuristic: VarOrderHeuristic,
+    construction: Construction,
+    written: &[std::path::PathBuf],
+    outcome: EmitBudgetOutcome,
+) -> Result<EmitBudgetOutcome> {
+    for sub_dir in written {
+        std::fs::remove_dir_all(sub_dir)
+            .with_context(|| format!("Failed to remove partition dir '{}'", sub_dir.display()))?;
+    }
+    emit_zero_partition_ccm_dir_with(model, dir, heuristic, construction)?;
+    Ok(outcome)
+}
+
 /// Fold one partition's [`PartitionDigest`] into the emit-wide
-/// [`EmitBudgetOutcome`] (configflux-9pjy.4): accumulate the live memo-cap
+/// [`EmitBudgetOutcome`]: accumulate the live memo-cap
 /// shrink count, track the smallest final cap any partition reached, and
 /// raise the cross-partition advisory if this partition's post-build RSS
 /// reached the advisory threshold. Pure metadata accounting — it reads only
@@ -368,6 +332,7 @@ fn fold_partition_outcome(
     advisory_trigger_kib: Option<u64>,
 ) {
     let adaptation = digest.adaptation;
+    outcome.allocated_nodes = outcome.allocated_nodes.saturating_add(digest.allocated_nodes);
     outcome.memo_shrink_count = outcome
         .memo_shrink_count
         .saturating_add(adaptation.shrink_count);
@@ -391,7 +356,7 @@ fn fold_partition_outcome(
 /// per-partition var/node counts (folded into the top-level
 /// aggregate so the top-level manifest reports totals).
 ///
-/// configflux-9pjy.4: also carries the live memo-cap adaptation for this
+/// Also carries the live memo-cap adaptation for this
 /// partition and the post-build RSS sample (in KiB, or `None` when no RSS
 /// budget was set / `/proc` is unavailable) used for the cross-partition
 /// advisory. Both are metadata — they never affect the emitted bytes.
@@ -401,6 +366,8 @@ struct PartitionDigest {
     node_count: u64,
     adaptation: MemoAdaptation,
     post_build_rss_kib: Option<u64>,
+    /// Decision-diagram nodes the partition's builder allocated.
+    allocated_nodes: usize,
 }
 
 /// Per-partition apply-progress threading tuple: `(tracker, base, total)`.
@@ -418,10 +385,11 @@ fn emit_cluster_partition(
     construction: Construction,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     cluster_index: Option<usize>,
     progress: PartitionProgress,
     t: Option<&mut StageTimings>,
-) -> Result<PartitionDigest> {
+) -> Result<Option<PartitionDigest>> {
     let cluster_clauses: Vec<ConditionExpr> = cluster
         .clause_indices
         .iter()
@@ -435,6 +403,7 @@ fn emit_cluster_partition(
         construction,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         cluster_index,
         progress,
         t,
@@ -451,9 +420,10 @@ fn emit_bridge_partition(
     construction: Construction,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     progress: PartitionProgress,
     t: Option<&mut StageTimings>,
-) -> Result<PartitionDigest> {
+) -> Result<Option<PartitionDigest>> {
     let bridge_clauses: Vec<ConditionExpr> = bridge
         .clause_indices
         .iter()
@@ -467,6 +437,7 @@ fn emit_bridge_partition(
         construction,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         // bridge has no cluster index (None telemetry label)
         None,
         progress,
@@ -476,7 +447,8 @@ fn emit_bridge_partition(
 
 /// Emit one partition's triple (manifest + symbols + bdd) into
 /// `sub_dir`, returning the raw ccm_hash + var/node count for the
-/// top-level hash chain.
+/// top-level hash chain, or `None`, having written nothing, when the
+/// partition's diagram needs more than `node_budget` nodes (ADR-0077 D4).
 #[allow(clippy::too_many_arguments)]
 fn emit_partition_inner(
     model: &ConditionModel,
@@ -486,32 +458,41 @@ fn emit_partition_inner(
     construction: Construction,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     cluster_index: Option<usize>,
     progress: PartitionProgress,
     mut t: Option<&mut StageTimings>,
-) -> Result<PartitionDigest> {
+) -> Result<Option<PartitionDigest>> {
+    // A remaining budget of 0 is exceeded before any builder is created.
+    if node_budget == Some(0) {
+        return Ok(None);
+    }
     let symbols = stage(&mut t, |s| &mut s.var_order, || {
         Ok(compute_variable_order(sub_clauses, heuristic))
     })?;
-    // configflux-9pjy.3: bind this partition's clause-share base offset to
+    // Bind this partition's clause-share base offset to
     // the tracker for the apply loop. `None` leaves the apply loop on its
     // exact pre-progress path.
     let mut apply_progress =
         progress.map(|(tracker, base, total)| ApplyProgress::new(tracker, base, total));
-    // configflux-9pjy.4: thread the soft RSS budget into the in-crate apply
+    // Thread the soft RSS budget into the in-crate apply
     // loop (drives the live memo-cap shrink) and capture the per-partition
     // adaptation. `rss_budget_kib = None` keeps the byte-identical path.
-    let (bdd_bin, adaptation) = stage(&mut t, |s| &mut s.bdd_apply_loop, || {
+    let built = stage(&mut t, |s| &mut s.bdd_apply_loop, || {
         build_bdd_bin_via_construction(
             sub_clauses,
             &symbols,
             construction,
             memo_cap,
             rss_budget_kib,
+            node_budget,
             apply_progress.as_mut(),
         )
     })?;
-    // configflux-9pjy.4 / ADR-0039 §5: sample this partition's post-build
+    let (Some(bdd_bin), adaptation) = (built.bytes, built.adaptation) else {
+        return Ok(None);
+    };
+    // ADR-0039 §5: sample this partition's post-build
     // RSS for the cross-partition advisory. Only meaningful when an RSS
     // budget is set; skipped otherwise so the unbudgeted path takes no
     // sample. Metadata only — never affects the emitted bytes.
@@ -544,117 +525,22 @@ fn emit_partition_inner(
 
     emit_partition_telemetry(cluster_index, var_count as usize, node_count);
 
-    Ok(PartitionDigest {
+    Ok(Some(PartitionDigest {
         ccm_hash_raw,
         var_count,
         node_count,
         adaptation,
         post_build_rss_kib,
-    })
+        allocated_nodes: built.allocated_nodes,
+    }))
 }
 
-// --- canonical JSON structs ---------------------------------------
+// Sibling tests are declared from the parent (`ccm_emitter.rs`); stderr tests below.
+#[cfg(test)]
+#[path = "multi_part_telemetry_tests.rs"]
+mod telemetry_tests;
 
-/// One entry of the ADR-0054 §5.4 constraint roster.
-///
-/// `root_index` is the constraint's position in the root AND-fold among the
-/// authored conjuncts, so a solver core maps back to a constraint id by index
-/// (`cfx explain`, configflux-p571.8). Fields are alphabetical, matching every
-/// other canonical-JSON struct in this module.
-#[derive(Serialize)]
-pub(crate) struct ConstraintRosterEntry<'a> {
-    pub(crate) condition: &'a str,
-    pub(crate) id: &'a str,
-    pub(crate) root_index: u32,
-}
-
-/// Pre-image of the top-level manifest. ADR-0005 §5 Step 3: elides
-/// `ccm_hash`, `construction_wall_time_us`, and `emitted_at`.
-///
-/// ADR-0054 §5.4: the roster is INSIDE the pre-image, so declaring a
-/// constraint rotates `ccm_hash`. It is skipped when empty, which keeps a
-/// model that declares no constraint byte-identical to the pre-ADR-0054
-/// artifact — the rotation is scoped to models that actually gained policy.
-#[derive(Serialize)]
-struct TopLevelPreimage<'a> {
-    algorithm: &'a str,
-    algorithm_params: &'a BTreeMap<String, String>,
-    bound_model_hash: &'a str,
-    #[serde(skip_serializing_if = "<[ConstraintRosterEntry]>::is_empty")]
-    constraints: &'a [ConstraintRosterEntry<'a>],
-    node_count: u64,
-    partition_manifest: &'a str,
-    schema_version: u32,
-    var_count: u32,
-}
-
-/// Final top-level `<out>/ccm/ccm.manifest.json` output. Carries the
-/// v2 `partition_manifest` field and the ADR-0054 §5.4 constraint
-/// roster; otherwise identical shape to the per-partition manifest.
-///
-/// The roster is model-global and lives ONLY here — per-partition manifests
-/// (`serialize_per_partition_manifest`) are unchanged, which keeps the
-/// partitioning scheme out of the constraint-identity decision entirely.
-/// Synthesized cardinality conjuncts are deliberately absent from the roster.
-#[derive(Serialize)]
-struct TopLevelManifestOut<'a> {
-    algorithm: &'a str,
-    algorithm_params: &'a BTreeMap<String, String>,
-    bound_model_hash: &'a str,
-    ccm_hash: &'a str,
-    #[serde(skip_serializing_if = "<[ConstraintRosterEntry]>::is_empty")]
-    constraints: &'a [ConstraintRosterEntry<'a>],
-    construction_wall_time_us: u64,
-    emitted_at: &'a str,
-    node_count: u64,
-    partition_manifest: &'a str,
-    schema_version: u32,
-    var_count: u32,
-}
-
-/// Pre-image of `partition-manifest.json` (ADR-0012 §5 Step 2).
-/// `top_level_ccm_hash` is elided because the value is what's being
-/// computed.
-#[derive(Serialize)]
-struct PartitionManifestPreimage<'a> {
-    has_bridge: bool,
-    partitions: &'a [String],
-    schema_version: u32,
-}
-
-/// Final `partition-manifest.json` output (ADR-0005 Amendment 1 §13).
-#[derive(Serialize)]
-struct PartitionManifestOut<'a> {
-    has_bridge: bool,
-    partitions: &'a [String],
-    schema_version: u32,
-    top_level_ccm_hash: &'a str,
-}
-
-// --- helpers ------------------------------------------------------
-
-fn write_file(dir: &Path, name: &str, bytes: Vec<u8>) -> Result<()> {
-    let path = dir.join(name);
-    std::fs::write(&path, bytes)
-        .with_context(|| format!("Failed to write '{}'", path.display()))
-}
-
-fn hex32(bytes: &[u8; 32]) -> String {
-    const HEX: &[u8; 16] = b"0123456789abcdef";
-    let mut out = String::with_capacity(64);
-    for &b in bytes {
-        out.push(HEX[(b >> 4) as usize] as char);
-        out.push(HEX[(b & 0x0f) as usize] as char);
-    }
-    out
-}
-
-// Sibling test module is declared from the parent (`ccm_emitter.rs`):
-//   #[cfg(test)] mod multi_part_tests;
-// per the codebase convention used by `bdd.rs` + `tests.rs` and
-// `partitioner.rs` + `partitioner_tests.rs`.
-
-// configflux-9pjy.4: inline child test module for the soft-budget
+// Inline child test module for the soft-budget
 // accounting (`fold_partition_outcome`) — it touches `multi_part`'s private
 // `PartitionDigest` / `EmitBudgetOutcome` internals, so it lives here rather
 // than in the sibling test files (which only see the `ccm_emitter` surface).
@@ -669,6 +555,7 @@ mod budget_tests {
             node_count: 0,
             adaptation,
             post_build_rss_kib,
+            allocated_nodes: 0,
         }
     }
 

@@ -6,10 +6,10 @@
 //! and section 8's claim that no top-level field tells the two command families
 //! apart. All three read the same structs out of
 //! `compiler/src/runtime_api/contracts.rs`, which is why they share one target
-//! rather than one apiece — configflux-8di0 renamed the file and the target
+//! rather than one apiece — the file and the target were renamed
 //! from `..._section4` to say so.
 //!
-//! configflux-3r8a: pins section 4 of `docs/runtime-v2-contract.md` to the
+//! Pins section 4 of `docs/runtime-v2-contract.md` to the
 //! response envelopes the runtime actually ships.
 //!
 //! Section 4 is the document's "Common Envelope Fields" list — the one place an
@@ -24,10 +24,10 @@
 //! guard round-trips the fenced examples of section 6 and never reads section
 //! 4's prose, so a field invented there is invisible to it. Only five contract
 //! structs set `deny_unknown_fields` — the two compare-and-swap requests
-//! (configflux-8gah) and the three write shapes (configflux-8zcp) — and no
+//! and the three write shapes — and no
 //! response envelope is among them, so nothing else rejects one.
 //!
-//! configflux-wf2f: the same blind spot covered sections 2 and 8, the document's
+//! The same blind spot covered sections 2 and 8, the document's
 //! two versioning statements, so they are pinned here as well. Section 2 claimed
 //! `schema_version = 2` identifies a v2 envelope and `schema_version = 1` stays
 //! valid for v1; section 8 claimed a v1 response omits v2-only fields "unless
@@ -220,6 +220,27 @@ fn envelopes_without_resolve_hash() -> BTreeSet<String> {
         .collect()
 }
 
+/// The shipped response envelopes that carry `applied_resets` (ADR-0066 D1),
+/// read out of contracts.rs rather than named here.
+fn envelopes_with_applied_resets() -> BTreeSet<String> {
+    envelope_structs()
+        .into_iter()
+        .filter(|(_, fields)| fields.iter().any(|field| field.name == "applied_resets"))
+        .map(|(name, _)| name)
+        .collect()
+}
+
+/// Every backticked `*Result` envelope name in `text`.
+fn named_envelopes(text: &str) -> BTreeSet<String> {
+    text.split('`')
+        .skip(1)
+        .step_by(2)
+        .filter(|token| token.ends_with("Result"))
+        .filter(|token| token.chars().all(|c| c.is_ascii_alphanumeric()))
+        .map(str::to_string)
+        .collect()
+}
+
 /// The names of `fields`, narrowed to the optional ones when `optional_only`.
 fn names(fields: &[EnvelopeField], optional_only: bool) -> BTreeSet<&str> {
     fields
@@ -330,6 +351,34 @@ fn section_4_names_the_envelope_that_omits_resolve_hash() {
         "section 4 mentions `resolve_hash` without naming {}, the one envelope \
          that omits it",
         missing[0]
+    );
+}
+
+/// ADR-0066 D1: `applied_resets` sits only on the envelopes of the operations
+/// that apply due auto-resets and return a snapshot, so it cannot join the
+/// common list either. Section 4 names those envelopes in the paragraph that
+/// introduces the field, and must name exactly the ones contracts.rs ships it
+/// on: a ninth carrier, or one that dropped the field, fails here.
+#[test]
+fn section_4_names_exactly_the_envelopes_that_carry_applied_resets() {
+    let carriers = envelopes_with_applied_resets();
+    assert!(
+        !carriers.is_empty(),
+        "no response envelope in contracts.rs carries `applied_resets`"
+    );
+
+    let text = section(SECTION_4_HEADING, SECTION_5_HEADING);
+    let paragraph = text
+        .split("\n\n")
+        .find(|block| block.contains("`applied_resets`"))
+        .unwrap_or_else(|| {
+            panic!("section 4 never introduces `applied_resets`, which {carriers:?} carry")
+        });
+    assert_eq!(
+        named_envelopes(paragraph),
+        carriers,
+        "section 4's `applied_resets` paragraph must name exactly the envelopes \
+         contracts.rs ships the field on"
     );
 }
 
@@ -555,7 +604,7 @@ fn every_documented_schema_version_literal_is_the_product_schema_version() {
     );
 }
 
-/// configflux-wf2f: sections 2 and 8 are the versioning rules themselves, so
+/// Sections 2 and 8 are the versioning rules themselves, so
 /// they name the version the way section 6's preamble does rather than pinning a
 /// number of their own — a number here would be a second place to rotate, and
 /// the two they used to pin, 1 and 2, were both values the runtime rejects.
@@ -754,7 +803,7 @@ fn prose_sentences(text: &str) -> Vec<String> {
     out
 }
 
-/// configflux-onvj: every sentence of `text` claiming the two command families
+/// Every sentence of `text` claiming the two command families
 /// are versioned apart.
 ///
 /// A pairing alone cannot be the test. Section 2's own sentences pair a family
@@ -820,7 +869,7 @@ fn scan_version_axis(text: &str) -> AxisScan {
     scan
 }
 
-/// The sentence configflux-onvj recorded as the gap: a per-family version axis
+/// The sentence once recorded as the gap: a per-family version axis
 /// claimed in new words, carrying no digit and not the phrase the assertion
 /// used to match on.
 const REWORDED_REGRESSION: &str =
@@ -830,7 +879,7 @@ const REWORDED_REGRESSION: &str =
 /// "the Runtime envelope `schema_version`". No such value exists: every runtime
 /// request and result carries exactly one version field, and it is always
 /// `PRODUCT_SCHEMA_VERSION`. Nothing may reintroduce the second axis, in that
-/// wording or in any other — configflux-onvj widened this from the one phrase
+/// wording or in any other — this was widened from the one phrase
 /// to the claim.
 #[test]
 fn the_contract_claims_no_separate_envelope_version() {
@@ -849,7 +898,7 @@ fn the_contract_claims_no_separate_envelope_version() {
     }
 }
 
-/// configflux-onvj: half the guard's non-vacuity proof. The scan above means
+/// Half the guard's non-vacuity proof. The scan above means
 /// something only if it is reading the sentences that state the rule — and
 /// those must pass, because the shared axis is what the document is supposed to
 /// say. This asserts both: that section 2's shared-axis prose is in front of
@@ -887,7 +936,7 @@ fn the_separate_axis_guard_accepts_the_shipped_shared_axis_prose() {
     );
 }
 
-/// configflux-onvj: the other half. A guard that cannot fail pins nothing, and
+/// The other half. A guard that cannot fail pins nothing, and
 /// the phrase this one used to match on no longer appears in the document, so
 /// the only way to show it still bites is to feed it a regression and watch it
 /// reject one. The sentence carries no digit and not the historical phrase, so
@@ -933,7 +982,7 @@ fn the_separate_axis_guard_rejects_a_reworded_claim() {
     );
 }
 
-/// configflux-n94v: section 5's third group, which neither family scan reads.
+/// Section 5's third group, which neither family scan reads.
 ///
 /// [`documented_fields`] stops at the blank line closing a numbered list, so the
 /// group section 5 adds below the v2 list sits outside both family scans by

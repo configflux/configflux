@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The lockfile — checked, never fetched (ADR-0058 §D5, configflux-p0jz.3
+//! The lockfile — checked, never fetched (ADR-0058 §D5,
 //! T1-T6).
 //!
 //! Black box through `compile_object` and `link_model`, over the shipped
@@ -437,6 +437,7 @@ fn link(objects: &[String], out: &Path, lock: Lock) -> compiler::product_api::Co
         object_dirs: objects.to_vec(),
         output_dir: out.to_string_lossy().into_owned(),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
         lock_path: lock.path,

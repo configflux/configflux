@@ -8,10 +8,10 @@
 //! module and reaches `parse_condition_expr` / `ConditionExpr` directly.
 
 // ----------------------------------------------------------------------------
-// configflux-ccs.2: AST variants for the grammar-v2 cardinality operators
+// AST variants for the grammar-v2 cardinality operators
 // (any_of / all_of / exactly_one_of, ADR-0006). These tests construct each
-// new variant directly and inspect it — parsing is added by configflux-ccs.3
-// and BDD lowering by configflux-ccs.4-6, so this task only pins the shape of
+// new variant directly and inspect it — parsing and BDD lowering came
+// later, so these tests only pin the shape of
 // the AST node (children carried as a `Vec<ConditionExpr>` in source order)
 // and its derived `Clone` / `PartialEq` behaviour.
 // ----------------------------------------------------------------------------
@@ -22,7 +22,7 @@ mod cardinality_ast_tests {
     /// reaching for the cardinality keywords (the parser does not yet know
     /// them). Round-trips through `parse_condition_expr` so each child is a
     /// real `ConditionExpr::Predicate`, exactly what the parser will produce
-    /// for a list element in configflux-ccs.3.
+    /// for a list element.
     fn pred(src: &str) -> ConditionExpr {
         super::super::parse_condition_expr(src).expect("predicate fixture must parse")
     }
@@ -105,13 +105,13 @@ mod cardinality_ast_tests {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-ccs.3: recursive-descent parsing of the grammar-v2 cardinality
+// Recursive-descent parsing of the grammar-v2 cardinality
 // operators. `parse_condition_expr` now recognises any_of/all_of/
 // exactly_one_of calls whose arguments are full expressions (each parsed by
 // `parse_or`). These tests exercise the multi-arg happy path for each
 // operator, the >=2-argument requirement (single-arg rejection), trailing-comma
-// rejection, and nested boolean arguments. BDD lowering remains deferred to
-// configflux-ccs.4-6 (ADR-0006 §3-5).
+// rejection, and nested boolean arguments. BDD lowering is out of scope here
+// (ADR-0006 §3-5).
 // ----------------------------------------------------------------------------
 mod parser_cardinality_tests {
     use super::super::{parse_condition_expr, ConditionExpr};
@@ -252,7 +252,7 @@ mod parser_cardinality_tests {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5: facet-to-facet comparison. A predicate's
+// ADR-0057 §D5: facet-to-facet comparison. A predicate's
 // right-hand side may be an UNQUOTED identifier naming another declared facet
 // or binding, so a constraint can require two independently bound choices to
 // hold the same value without merging them into one facet. A QUOTED right-hand

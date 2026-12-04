@@ -1,4 +1,3 @@
-string runtime_snapshot_json
 string actor
 string reason
 string[] rollback_ros_parameter_names

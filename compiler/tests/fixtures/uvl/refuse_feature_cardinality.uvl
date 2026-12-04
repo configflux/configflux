@@ -1,0 +1,4 @@
+features
+    r
+        optional
+            a cardinality [0..3]

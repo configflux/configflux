@@ -3,11 +3,18 @@
 #include "configflux/ros2/runtime_control_adapter.h"
 #include "configflux/ros2/runtime_control_node_adapter.h"
 
+#include <algorithm>
 #include <chrono>
+#include <condition_variable>
 #include <cstdlib>
 #include <cstring>
+#include <functional>
+#include <map>
 #include <memory>
+#include <mutex>
 #include <string>
+#include <thread>
+#include <vector>
 
 #include "gtest/gtest.h"
 #include "rclcpp/rclcpp.hpp"
@@ -25,6 +32,8 @@ using configflux::sdk::RuntimeOperation;
 using configflux::sdk::RuntimeSdkStatus;
 using configflux::sdk::RuntimeSession;
 using configflux::sdk::RuntimeSessionHandle;
+using RuntimeControlResultMsg = configflux_ros2_sdk::msg::RuntimeControlResult;
+using PullUpdateWriteMsg = configflux_ros2_sdk::msg::PullUpdateWrite;
 
 struct FakeSession {
   int id = 0;
@@ -45,7 +54,61 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+// The fake runtime's current configuration identity, committed and working.
+const std::string kCurrentConfigurationId(64, 'c');
+
+// The runtime's compare-and-swap gates, as far as these tests need them: a
+// guard the request carries must be well formed (here: not blank) and equal
+// the current identity. Returns the code the runtime refuses with, or "".
+std::string GuardRefusalCode(const std::string& request, const std::string& field,
+                             const char* malformed_code, const char* mismatch_code) {
+  const std::string key = "\"" + field + "\":\"";
+  const size_t at = request.find(key);
+  if (at == std::string::npos) {
+    return "";
+  }
+  const size_t begin = at + key.size();
+  const std::string value = request.substr(begin, request.find('"', begin) - begin);
+  if (value.empty()) {
+    return malformed_code;
+  }
+  return value == kCurrentConfigurationId ? "" : mismatch_code;
+}
+
+std::string RefusalResponse(const std::string& code) {
+  return R"({"status":"error","diagnostics":{"diagnostics":[{"code":")" + code + R"("}]}})";
+}
+
+// Holds the fake's pull while armed, so a cancel or a stop arrives with the
+// runtime call in flight.
+struct PullGate {
+  std::mutex mutex;
+  std::condition_variable changed;
+  bool armed = false;
+  bool entered = false;
+  bool released = false;
+  bool returned = false;
+} g_pull_gate;
+
+void ReleasePullGate() {
+  std::lock_guard<std::mutex> lock(g_pull_gate.mutex);
+  g_pull_gate.released = true;
+  g_pull_gate.changed.notify_all();
+}
+
+void HoldWhileArmed() {
+  std::unique_lock<std::mutex> lock(g_pull_gate.mutex);
+  if (!g_pull_gate.armed) {
+    return;
+  }
+  g_pull_gate.entered = true;
+  g_pull_gate.changed.notify_all();
+  g_pull_gate.changed.wait_for(lock, std::chrono::seconds(10),
+                               [] { return g_pull_gate.released; });
+  g_pull_gate.returned = true;
+}
+
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -53,7 +116,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;
@@ -95,22 +158,28 @@ RuntimeAbiStatus FakeSessionExecuteJson(RuntimeSessionHandle* handle,
 
   std::string response;
   if (operation == static_cast<uint32_t>(RuntimeOperation::kCommitConfiguration)) {
-    response = R"({"status":"ok","commit_id":"commit-1"})";
+    const std::string code =
+        GuardRefusalCode(request_json, "expected_base_configuration_id",
+                         "E_RUNTIME_COMMIT_INVALID", "E_RUNTIME_COMMIT_BASE_MISMATCH");
+    response = code.empty() ? R"({"status":"ok","commit_id":"commit-1"})"
+                            : RefusalResponse(code);
+  } else if (operation ==
+             static_cast<uint32_t>(RuntimeOperation::kSetParametersAtomically)) {
+    // One code for both faults, as the runtime answers this operation.
+    const std::string code =
+        GuardRefusalCode(request_json, "expected_working_configuration_id",
+                         "E_RUNTIME_DIRTY_INVALID", "E_RUNTIME_DIRTY_INVALID");
+    response = code.empty() ? R"({"status":"ok","applied_count":1})" : RefusalResponse(code);
   } else if (operation == static_cast<uint32_t>(RuntimeOperation::kRollbackDirty)) {
     response = R"({"status":"ok","rolled_back_paths":["component.thermal_control.param.max_rpm"]})";
-  } else if (operation ==
-             static_cast<uint32_t>(RuntimeOperation::kCheckForUpdates)) {
-    response = R"({"status":"ok","sync_status":{"sync_state":"offline"}})";
   } else if (operation == static_cast<uint32_t>(RuntimeOperation::kPullUpdates)) {
+    HoldWhileArmed();
     response = R"({"status":"ok","applied_paths":["component.thermal_control.param.max_rpm"]})";
   } else if (operation == static_cast<uint32_t>(RuntimeOperation::kGetSyncStatus)) {
     response = R"({"status":"ok","sync_status":{"sync_state":"idle"}})";
   } else if (operation ==
              static_cast<uint32_t>(RuntimeOperation::kExportPendingSyncBundle)) {
     response = R"({"status":"ok","bundle":{"bundle_id":"offline-1"}})";
-  } else if (operation ==
-             static_cast<uint32_t>(RuntimeOperation::kPushAuditEvents)) {
-    response = R"({"status":"ok","pushed_count":2,"pending_count":0})";
   } else {
     response = R"({"status":"error","code":"E_RUNTIME_UNSUPPORTED_OPERATION"})";
   }
@@ -158,6 +227,10 @@ void ResetFakeState() {
   g_state.next_session_id = 1;
   g_state.last_operation = 0;
   g_state.last_request_json.clear();
+  g_pull_gate.armed = false;
+  g_pull_gate.entered = false;
+  g_pull_gate.released = false;
+  g_pull_gate.returned = false;
 }
 
 std::shared_ptr<rclcpp::Node> MakeNode(const std::string& name) {
@@ -166,9 +239,6 @@ std::shared_ptr<rclcpp::Node> MakeNode(const std::string& name) {
   options.start_parameter_event_publisher(false);
   return std::make_shared<rclcpp::Node>(name, options);
 }
-
-constexpr char kRuntimeSnapshot[] =
-    R"({"schema_version":2,"scope":"component:thermal_control"})";
 
 class RuntimeControlNodeAdapterTest : public ::testing::Test {
  protected:
@@ -240,6 +310,72 @@ class RuntimeControlNodeAdapterTest : public ::testing::Test {
     ASSERT_EQ(status, rclcpp::FutureReturnCode::SUCCESS);
   }
 
+  // One service call; the result it answered, or an empty one once a fatal
+  // failure is recorded (so a lost response never blocks on get()).
+  template <typename SrvT>
+  RuntimeControlResultMsg Call(const typename rclcpp::Client<SrvT>::SharedPtr& client,
+                               std::shared_ptr<typename SrvT::Request> request) {
+    auto future = client->async_send_request(request);
+    WaitForFuture(future);
+    if (HasFatalFailure()) {
+      return RuntimeControlResultMsg{};
+    }
+    return future.get()->result;
+  }
+
+  // Holds a pull goal's runtime call, runs `stop` on another thread, and
+  // checks that `stop` returns only once the call has returned. Runs
+  // `while_stopping`, if given, while `stop` waits for the call.
+  void StopWhileAPullIsHeld(const std::function<void()>& stop,
+                            const std::function<void()>& while_stopping = {}) {
+    using PullAction = RuntimeControlNodeAdapter::PullUpdatesAction;
+    auto action_client = rclcpp_action::create_client<PullAction>(
+        client_node_, "/configflux/runtime_control/pull_updates");
+    ASSERT_TRUE(action_client->wait_for_action_server(std::chrono::seconds(2)));
+    g_pull_gate.armed = true;
+    struct GateRelease {
+      ~GateRelease() { ReleasePullGate(); }
+    } gate_release;
+    auto send_goal_future = action_client->async_send_goal(PullAction::Goal{});
+    WaitForFuture(send_goal_future);
+    if (HasFatalFailure()) {
+      return;
+    }
+    ASSERT_NE(send_goal_future.get(), nullptr);
+    std::unique_lock<std::mutex> lock(g_pull_gate.mutex);
+    ASSERT_TRUE(g_pull_gate.changed.wait_for(lock, std::chrono::seconds(5),
+                                             [] { return g_pull_gate.entered; }));
+    bool stopping = false;
+    bool stopped = false;
+    bool call_had_returned = false;
+    std::thread stopper([&] {
+      {
+        std::lock_guard<std::mutex> stopper_lock(g_pull_gate.mutex);
+        stopping = true;
+        g_pull_gate.changed.notify_all();
+      }
+      stop();
+      std::lock_guard<std::mutex> stopper_lock(g_pull_gate.mutex);
+      stopped = true;
+      call_had_returned = g_pull_gate.returned;
+      g_pull_gate.changed.notify_all();
+    });
+    g_pull_gate.changed.wait(lock, [&] { return stopping; });
+    EXPECT_FALSE(g_pull_gate.changed.wait_for(lock, std::chrono::milliseconds(500),
+                                              [&] { return stopped; }))
+        << "stopping returned while the goal's runtime call was still held";
+    if (while_stopping) {
+      while_stopping();
+    }
+    g_pull_gate.released = true;
+    g_pull_gate.changed.notify_all();
+    EXPECT_TRUE(g_pull_gate.changed.wait_for(lock, std::chrono::seconds(5),
+                                             [&] { return stopped; }));
+    lock.unlock();
+    stopper.join();
+    EXPECT_TRUE(call_had_returned) << "stopping returned before the runtime call did";
+  }
+
   std::unique_ptr<RuntimeSession> session_;
   std::unique_ptr<RuntimeControlAdapter> runtime_adapter_;
   std::unique_ptr<RuntimeControlNodeAdapter> node_adapter_;
@@ -256,10 +392,10 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
 
   auto commit_request =
       std::make_shared<RuntimeControlNodeAdapter::CommitConfigurationSrv::Request>();
-  commit_request->runtime_snapshot_json = kRuntimeSnapshot;
   commit_request->actor = "ros2.commit_service";
   commit_request->reason = "operator commit";
-  commit_request->expected_base_configuration_id = "base-id";
+  commit_request->has_expected_base_configuration_id = true;
+  commit_request->expected_base_configuration_id = kCurrentConfigurationId;
   commit_request->changed_ros_parameter_hints = {"thermal_control.max_rpm"};
 
   auto commit_future = commit_client->async_send_request(commit_request);
@@ -279,7 +415,6 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
 
   auto rollback_request =
       std::make_shared<RuntimeControlNodeAdapter::RollbackDirtySrv::Request>();
-  rollback_request->runtime_snapshot_json = kRuntimeSnapshot;
   rollback_request->actor = "ros2.rollback_service";
   rollback_request->rollback_ros_parameter_names = {"thermal_control.max_rpm"};
 
@@ -291,25 +426,6 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
   EXPECT_EQ(g_state.last_operation,
             static_cast<uint32_t>(RuntimeOperation::kRollbackDirty));
 
-  auto check_client =
-      client_node_->create_client<RuntimeControlNodeAdapter::CheckForUpdatesSrv>(
-          "/configflux/runtime_control/check_for_updates");
-  WaitForService<RuntimeControlNodeAdapter::CheckForUpdatesSrv>(check_client);
-
-  auto check_request =
-      std::make_shared<RuntimeControlNodeAdapter::CheckForUpdatesSrv::Request>();
-  check_request->runtime_snapshot_json = kRuntimeSnapshot;
-  check_request->backend_connected = false;
-  check_request->pending_update_summary = "offline";
-
-  auto check_future = check_client->async_send_request(check_request);
-  WaitForFuture(check_future);
-  auto check_response = check_future.get();
-  ASSERT_TRUE(check_response->result.successful)
-      << check_response->result.reason;
-  EXPECT_EQ(g_state.last_operation,
-            static_cast<uint32_t>(RuntimeOperation::kCheckForUpdates));
-
   auto sync_status_client =
       client_node_->create_client<RuntimeControlNodeAdapter::GetSyncStatusSrv>(
           "/configflux/runtime_control/get_sync_status");
@@ -317,7 +433,6 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
 
   auto sync_status_request =
       std::make_shared<RuntimeControlNodeAdapter::GetSyncStatusSrv::Request>();
-  sync_status_request->runtime_snapshot_json = kRuntimeSnapshot;
 
   auto sync_status_future =
       sync_status_client->async_send_request(sync_status_request);
@@ -339,7 +454,6 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
   auto export_request =
       std::make_shared<RuntimeControlNodeAdapter::ExportPendingSyncBundleSrv::
                            Request>();
-  export_request->runtime_snapshot_json = kRuntimeSnapshot;
   export_request->max_audit_events = 64;
 
   auto export_future = export_client->async_send_request(export_request);
@@ -349,24 +463,125 @@ TEST_F(RuntimeControlNodeAdapterTest, ServicesMapToRuntimeControlOperations) {
       << export_response->result.reason;
   EXPECT_EQ(g_state.last_operation,
             static_cast<uint32_t>(RuntimeOperation::kExportPendingSyncBundle));
+}
 
-  auto push_client =
-      client_node_->create_client<RuntimeControlNodeAdapter::PushAuditEventsSrv>(
-          "/configflux/runtime_control/push_audit_events");
-  WaitForService<RuntimeControlNodeAdapter::PushAuditEventsSrv>(push_client);
+// ADR-0065 D10 (REQ-SDK-ROS2-006): over CommitConfiguration.srv the presence
+// flag, not the string, says whether the caller sent a compare-and-swap guard.
+TEST_F(RuntimeControlNodeAdapterTest, CommitGuardPresenceIsExplicit) {
+  using CommitSrv = RuntimeControlNodeAdapter::CommitConfigurationSrv;
+  auto client = client_node_->create_client<CommitSrv>(
+      "/configflux/runtime_control/commit_configuration");
+  WaitForService<CommitSrv>(client);
+  const auto commit = [&](bool has_guard, const std::string& guard) {
+    ResetFakeState();
+    auto request = std::make_shared<CommitSrv::Request>();
+    request->actor = "ros2.commit_service";
+    request->has_expected_base_configuration_id = has_guard;
+    request->expected_base_configuration_id = guard;
+    return Call<CommitSrv>(client, request);
+  };
+  const auto commit_ran = [] {
+    return g_state.last_operation ==
+           static_cast<uint32_t>(RuntimeOperation::kCommitConfiguration);
+  };
 
-  auto push_request =
-      std::make_shared<RuntimeControlNodeAdapter::PushAuditEventsSrv::Request>();
-  push_request->runtime_snapshot_json = kRuntimeSnapshot;
-  push_request->backend_connected = true;
-  push_request->max_events = 11;
+  // No flag and no id: an unguarded commit, sent with no guard field.
+  const RuntimeControlResultMsg unguarded = commit(false, "");
+  EXPECT_TRUE(unguarded.successful) << unguarded.reason;
+  EXPECT_TRUE(commit_ran());
+  EXPECT_EQ(g_state.last_request_json.find("expected_base_configuration_id"),
+            std::string::npos);
 
-  auto push_future = push_client->async_send_request(push_request);
-  WaitForFuture(push_future);
-  auto push_response = push_future.get();
-  ASSERT_TRUE(push_response->result.successful) << push_response->result.reason;
+  // The flag with an empty id: forwarded as sent, and refused by the runtime.
+  const RuntimeControlResultMsg blank = commit(true, "");
+  EXPECT_FALSE(blank.successful);
+  EXPECT_TRUE(commit_ran());
+  EXPECT_NE(g_state.last_request_json.find(R"("expected_base_configuration_id":"")"),
+            std::string::npos);
+  EXPECT_EQ(blank.runtime_code, "E_RUNTIME_COMMIT_INVALID");
+
+  // An id without the flag: a request error here, naming the field; the
+  // runtime is never called, even when the id would have matched.
+  const RuntimeControlResultMsg flagless = commit(false, kCurrentConfigurationId);
+  EXPECT_FALSE(flagless.successful);
+  EXPECT_EQ(g_state.last_operation, 0U);
+  EXPECT_EQ(flagless.sdk_status, static_cast<uint32_t>(RuntimeSdkStatus::kInvalidArgument));
+  EXPECT_NE(flagless.reason.find("has_expected_base_configuration_id"), std::string::npos)
+      << flagless.reason;
+
+  // The flag with a wrong id: forwarded, and refused by the runtime.
+  const std::string wrong(64, '0');
+  const RuntimeControlResultMsg mismatched = commit(true, wrong);
+  EXPECT_FALSE(mismatched.successful);
+  EXPECT_NE(g_state.last_request_json.find(R"("expected_base_configuration_id":")" + wrong),
+            std::string::npos);
+  EXPECT_EQ(mismatched.runtime_code, "E_RUNTIME_COMMIT_BASE_MISMATCH");
+
+  // And the flag with the current id commits.
+  const RuntimeControlResultMsg guarded = commit(true, kCurrentConfigurationId);
+  EXPECT_TRUE(guarded.successful) << guarded.reason;
+}
+
+// ADR-0065 D10 (REQ-SDK-ROS2-007): SetParametersAtomically.srv carries the
+// working-configuration guard under the same presence rule, and maps each
+// write by ROS parameter name to the runtime's path and value. The live
+// runtime's half is AtomicSetGuardIsForwarded in the link proof.
+TEST_F(RuntimeControlNodeAdapterTest, AtomicSetGuardPresenceIsExplicit) {
+  using AtomicSrv = RuntimeControlNodeAdapter::SetParametersAtomicallySrv;
+  auto client = client_node_->create_client<AtomicSrv>(
+      "/configflux/runtime_control/set_parameters_atomically");
+  WaitForService<AtomicSrv>(client);
+  PullUpdateWriteMsg write;
+  write.ros_parameter_name = "thermal_control.max_rpm";
+  write.value_type = PullUpdateWriteMsg::VALUE_TYPE_INT64;
+  write.int_value = 4700;
+  const auto set = [&](bool has_guard, const std::string& guard,
+                       const PullUpdateWriteMsg& entry) {
+    ResetFakeState();
+    auto request = std::make_shared<AtomicSrv::Request>();
+    request->writes.push_back(entry);
+    request->has_expected_working_configuration_id = has_guard;
+    request->expected_working_configuration_id = guard;
+    return Call<AtomicSrv>(client, request);
+  };
+
+  const RuntimeControlResultMsg unguarded = set(false, "", write);
+  EXPECT_TRUE(unguarded.successful) << unguarded.reason;
   EXPECT_EQ(g_state.last_operation,
-            static_cast<uint32_t>(RuntimeOperation::kPushAuditEvents));
+            static_cast<uint32_t>(RuntimeOperation::kSetParametersAtomically));
+  EXPECT_NE(g_state.last_request_json.find(
+                R"("writes":[{"path":"component.thermal_control.param.max_rpm","value":4700}])"),
+            std::string::npos)
+      << g_state.last_request_json;
+  EXPECT_EQ(g_state.last_request_json.find("expected_working_configuration_id"),
+            std::string::npos);
+
+  const RuntimeControlResultMsg current = set(true, kCurrentConfigurationId, write);
+  EXPECT_TRUE(current.successful) << current.reason;
+  EXPECT_NE(g_state.last_request_json.find(R"("expected_working_configuration_id":")" +
+                                           kCurrentConfigurationId + "\""),
+            std::string::npos);
+
+  const RuntimeControlResultMsg blank = set(true, "", write);
+  EXPECT_FALSE(blank.successful);
+  EXPECT_NE(g_state.last_request_json.find(R"("expected_working_configuration_id":"")"),
+            std::string::npos);
+  EXPECT_EQ(blank.runtime_code, "E_RUNTIME_DIRTY_INVALID");
+
+  const RuntimeControlResultMsg flagless = set(false, kCurrentConfigurationId, write);
+  EXPECT_FALSE(flagless.successful);
+  EXPECT_EQ(g_state.last_operation, 0U);
+  EXPECT_NE(flagless.reason.find("has_expected_working_configuration_id"), std::string::npos)
+      << flagless.reason;
+
+  // A leaf hash is pull_updates' per-write guard. An atomic set has no field
+  // to carry it, so the write is refused rather than sent without it.
+  PullUpdateWriteMsg hashed = write;
+  hashed.before_leaf_hash = "aabb";
+  const RuntimeControlResultMsg refused = set(false, "", hashed);
+  EXPECT_FALSE(refused.successful);
+  EXPECT_EQ(g_state.last_operation, 0U);
+  EXPECT_NE(refused.reason.find("before_leaf_hash"), std::string::npos) << refused.reason;
 }
 
 TEST_F(RuntimeControlNodeAdapterTest, PullActionMapsReconcileFlow) {
@@ -377,15 +592,11 @@ TEST_F(RuntimeControlNodeAdapterTest, PullActionMapsReconcileFlow) {
   ASSERT_TRUE(action_client->wait_for_action_server(std::chrono::seconds(2)));
 
   PullAction::Goal goal;
-  goal.runtime_snapshot_json = kRuntimeSnapshot;
   goal.reason = "apply offline bundle";
-  goal.backend_connected = false;
-  goal.source = PullAction::Goal::SOURCE_DIRECT_PUSH;
   goal.base_configuration_id =
       "base-config-id-11111111111111111111111111111111";
   goal.target_configuration_id =
       "target-config-id-222222222222222222222222222222";
-  goal.pending_update_summary = "offline direct push";
 
   configflux_ros2_sdk::msg::PullUpdateWrite write;
   write.ros_parameter_name = "thermal_control.max_rpm";
@@ -421,34 +632,113 @@ TEST_F(RuntimeControlNodeAdapterTest, PullActionMapsReconcileFlow) {
             std::string::npos);
 }
 
-TEST_F(RuntimeControlNodeAdapterTest, PullActionRejectsUnknownSourceValue) {
-  using PullAction = RuntimeControlNodeAdapter::PullUpdatesAction;
+// ADR-0073 D2 (REQ-SDK-ROS2-008): the node serves the control services and the
+// pull action, and nothing that checks for updates or acknowledges an upload.
+TEST_F(RuntimeControlNodeAdapterTest, ServesNoUpdateCheckOrUploadAcknowledgement) {
+  const std::string prefix = "/configflux/runtime_control/";
+  const std::vector<std::string> served = {
+      "commit_configuration", "set_parameters_atomically", "rollback_dirty",
+      "get_sync_status", "export_pending_sync_bundle", "pull_updates/_action/send_goal"};
+  std::map<std::string, std::vector<std::string>> names;
+  const auto all_served = [&] {
+    names = client_node_->get_service_names_and_types();
+    return std::all_of(served.begin(), served.end(),
+                       [&](const std::string& name) { return names.count(prefix + name) != 0; });
+  };
+  const auto deadline = std::chrono::steady_clock::now() + std::chrono::seconds(5);
+  while (!all_served() && std::chrono::steady_clock::now() < deadline) {
+    std::this_thread::sleep_for(std::chrono::milliseconds(50));
+  }
+  ASSERT_TRUE(all_served());
+  for (const auto& entry : names) {
+    EXPECT_EQ(entry.first.find("check_for_updates"), std::string::npos) << entry.first;
+    EXPECT_EQ(entry.first.find("push_audit_events"), std::string::npos) << entry.first;
+  }
+}
 
+// ADR-0073 D7 (REQ-SDK-ROS2-012): the runtime call cannot be interrupted once
+// it starts, so a cancel is rejected and the goal reports the runtime result.
+TEST_F(RuntimeControlNodeAdapterTest, PullCancelIsRejectedAndTheGoalReportsTheRuntimeResult) {
+  using PullAction = RuntimeControlNodeAdapter::PullUpdatesAction;
   auto action_client = rclcpp_action::create_client<PullAction>(
       client_node_, "/configflux/runtime_control/pull_updates");
   ASSERT_TRUE(action_client->wait_for_action_server(std::chrono::seconds(2)));
+  g_pull_gate.armed = true;
+  // Lets the goal thread finish however the test ends.
+  struct GateRelease {
+    ~GateRelease() { ReleasePullGate(); }
+  } gate_release;
 
   PullAction::Goal goal;
-  goal.runtime_snapshot_json = kRuntimeSnapshot;
-  goal.source = 255;
-
+  goal.actor = "ros2.pull_action";
   auto send_goal_future = action_client->async_send_goal(goal);
   WaitForFuture(send_goal_future);
   auto goal_handle = send_goal_future.get();
   ASSERT_NE(goal_handle, nullptr);
+  {
+    std::unique_lock<std::mutex> lock(g_pull_gate.mutex);
+    ASSERT_TRUE(g_pull_gate.changed.wait_for(lock, std::chrono::seconds(5),
+                                             [] { return g_pull_gate.entered; }));
+  }
 
+  auto cancel_future = action_client->async_cancel_goal(goal_handle);
+  WaitForFuture(cancel_future);
+  const auto cancel_response = cancel_future.get();
+  ASSERT_NE(cancel_response, nullptr);
+  EXPECT_EQ(cancel_response->return_code,
+            action_msgs::srv::CancelGoal::Response::ERROR_REJECTED);
+  EXPECT_TRUE(cancel_response->goals_canceling.empty());
+
+  ReleasePullGate();
   auto result_future = action_client->async_get_result(goal_handle);
   WaitForFuture(result_future);
   const auto wrapped_result = result_future.get();
-
   ASSERT_NE(wrapped_result.result, nullptr);
-  EXPECT_EQ(wrapped_result.code, rclcpp_action::ResultCode::ABORTED);
-  EXPECT_FALSE(wrapped_result.result->result.successful);
-  EXPECT_EQ(wrapped_result.result->result.sdk_status,
-            static_cast<uint32_t>(RuntimeSdkStatus::kInvalidArgument));
-  EXPECT_NE(wrapped_result.result->result.reason.find("unknown source"),
+  EXPECT_EQ(wrapped_result.code, rclcpp_action::ResultCode::SUCCEEDED);
+  EXPECT_TRUE(wrapped_result.result->result.successful) << wrapped_result.result->result.reason;
+  EXPECT_EQ(wrapped_result.result->result.runtime_status, "ok");
+  EXPECT_NE(wrapped_result.result->result.response_json.find("applied_paths"),
             std::string::npos);
-  EXPECT_EQ(g_state.last_operation, 0U);
+}
+
+// ADR-0073 D7 (REQ-SDK-ROS2-014): a goal runs to its end, so destroying the
+// adapter, or stopping its servers, waits for the goal's runtime call.
+TEST_F(RuntimeControlNodeAdapterTest, DestroyingTheAdapterWaitsForThePullGoalInFlight) {
+  StopWhileAPullIsHeld([this] { node_adapter_.reset(); });
+}
+
+TEST_F(RuntimeControlNodeAdapterTest, StopServersWaitsForThePullGoalInFlight) {
+  StopWhileAPullIsHeld([this] { node_adapter_->StopServers(); });
+}
+
+// StopServers would not wait for a goal that arrives once it has started, so
+// the adapter aborts that goal without calling the runtime.
+TEST_F(RuntimeControlNodeAdapterTest, AGoalArrivingWhileStopServersWaitsIsAborted) {
+  using PullAction = RuntimeControlNodeAdapter::PullUpdatesAction;
+  auto late_client = rclcpp_action::create_client<PullAction>(
+      client_node_, "/configflux/runtime_control/pull_updates");
+  ASSERT_TRUE(late_client->wait_for_action_server(std::chrono::seconds(2)));
+  StopWhileAPullIsHeld([this] { node_adapter_->StopServers(); }, [&] {
+    SCOPED_TRACE("a goal that arrives while StopServers waits must be aborted at once");
+    auto send_goal_future = late_client->async_send_goal(PullAction::Goal{});
+    WaitForFuture(send_goal_future);
+    if (HasFatalFailure()) {
+      return;
+    }
+    const auto goal_handle = send_goal_future.get();
+    ASSERT_NE(goal_handle, nullptr);
+    auto result_future = late_client->async_get_result(goal_handle);
+    WaitForFuture(result_future);
+    if (HasFatalFailure()) {
+      return;
+    }
+    const auto wrapped_result = result_future.get();
+    ASSERT_NE(wrapped_result.result, nullptr);
+    EXPECT_EQ(wrapped_result.code, rclcpp_action::ResultCode::ABORTED);
+    EXPECT_TRUE(wrapped_result.result->result.runtime_status.empty());
+    EXPECT_NE(wrapped_result.result->result.reason.find("stopping its servers"),
+              std::string::npos);
+  });
 }
 
 TEST_F(RuntimeControlNodeAdapterTest,
@@ -462,7 +752,6 @@ TEST_F(RuntimeControlNodeAdapterTest,
 
   auto commit_request =
       std::make_shared<RuntimeControlNodeAdapter::CommitConfigurationSrv::Request>();
-  commit_request->runtime_snapshot_json = kRuntimeSnapshot;
   auto commit_future = commit_client->async_send_request(commit_request);
   WaitForFuture(commit_future);
   auto commit_response = commit_future.get();
@@ -471,20 +760,14 @@ TEST_F(RuntimeControlNodeAdapterTest,
             std::string::npos);
   EXPECT_EQ(g_state.last_operation, 0U);
 
-  auto check_client =
-      client_node_->create_client<RuntimeControlNodeAdapter::CheckForUpdatesSrv>(
-          "/configflux/runtime_control/check_for_updates");
-  WaitForService<RuntimeControlNodeAdapter::CheckForUpdatesSrv>(check_client);
-
-  auto check_request =
-      std::make_shared<RuntimeControlNodeAdapter::CheckForUpdatesSrv::Request>();
-  check_request->runtime_snapshot_json = kRuntimeSnapshot;
-  auto check_future = check_client->async_send_request(check_request);
-  WaitForFuture(check_future);
-  auto check_response = check_future.get();
-  EXPECT_FALSE(check_response->result.successful);
-  EXPECT_NE(check_response->result.reason.find("lifecycle inactive state"),
-            std::string::npos);
+  using AtomicSrv = RuntimeControlNodeAdapter::SetParametersAtomicallySrv;
+  auto atomic_client = client_node_->create_client<AtomicSrv>(
+      "/configflux/runtime_control/set_parameters_atomically");
+  WaitForService<AtomicSrv>(atomic_client);
+  auto atomic_request = std::make_shared<AtomicSrv::Request>();
+  const RuntimeControlResultMsg atomic_result = Call<AtomicSrv>(atomic_client, atomic_request);
+  EXPECT_FALSE(atomic_result.successful);
+  EXPECT_NE(atomic_result.reason.find("lifecycle inactive state"), std::string::npos);
   EXPECT_EQ(g_state.last_operation, 0U);
 
   auto sync_status_client =
@@ -494,7 +777,6 @@ TEST_F(RuntimeControlNodeAdapterTest,
 
   auto sync_status_request =
       std::make_shared<RuntimeControlNodeAdapter::GetSyncStatusSrv::Request>();
-  sync_status_request->runtime_snapshot_json = kRuntimeSnapshot;
   auto sync_status_future =
       sync_status_client->async_send_request(sync_status_request);
   WaitForFuture(sync_status_future);
@@ -510,7 +792,6 @@ TEST_F(RuntimeControlNodeAdapterTest,
   ASSERT_TRUE(action_client->wait_for_action_server(std::chrono::seconds(2)));
 
   PullAction::Goal goal;
-  goal.runtime_snapshot_json = kRuntimeSnapshot;
   auto send_goal_future = action_client->async_send_goal(goal);
   WaitForFuture(send_goal_future);
   EXPECT_EQ(send_goal_future.get(), nullptr);
@@ -529,7 +810,6 @@ TEST_F(RuntimeControlNodeAdapterTest, LifecyclePolicyCanAllowInactiveCommit) {
 
   auto commit_request =
       std::make_shared<RuntimeControlNodeAdapter::CommitConfigurationSrv::Request>();
-  commit_request->runtime_snapshot_json = kRuntimeSnapshot;
   auto commit_future = commit_client->async_send_request(commit_request);
   WaitForFuture(commit_future);
   auto commit_response = commit_future.get();

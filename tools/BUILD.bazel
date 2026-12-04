@@ -35,6 +35,15 @@ sh_binary(
     srcs = ["run_ros2_colcon.sh"],
 )
 
+# The SDK prefix stager (ADR-0065 D1) and the templates it renders; a target
+# that stages a prefix from the Bazel-built archive depends on both.
+exports_files(["stage_sdk_prefix.sh"])
+
+filegroup(
+    name = "sdk_package_templates",
+    srcs = glob(["sdk_package/*"]),
+)
+
 # --- Hermetic cue toolchain (mirrors the internal //tools cue targets; the two
 # internal-only *_test targets are omitted). Lets the shipped cue scripts
 # resolve //tools:cue_binary in the public tree. ---

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // Bounded reads for the two operator-supplied input files — `--selection-file`
-// and `--manifest` (configflux-c16x).
+// and `--manifest`.
 //
 // Both flags name a path the operator hands in, and both were read with a bare
 // `std::fs::read`: no file type was settled and no bound applied, so either
@@ -9,7 +9,7 @@
 // exhausted, and either pointed at a FIFO blocked in `open(2)` and then
 // buffered whatever arrived.
 //
-// The shape is the interpreter's `read_request_file` (configflux-mtmi), and the
+// The shape is the interpreter's `read_request_file`, and the
 // bound is the SAME 8 MiB the interpreter and the runtime apply to a request
 // payload, so the three surfaces agree about how large an input file may be.
 // A `stat()` size bounds what a read returns for a regular file and for nothing
@@ -146,7 +146,7 @@ mod tests {
         if !std::path::Path::new(CHARACTER_DEVICE).exists() {
             return;
         }
-        let fixture = compile_fixture("c16x-devzero-selection", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-devzero-selection", HERO_DEFS, HERO_COMPONENTS);
         let (code, _stdout, err) = cfx_within_5s(&[
             "cfx",
             "options",
@@ -170,7 +170,7 @@ mod tests {
         if !std::path::Path::new(CHARACTER_DEVICE).exists() {
             return;
         }
-        let fixture = compile_fixture("c16x-devzero-manifest", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-devzero-manifest", HERO_DEFS, HERO_COMPONENTS);
         let out = fixture.out("devzero_out").to_string_lossy().into_owned();
         let (code, _stdout, err) = cfx_within_5s(&[
             "cfx",
@@ -193,7 +193,7 @@ mod tests {
 
     #[test]
     fn selection_file_over_the_bound_is_refused() {
-        let fixture = compile_fixture("c16x-oversized-selection", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-oversized-selection", HERO_DEFS, HERO_COMPONENTS);
         let path = sparse_file(
             &fixture,
             "oversized.selection.json",
@@ -220,7 +220,7 @@ mod tests {
 
     #[test]
     fn manifest_over_the_bound_is_refused() {
-        let fixture = compile_fixture("c16x-oversized-manifest", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-oversized-manifest", HERO_DEFS, HERO_COMPONENTS);
         let path = sparse_file(
             &fixture,
             "oversized.environments.json",
@@ -256,7 +256,7 @@ mod tests {
         // bound is read whole and fails as the malformed document it is — a
         // reader that refused it would be a silent behaviour change for every
         // input that is merely large.
-        let fixture = compile_fixture("c16x-onbound-selection", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-onbound-selection", HERO_DEFS, HERO_COMPONENTS);
         let path = sparse_file(
             &fixture,
             "onbound.selection.json",
@@ -285,7 +285,7 @@ mod tests {
         // A FIFO with no writer blocks in `open(2)` forever. Settling the file
         // type from `stat()` — which does not block — is what keeps `cfx` from
         // hanging on a path an operator mistyped.
-        let fixture = compile_fixture("c16x-fifo-selection", HERO_DEFS, HERO_COMPONENTS);
+        let fixture = compile_fixture("input-bound-fifo-selection", HERO_DEFS, HERO_COMPONENTS);
         let Some(path) = make_fifo(&fixture, "selection.fifo") else {
             return;
         };

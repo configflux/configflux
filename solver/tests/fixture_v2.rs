@@ -1,7 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // Shared v2 multi-part CCM fixture builders for the solver integration
-// tests under `solver/tests/`. configflux-mwyp.
+// tests under `solver/tests/`.
+//
+// ADR-0077 D3: the top level is version 3. It carries the clause section
+// `ccm.cnf.bin` and the three manifest members binding it, the engine and
+// the top-level symbol table; the partition directories stay at version 2.
 //
 // Each integration test (`load_ccm_real_fixture`, `valid_options_bdd`,
 // `apply_retract`) hand-rolls a `(symbols, bdd)` pair appropriate to
@@ -40,7 +44,7 @@ static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Create a temp dir that cannot collide with any other path this process
 /// hands out, and return it.
 ///
-/// Determinism (configflux-q5rr, configflux-rvpb): the solver tests' old name
+/// Determinism: the solver tests' old name
 /// was `<prefix>-<label>-<pid>`, with no clock component at all, so two tests
 /// reaching one helper with one label got the *same* directory every time —
 /// unique only because each caller happened to pass a distinct label. The
@@ -167,7 +171,65 @@ pub fn build_per_partition_manifest_json(
     v
 }
 
-/// Compute the top-level `ccm_hash` per ADR-0012 §5 Step 3-4.
+/// The ADR-0077 D3 members of a top-level manifest.
+pub struct TopMembers {
+    pub clause_sha256: String,
+    pub serving_engine: &'static str,
+    pub symbols_sha256: String,
+}
+
+impl TopMembers {
+    /// The members binding `clause_bytes` and `top_symbols_bytes`, with the
+    /// engine the compiler names for `partition_count` partitions: `"bdd"`
+    /// for one partition without a bridge, `"sat"` otherwise.
+    pub fn new(
+        clause_bytes: &[u8],
+        top_symbols_bytes: &[u8],
+        partition_count: usize,
+        has_bridge: bool,
+    ) -> Self {
+        let digest = |bytes: &[u8]| -> String {
+            let raw: [u8; 32] = Sha256::digest(bytes).into();
+            hex32(&raw)
+        };
+        Self {
+            clause_sha256: digest(clause_bytes),
+            serving_engine: if partition_count == 1 && !has_bridge { "bdd" } else { "sat" },
+            symbols_sha256: digest(top_symbols_bytes),
+        }
+    }
+}
+
+/// The length of the `variable_order` list of a `ccm.symbols.json` payload.
+pub fn symbol_count(symbols_bytes: &[u8]) -> u32 {
+    let symbols: serde_json::Value = serde_json::from_slice(symbols_bytes).expect("symbols json");
+    let order = symbols["variable_order"].as_array().expect("variable_order list");
+    u32::try_from(order.len()).expect("symbol count fits u32")
+}
+
+/// A clause section with no group: the 32-byte header alone (design
+/// section 4), for `symbol_count` symbols and no auxiliary.
+pub fn header_only_clause_section(symbol_count: u32) -> Vec<u8> {
+    let mut out = b"CCMC\x01\0\0\0".to_vec();
+    out.extend_from_slice(&symbol_count.to_le_bytes());
+    // aux_count, group_count, clause_count (u32 each), literal_count (u64).
+    out.extend_from_slice(&[0u8; 20]);
+    out
+}
+
+/// One entry of the ADR-0054 §5.4 constraint roster of a top-level
+/// manifest. Field order is lexicographic, as the loader re-serializes it.
+#[derive(Serialize)]
+pub struct RosterEntry {
+    pub condition: String,
+    pub id: String,
+    pub root_index: u32,
+}
+
+/// Compute the top-level `ccm_hash` per ADR-0012 §5 Step 3-4, under the
+/// v3 tag and with the ADR-0077 D3 members in the pre-image. An empty
+/// `roster` is omitted from the pre-image, as the emitter omits it.
+#[allow(clippy::too_many_arguments)]
 pub fn top_level_hash(
     bound_model_hash_hex: &str,
     var_count: u32,
@@ -175,15 +237,22 @@ pub fn top_level_hash(
     partitions: &[String],
     has_bridge: bool,
     per_partition_hashes: &[[u8; 32]],
+    members: &TopMembers,
+    roster: &[RosterEntry],
 ) -> [u8; 32] {
     #[derive(Serialize)]
     struct TopPreImage<'a> {
         algorithm: &'a str,
         algorithm_params: &'a BTreeMap<String, String>,
         bound_model_hash: &'a str,
+        clause_sha256: &'a str,
+        #[serde(skip_serializing_if = "<[RosterEntry]>::is_empty")]
+        constraints: &'a [RosterEntry],
         node_count: u64,
         partition_manifest: &'a str,
         schema_version: u32,
+        serving_engine: &'a str,
+        symbols_sha256: &'a str,
         var_count: u32,
     }
     let params: BTreeMap<String, String> = BTreeMap::new();
@@ -191,9 +260,13 @@ pub fn top_level_hash(
         algorithm: "robdd-handrolled-v1",
         algorithm_params: &params,
         bound_model_hash: bound_model_hash_hex,
+        clause_sha256: &members.clause_sha256,
+        constraints: roster,
         node_count,
         partition_manifest: "partition-manifest.json",
-        schema_version: 2,
+        schema_version: 3,
+        serving_engine: members.serving_engine,
+        symbols_sha256: &members.symbols_sha256,
         var_count,
     };
     let top_canon = serde_json::to_vec(&top_pre).expect("top preimage");
@@ -210,7 +283,7 @@ pub fn top_level_hash(
     };
     let pm_canon = serde_json::to_vec(&pm_pre).expect("pm preimage");
     let mut hasher = Sha256::new();
-    hasher.update(b"configflux.ccm.v2\n");
+    hasher.update(b"configflux.ccm.v3\n");
     hasher.update(&top_canon);
     hasher.update(b"\n");
     hasher.update(&pm_canon);
@@ -221,14 +294,16 @@ pub fn top_level_hash(
     hasher.finalize().into()
 }
 
-/// Serialize the top-level v2 `ccm.manifest.json` carrying the
-/// `partition_manifest` field (the v2-only required key per ADR-0005
-/// Amendment 1 §12).
+/// Serialize the top-level v3 `ccm.manifest.json` carrying the
+/// `partition_manifest` field (ADR-0005 Amendment 1 §12) and the
+/// ADR-0077 D3 members, and the constraint roster when it is not empty.
 pub fn build_top_level_manifest_json(
     bound_model_hash_hex: &str,
     var_count: u32,
     node_count: u64,
     top_hash_hex: &str,
+    members: &TopMembers,
+    roster: &[RosterEntry],
 ) -> Vec<u8> {
     #[derive(Serialize)]
     struct TopOut<'a> {
@@ -236,11 +311,16 @@ pub fn build_top_level_manifest_json(
         algorithm_params: &'a BTreeMap<String, String>,
         bound_model_hash: &'a str,
         ccm_hash: &'a str,
+        clause_sha256: &'a str,
+        #[serde(skip_serializing_if = "<[RosterEntry]>::is_empty")]
+        constraints: &'a [RosterEntry],
         construction_wall_time_us: u64,
         emitted_at: &'a str,
         node_count: u64,
         partition_manifest: &'a str,
         schema_version: u32,
+        serving_engine: &'a str,
+        symbols_sha256: &'a str,
         var_count: u32,
     }
     let params: BTreeMap<String, String> = BTreeMap::new();
@@ -249,11 +329,15 @@ pub fn build_top_level_manifest_json(
         algorithm_params: &params,
         bound_model_hash: bound_model_hash_hex,
         ccm_hash: top_hash_hex,
+        clause_sha256: &members.clause_sha256,
+        constraints: roster,
         construction_wall_time_us: 0,
         emitted_at: "1970-01-01T00:00:00Z",
         node_count,
         partition_manifest: "partition-manifest.json",
-        schema_version: 2,
+        schema_version: 3,
+        serving_engine: members.serving_engine,
+        symbols_sha256: &members.symbols_sha256,
         var_count,
     };
     let mut v = serde_json::to_vec(&top).expect("top manifest");
@@ -312,29 +396,20 @@ pub fn materialize_single_partition_ccm(
         &pp_hash_hex,
     );
 
-    let partitions = vec!["partition-0000".to_string()];
-    let top_hash = top_level_hash(
-        bound_model_hash_hex,
-        var_count,
-        node_count,
-        &partitions,
-        false,
-        &[pp_hash],
-    );
-    let top_hash_hex = hex32(&top_hash);
-    let top_manifest = build_top_level_manifest_json(
-        bound_model_hash_hex,
-        var_count,
-        node_count,
-        &top_hash_hex,
-    );
-    let pm = build_partition_manifest_json(&partitions, false, &top_hash_hex);
-
     let dir = base.join("ccm");
     fs::create_dir_all(&dir).expect("mkdir ccm/");
-    fs::write(dir.join("ccm.manifest.json"), &top_manifest).expect("write top manifest");
-    fs::write(dir.join("ccm.symbols.json"), symbols_bytes).expect("write top symbols");
-    fs::write(dir.join("partition-manifest.json"), &pm).expect("write partition-manifest");
+    TopLevel {
+        bound_model_hash_hex,
+        var_count,
+        node_count,
+        symbols_bytes,
+        clause_bytes: None,
+        partitions: &["partition-0000".to_string()],
+        has_bridge: false,
+        per_partition_hashes: &[pp_hash],
+        roster: &[],
+    }
+    .write(&dir);
 
     let p0 = dir.join("partition-0000");
     fs::create_dir_all(&p0).expect("mkdir partition-0000");
@@ -362,9 +437,9 @@ pub struct PartitionPayload<'a> {
 ///
 /// `top_union_symbols_bytes` is the top-level `ccm.symbols.json` payload
 /// (the union of per-partition symbol indices per ADR-0005 §4
-/// Amendment); fixtures may pass any well-formed v2 symbols JSON
-/// because the solver does not currently cross-check it against the
-/// per-partition ones. The `var_count` / `node_count` parameters here
+/// Amendment); fixtures may pass any internally consistent v2 symbols
+/// JSON because the solver does not cross-check it against the
+/// per-partition ones. The header-only clause section is sized to it. The `var_count` / `node_count` parameters here
 /// are the top-level *totals* per ADR-0005 Amendment 1 §12.
 pub fn materialize_multi_partition_ccm(
     base: &Path,
@@ -445,27 +520,99 @@ pub fn materialize_multi_partition_ccm(
     }
 
     // Top-level chain.
-    let top_hash = top_level_hash(
+    TopLevel {
         bound_model_hash_hex,
-        top_var_count,
-        top_node_count,
-        &partition_names,
+        var_count: top_var_count,
+        node_count: top_node_count,
+        symbols_bytes: top_union_symbols_bytes,
+        clause_bytes: None,
+        partitions: &partition_names,
         has_bridge,
-        &per_partition_hashes,
-    );
-    let top_hex = hex32(&top_hash);
-    let top_manifest = build_top_level_manifest_json(
-        bound_model_hash_hex,
-        top_var_count,
-        top_node_count,
-        &top_hex,
-    );
-    let pm = build_partition_manifest_json(&partition_names, has_bridge, &top_hex);
-
-    fs::write(dir.join("ccm.manifest.json"), &top_manifest).expect("write top manifest");
-    fs::write(dir.join("ccm.symbols.json"), top_union_symbols_bytes)
-        .expect("write top symbols");
-    fs::write(dir.join("partition-manifest.json"), &pm).expect("write partition-manifest");
-
+        per_partition_hashes: &per_partition_hashes,
+        roster: &[],
+    }
+    .write(&dir);
     dir
+}
+
+/// Lay down a zero-partition v3 CCM directory (design section 5): no
+/// partition, no bridge, `node_count` 0, `var_count` the symbol count,
+/// engine `"sat"`. `clause_bytes` is the clause section and `roster` the
+/// constraint roster its roster indices point into. Returns the directory
+/// path callers pass to `Session::load_ccm`.
+pub fn materialize_zero_partition_ccm(
+    base: &Path,
+    symbols_bytes: &[u8],
+    clause_bytes: &[u8],
+    roster: &[RosterEntry],
+    bound_model_hash_hex: &str,
+) -> PathBuf {
+    let dir = base.join("ccm");
+    fs::create_dir_all(&dir).expect("mkdir ccm/");
+    TopLevel {
+        bound_model_hash_hex,
+        var_count: symbol_count(symbols_bytes),
+        node_count: 0,
+        symbols_bytes,
+        clause_bytes: Some(clause_bytes),
+        partitions: &[],
+        has_bridge: false,
+        per_partition_hashes: &[],
+        roster,
+    }
+    .write(&dir);
+    dir
+}
+
+/// The top-level files of a v3 artifact whose partitions are already
+/// hashed: manifest, symbols, clause section and partition manifest.
+pub struct TopLevel<'a> {
+    pub bound_model_hash_hex: &'a str,
+    pub var_count: u32,
+    pub node_count: u64,
+    /// The top-level `ccm.symbols.json`.
+    pub symbols_bytes: &'a [u8],
+    /// The clause section; `None` writes the header alone over the
+    /// symbol count of `symbols_bytes`.
+    pub clause_bytes: Option<&'a [u8]>,
+    pub partitions: &'a [String],
+    pub has_bridge: bool,
+    pub per_partition_hashes: &'a [[u8; 32]],
+    /// The constraint roster; empty writes none.
+    pub roster: &'a [RosterEntry],
+}
+
+impl TopLevel<'_> {
+    pub fn write(self, dir: &Path) {
+        let clauses = match self.clause_bytes {
+            Some(bytes) => bytes.to_vec(),
+            None => header_only_clause_section(symbol_count(self.symbols_bytes)),
+        };
+        let members =
+            TopMembers::new(&clauses, self.symbols_bytes, self.partitions.len(), self.has_bridge);
+        let top_hash = top_level_hash(
+            self.bound_model_hash_hex,
+            self.var_count,
+            self.node_count,
+            self.partitions,
+            self.has_bridge,
+            self.per_partition_hashes,
+            &members,
+            self.roster,
+        );
+        let top_hex = hex32(&top_hash);
+        let manifest = build_top_level_manifest_json(
+            self.bound_model_hash_hex,
+            self.var_count,
+            self.node_count,
+            &top_hex,
+            &members,
+            self.roster,
+        );
+        let pm = build_partition_manifest_json(self.partitions, self.has_bridge, &top_hex);
+        fs::write(dir.join("ccm.manifest.json"), &manifest).expect("write top manifest");
+        fs::write(dir.join("ccm.symbols.json"), self.symbols_bytes).expect("write top symbols");
+        fs::write(dir.join("ccm.cnf.bin"), &clauses).expect("write clause section");
+        fs::write(dir.join("partition-manifest.json"), &pm).expect("write partition-manifest");
+    }
 }

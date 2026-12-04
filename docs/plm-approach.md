@@ -1,5 +1,7 @@
 # ConfigFlux PLM Pipeline (150% -> 100% -> Consumable Outputs)
 
+Status: guide
+
 This document defines how ConfigFlux supports software product line engineering:
 model many possible products (150%), select one concrete product context, and emit
 auditable outputs (100%) for build-time or runtime consumption.
@@ -76,19 +78,35 @@ flowchart LR
 ```
 
 ## Implementation Snapshot (Current)
-- Implemented:
+- Shipped:
   - CUE-exported JSON chunk ingestion/merge.
   - Link/verify checks (including dependency and condition checks).
   - Scoped and full in-memory resolution APIs.
   - Artifact references in schema and artifact parameter validation.
   - Incremental IR chunk/index emission and integrity verification.
-- Planned:
-  - Stable CLI contracts for compile/resolve/emit.
-  - Model Parser/Loader app for post-compile selection and resolution.
-  - Generator backends (headers/macros, manifest, config DB).
-  - Commissioning selection flow contract (input/output API).
-  - Runtime configuration daemon for loading and serving parameter/artifact outputs.
-  - First-class software BOM emitter.
+  - Frozen CLI contracts for the interpreter and the runtime:
+    [`docs/interpreter-cli-contract.md`](interpreter-cli-contract.md),
+    [`docs/runtime-cli-contract.md`](runtime-cli-contract.md) and
+    [`docs/runtime-v2-contract.md`](runtime-v2-contract.md).
+  - The Model Parser/Loader application, shipped as the interpreter, and the
+    commissioning selection flow it serves: `open`, `init-selection-state`,
+    `options`, `select`, `explain` and `resolve`
+    ([`docs/interpreter-cli-contract.md`](interpreter-cli-contract.md)).
+  - A build-time generator: `export-resolved` with profile
+    `cpp_early_binding_v1` writes `config.hpp` and `config_build_flags.cmake`
+    ([`docs/cmake-integration-guide.md`](cmake-integration-guide.md)).
+  - A software BOM emitter: `export-software-bom`
+    ([`docs/software-bom-schema.md`](software-bom-schema.md)).
+  - A runtime that serves and changes parameter values in a session, as a
+    command-line tool and as a C ABI library
+    ([`docs/runtime-v2-contract.md`](runtime-v2-contract.md),
+    [`docs/runtime-c-abi.md`](runtime-c-abi.md)).
+- Not shipped:
+  - Generator backends other than the C++ early-binding one (no manifest or
+    config-DB generator).
+  - A resident runtime daemon. The runtime keeps no state between processes; a
+    caller stores the `runtime_snapshot` and passes it back
+    ([`docs/runtime-v2-persistence.md`](runtime-v2-persistence.md)).
 
 ## Documentation Next Steps
 1) Lock a canonical output schema for 100% outputs and software BOM.
@@ -97,7 +115,7 @@ flowchart LR
 4) Define target runtime daemon contract (loader, CRUD boundary, sync/promotion extension points).
 
 Reference:
-- Cross-application contract baseline is maintained in `docs/interface-contracts.md`.
-- Canonical end-to-end data model is maintained in `docs/model-spec.md`.
-- Canonical software BOM schema is maintained in `docs/software-bom-schema.md`.
-- Canonical end-to-end worked example is maintained in `docs/canonical-worked-example.md`.
+- Cross-application contract baseline is maintained in [`docs/interface-contracts.md`](interface-contracts.md).
+- Canonical end-to-end data model is maintained in [`docs/model-spec.md`](model-spec.md).
+- Canonical software BOM schema is maintained in [`docs/software-bom-schema.md`](software-bom-schema.md).
+- Canonical end-to-end worked example is maintained in [`docs/canonical-worked-example.md`](canonical-worked-example.md).

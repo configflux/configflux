@@ -2,10 +2,10 @@
 
 pub(crate) use clap::{error::ErrorKind, Args, Parser, Subcommand};
 // Selection-chain commands route through the shared `session_compose` crate
-// (configflux-g3f.2 / ADR-0017; extracted from the interpreter's `solver_session`
-// module, configflux-kkhc); the legacy selection functions are called internally
-// by the crate as its fallback. explain also routes through it (configflux-whyt /
-// ADR-0031: solver-decided labeled unsat core → compiler `explain_rejection`).
+// (ADR-0017; extracted from the interpreter's `solver_session`
+// module); the legacy selection functions are called internally
+// by the crate as its fallback. explain also routes through it
+// (ADR-0031: solver-decided labeled unsat core → compiler `explain_rejection`).
 // open / init / export stay on the compiler API (§4 "left in place").
 pub(crate) use compiler::loader_api::{
     export_resolved, export_software_bom, initialize_selection_state, open_model,
@@ -36,14 +36,14 @@ pub(crate) const EXIT_COMMAND_ERROR: u8 = 2;
 // `docs/diagnostics.md` promises to list every code the compiler, interpreter
 // and runtime can emit, and the generator behind it scans for `pub const E_*`
 // (ADR-0044 D4) — so a crate-private constant is one that published registry can
-// never name, and the promise stays false while the visibility says otherwise
-// (configflux-d3ga, the interpreter half of configflux-p8ki). They are frozen
+// never name, and the promise stays false while the visibility says otherwise.
+// They are frozen
 // too, exactly as the runtime's five are: section 4.1 of
 // `docs/interpreter-cli-contract.md` lists them as the vocabulary that
 // discriminates that document's frozen exit code `1`, and the repository lint
 // holds the list and these declarations equal in both directions — so adding,
-// renaming or removing one here without editing that section fails the gate
-// (configflux-dxap). Section 8 of `docs/interface-contracts.md` does not settle
+// renaming or removing one here without editing that section fails the gate.
+// Section 8 of `docs/interface-contracts.md` does not settle
 // that question: it keeps the presentation CLI (`cfx`) unfrozen, and reading it
 // as though it covered `configflux-interpreter`, a different binary with a
 // contract document of its own, is what left this list unguarded. Nor does
@@ -192,7 +192,7 @@ where
             stderr,
             initialize_selection_state,
         ),
-        // configflux-g3f.2 / ADR-0017 §4/§5: options/select route the
+        // ADR-0017 §4/§5: options/select route the
         // constraint decision through `solver::Session` via the shared
         // `session_compose` crate (legacy compiler fallback when no `.ccm`).
         Commands::Options(io) => {
@@ -220,7 +220,7 @@ where
             stderr,
             session_compose::apply,
         ),
-        // configflux-whyt / ADR-0031: explain-rejection is a read-side,
+        // ADR-0031: explain-rejection is a read-side,
         // solver-decided query. The arm is structurally unchanged; only the
         // impl it routes to changes — from the compiler-only `explain_rejection`
         // to the solver-wired `session_compose::explain`, which sources the
@@ -242,7 +242,7 @@ where
             session_compose::explain,
         ),
         Commands::Resolve(io) => {
-            // configflux-g3f.2 / ADR-0017 amendment: solver gates
+            // ADR-0017 amendment: solver gates
             // satisfiability; compiler composes the rich ResolveResult.
             execute_json_command::<ResolveFromSelectionRequest, ResolveResult, _, _, _, _>(
                 "resolve",
@@ -364,7 +364,7 @@ pub(crate) fn read_request_file(path: &Path) -> Result<Vec<u8>, TransportError> 
         )
     })?;
 
-    // configflux-mtmi. A `stat()` size bounds what a read returns for a regular
+    // A `stat()` size bounds what a read returns for a regular
     // file and for nothing else: a FIFO, a device or a procfs entry reports a
     // size that understates its stream, so the refusal below would never fire
     // and the read would buffer the whole thing before the second one could
@@ -416,7 +416,7 @@ pub(crate) fn read_request_file(path: &Path) -> Result<Vec<u8>, TransportError> 
 ///
 /// Both transports share this reader, so the `--request-file` path is bounded
 /// by the same rule as stdin rather than by the file's own recorded size, which
-/// understates a FIFO or a device (configflux-mtmi). Stopping one byte PAST the
+/// understates a FIFO or a device. Stopping one byte PAST the
 /// bound is what lets the caller tell a request that sits exactly on it from
 /// one that exceeds it.
 pub(crate) fn read_capped<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {

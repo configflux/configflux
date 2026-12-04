@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// `valid_options` over BDD projection — configflux-8dm.3.
+// `valid_options` over BDD projection.
 //
 // Hand-crafted three-variable CCM fixture exercising
 // `Session::valid_options` end-to-end over `OxiddBackend`. Three BDD

@@ -1,6 +1,19 @@
 // SPDX-License-Identifier: BUSL-1.1
 
+/// Open a session on a resolved configuration. The result echoes the auto-reset
+/// policy the session runs under (ADR-0066 D5); a refused open has no session,
+/// so it echoes the policy the request asked for, which is the shipped default
+/// when the request named none.
 pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
+    let requested_policy = request.auto_reset_policy.clone();
+    let mut result = open_runtime_session(request);
+    if result.runtime_snapshot.is_none() {
+        result.auto_reset_policy = requested_policy;
+    }
+    result
+}
+
+fn open_runtime_session(request: RuntimeOpenRequest) -> RuntimeOpenResult {
     let model_hash = request.model_hash.clone();
     let resolve_hash = request.resolve_hash.clone();
     let scope = request.scope.clone();
@@ -128,7 +141,7 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
         return runtime_open_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
 
-    // Cross-validation is UNCONDITIONAL (configflux-zr6m). It used to run only
+    // Cross-validation is UNCONDITIONAL. It used to run only
     // when at least one of the four provenance maps was non-empty, which left
     // the all-empty snapshot unchecked: `request.resolve_hash` was never
     // recomputed, so a caller could bind a pre-existing legitimate hash to a
@@ -151,7 +164,7 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
     // snapshot reproduces its own hash exactly. The cost is one SHA-256 over the
     // resolved output.
     //
-    // configflux-y2ai: the pre-image and the hashing now live in ONE place
+    // The pre-image and the hashing now live in ONE place
     // (`crate::resolve_hash`), reached from here through the local
     // `compute_resolve_hash` adapter and from the loader through its own. What
     // this check establishes is unchanged and was always the real property: the
@@ -182,11 +195,11 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
                     entity_path: Some("request.resolve_hash".to_string()),
                     // Built from the ONE list that also defines the pre-image,
                     // so the remediation can never again name a narrower set
-                    // than the hash actually covers — the drift
-                    // configflux-j2jj records, where this hint kept naming only
+                    // than the hash actually covers — the earlier drift,
+                    // in which this hint kept naming only
                     // context_tags and choices after ADR-0047 §5 had added
                     // defaulted_choices to the recipe. The const moved next to
-                    // the pre-image in configflux-y2ai; its VALUE is unchanged,
+                    // the pre-image in the hash consolidation; its VALUE is unchanged,
                     // so this hint's text is byte-identical to what it was.
                     hint: Some(format!(
                         "Pass {} from resolve_result unmodified, or use a matching resolve_hash",
@@ -219,8 +232,8 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
     let mut snapshot = RuntimeSnapshot {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_hash: request.model_hash,
-        // configflux-9hi2: surface the .ccm path on the runtime open envelope
-        // so g3f.3 can load it later. Surfacing only — no runtime constraint
+        // Surface the .ccm path on the runtime open envelope
+        // so a solver-backed set_parameter can load it later. Surfacing only — no runtime constraint
         // wiring consumes it yet.
         ccm_ref: request.ccm_ref,
         resolve_hash: request.resolve_hash,
@@ -259,9 +272,12 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
         return runtime_open_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
 
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, opened_at_unix_ms) {
-        return runtime_open_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, opened_at_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return runtime_open_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
 
     emit_runtime_event(
         &mut snapshot,
@@ -293,6 +309,8 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
         model_hash: snapshot.model_hash.clone(),
         resolve_hash: snapshot.resolve_hash.clone(),
         scope: snapshot.scope.clone(),
+        applied_resets,
+        auto_reset_policy: snapshot.auto_reset_policy.clone(),
         runtime_snapshot: Some(snapshot),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
@@ -304,7 +322,7 @@ pub fn runtime_open(request: RuntimeOpenRequest) -> RuntimeOpenResult {
 /// The `resolve_hash` [`runtime_open`] will recompute for `request`, i.e. the
 /// only value its cross-validation accepts.
 ///
-/// Exists because that cross-validation became unconditional (configflux-zr6m):
+/// Exists because that cross-validation became unconditional:
 /// a caller that ASSEMBLES a `RuntimeOpenRequest` rather than forwarding one
 /// the loader produced can no longer present an arbitrary hash, and the recipe
 /// it must satisfy is crate-private. Exposing it concedes nothing — the recipe

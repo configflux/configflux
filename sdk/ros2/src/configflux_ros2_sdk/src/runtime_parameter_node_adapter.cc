@@ -76,6 +76,7 @@ AdapterResult RuntimeParameterNodeAdapter::DeclareParameters(
     return read_result;
   }
 
+  InstallSetParametersCallback();
   ScopedCallbackBypass callback_bypass(&bypass_callback_);
   try {
     for (const RuntimeBackedParameter& runtime_parameter : runtime_parameters) {
@@ -123,12 +124,8 @@ RuntimeParameterNodeAdapter::RegisterSetParametersCallback(
     reason_.reset();
   }
 
-  if (callback_handle_ == nullptr) {
-    callback_handle_ = node_->add_on_set_parameters_callback(
-        [this](const std::vector<rclcpp::Parameter>& parameters) {
-          return OnSetParameters(parameters);
-        });
-  }
+  InstallSetParametersCallback();
+  callback_bound_ = callback_handle_ != nullptr;
   return callback_handle_;
 }
 
@@ -141,7 +138,16 @@ bool RuntimeParameterNodeAdapter::mutations_enabled() const {
 }
 
 void RuntimeParameterNodeAdapter::ClearSetParametersCallback() {
-  callback_handle_.reset();
+  callback_bound_ = false;
+}
+
+void RuntimeParameterNodeAdapter::InstallSetParametersCallback() {
+  if (callback_handle_ == nullptr) {
+    callback_handle_ = node_->add_on_set_parameters_callback(
+        [this](const std::vector<rclcpp::Parameter>& parameters) {
+          return OnSetParameters(parameters);
+        });
+  }
 }
 
 rcl_interfaces::msg::SetParametersResult
@@ -157,6 +163,12 @@ RuntimeParameterNodeAdapter::OnSetParameters(
   if (runtime_adapter_ == nullptr) {
     result.successful = false;
     result.reason = "runtime adapter is null";
+    return result;
+  }
+  if (!callback_bound_) {
+    result.successful = false;
+    result.reason =
+        "parameter writes are refused: the runtime set-parameters callback is not bound";
     return result;
   }
   if (!mutations_enabled_) {

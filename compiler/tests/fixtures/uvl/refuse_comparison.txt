@@ -1,0 +1,1 @@
+refuse_comparison.uvl:6: unsupported UVL construct 'comparison expression'

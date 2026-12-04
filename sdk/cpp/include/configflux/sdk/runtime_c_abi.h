@@ -61,6 +61,8 @@ using RuntimeSessionSnapshotJsonFn = RuntimeAbiStatus (*)(
     const RuntimeSessionHandle* handle, char** out_snapshot_json);
 using RuntimeSessionCloseFn = RuntimeAbiStatus (*)(RuntimeSessionHandle* handle);
 using RuntimeStringFreeFn = void (*)(char* value);
+// ABI 1.4: the protocol `schema_version` the runtime accepts on every request.
+using RuntimeProtocolSchemaVersionFn = uint32_t (*)();
 
 struct RuntimeCAbiApi {
   RuntimeAbiVersionFn abi_version = nullptr;
@@ -70,6 +72,11 @@ struct RuntimeCAbiApi {
   RuntimeSessionSnapshotJsonFn session_snapshot_json = nullptr;
   RuntimeSessionCloseFn session_close = nullptr;
   RuntimeStringFreeFn string_free = nullptr;
+  // Optional, and deliberately outside IsBound(): a table built for a runtime
+  // older than ABI 1.4, or a test double, leaves it unset and still binds. When
+  // it is set, RuntimeSession::Open compares its answer with
+  // kProtocolSchemaVersion and refuses a runtime that speaks another protocol.
+  RuntimeProtocolSchemaVersionFn protocol_schema_version = nullptr;
 
   bool IsBound() const {
     return abi_version != nullptr && abi_handshake != nullptr &&

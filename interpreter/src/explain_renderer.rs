@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Human-readable rendering of an unsat core (ADR-0031 D5, configflux-9d28).
+//! Human-readable rendering of an unsat core (ADR-0031 D5).
 //!
 //! `render_unsat_core` turns the machine-form `UnsatCore` JSON envelope
 //! (ADR-0031 D3) into a deterministic block of human text. It is a strict
@@ -24,7 +24,7 @@
 //!
 //! ADR-0003 §2 keeps this renderer out of the compiler: it consumes the
 //! compiler-side `UnsatCore` type but is itself only visible from the
-//! interpreter (and a sibling copy in the runtime). Per configflux-9d28, a small
+//! interpreter (and a sibling copy in the runtime). A small
 //! per-crate renderer is preferred over a shared dependency that would cross the
 //! ADR-0003 boundary; the two copies are intentionally duplicated.
 //!
@@ -66,8 +66,8 @@ pub fn render_unsat_core(core: &UnsatCore) -> String {
     ));
 
     if core.conflicting_constraints.is_empty() {
-        // Fallback for an empty core: presentable, not a panic (configflux-9d28
-        // acceptance criterion). The rejection stands but no minimal explanation
+        // Fallback for an empty core: presentable, not a panic.
+        // The rejection stands but no minimal explanation
         // was attached.
         lines.push("  no minimal explanation is available".to_string());
     } else {
@@ -112,7 +112,7 @@ pub fn render_unsat_core(core: &UnsatCore) -> String {
 /// `Selection` names the labeled `{facet}.{option}` pairs directly so the line
 /// echoes the prior choice without relying on the gloss. The "blocked by ..."
 /// label belongs to the renderer, never to the gloss — a gloss that carried its
-/// own label printed it twice (configflux-hdgn).
+/// own label printed it twice.
 fn render_constraint(constraint: &ConflictingConstraint) -> String {
     match constraint.kind {
         ConstraintKind::Selection => {
@@ -188,7 +188,7 @@ mod tests {
     const NOTE: &str = "one minimal explanation; other minimal cores may exist";
 
     /// The minimal 2-option / 1-constraint fixture from the solver MUS unit test
-    /// (configflux-kv5d, `solver/tests/explain_rejection_mus.rs`): after pinning
+    /// (`solver/tests/explain_rejection_mus.rs`): after pinning
     /// `engine.v6` under exactly-one, `engine.v8` is rejected; the labeled core
     /// names the prior selection `engine.v6` and the exclusion model rule over
     /// `{engine.v6, engine.v8}`. Mapped onto the compiler-side `UnsatCore`.
@@ -264,8 +264,7 @@ mod tests {
             ),
             "a declared constraint must be named by id; got:\n{text}"
         );
-        // The renderer owns the label; it must appear exactly once
-        // (configflux-hdgn).
+        // The renderer owns the label; it must appear exactly once.
         assert_eq!(
             text.matches("blocked by").count(),
             1,
@@ -335,7 +334,7 @@ mod tests {
     #[test]
     fn golden_minimal_two_option_fixture() {
         // Golden: pin the exact rendered output for the minimal 2-option fixture
-        // from configflux-kv5d's MUS unit test. If the wording changes, this test
+        // from the solver's MUS unit test. If the wording changes, this test
         // changes deliberately — it is the human-format contract for this crate.
         let core = minimal_two_option_core();
         let expected = "\

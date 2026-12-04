@@ -24,7 +24,7 @@ use std::time::{SystemTime, UNIX_EPOCH};
 
 const S1_SOURCE_DEFS: &str = "scenarios/s1_water_pump/smoke/chunks/00_definitions.toml";
 const S1_SOURCE_COMPONENTS: &str = "scenarios/s1_water_pump/smoke/chunks/10_components.toml";
-// E-1c (ADR-0027, configflux-zxni): these were inline TOML chunk literals with
+// E-1c (ADR-0027): these were inline TOML chunk literals with
 // un-resolved `inherits` that relied on the resolve-time gap-fill deleted in
 // B-5. They now point at the existing inheritance-resolved CUE-JSON siblings
 // (the same migration E-1b applied to S2/S4/S5), fed through `add_chunk_auto`
@@ -39,7 +39,7 @@ const S1_SCOPE: &str = "component:thermal_control";
 
 const S3_SOURCE_DEFS: &str = "scenarios/s3_automation_cell/smoke/chunks/00_definitions.toml";
 const S3_SOURCE_COMPONENTS: &str = "scenarios/s3_automation_cell/smoke/chunks/10_components.toml";
-// E-1c (ADR-0027, configflux-zxni): migrated from inline TOML to the
+// E-1c (ADR-0027): migrated from inline TOML to the
 // inheritance-resolved CUE-JSON sibling; source_id strings preserved.
 const S3_CHUNK_DEFS: &str =
     include_str!("../../compiler/scenarios/s3_automation_cell/smoke/cue/00_definitions.json");
@@ -247,10 +247,10 @@ fn init_selection_state_for_fixture(
 }
 
 /// Per-process monotonic counter for fixture dir names — unique across threads
-/// regardless of clock resolution. Ported from `runtime/src/tests.rs`
-/// (configflux-6gzn): the bare `<pid>-<nanos>` name collided when `<nanos>`
+/// regardless of clock resolution. Ported from `runtime/src/tests.rs`:
+/// the bare `<pid>-<nanos>` name collided when `<nanos>`
 /// repeated under a coarse clock on a loaded gate host, and two parallel
-/// `#[test]` threads truncated each other's fixture files (configflux-xowl.3).
+/// `#[test]` threads truncated each other's fixture files.
 static FIXTURE_DIR_SEQ: std::sync::atomic::AtomicU64 = std::sync::atomic::AtomicU64::new(0);
 
 fn thread_token() -> String {
@@ -301,6 +301,7 @@ fn emitted_cmp_dir_with_chunks(
         ],
         output_dir: Some(path_display(&path)),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -687,7 +688,7 @@ fn run_full_chain_for_fixture(fixture: &InterpreterFixture) {
         &explain_request,
         &format!("{}-explain", fixture.name),
     );
-    // configflux-whyt / ADR-0031 D2: explaining a rejected option is a
+    // ADR-0031 D2: explaining a rejected option is a
     // *successful query* ("why is X rejected? — here is why"), not a command
     // error. `__invalid_option__` is a division-of-labor invalid-option
     // rejection (ADR-0030 D5): status ok, exit 0, the canonical E_SELECTION_*
@@ -744,15 +745,15 @@ fn run_full_chain_for_fixture(fixture: &InterpreterFixture) {
     assert!(bom_response.software_bom.is_some());
 }
 
-/// configflux-zdf1: when `include_pruned_reasons` is set, `session_compose::options`
+/// When `include_pruned_reasons` is set, `session_compose::options`
 /// took `pruned_options` from the compiler's legacy narrowing, which UNDER-reports an
-/// override-gated facet (configflux-z1hj). On S1 after `cooling_brand=hydra` the solver
+/// override-gated facet. On S1 after `cooling_brand=hydra` the solver
 /// holds `cooling_model` `a9` VALID while the compiler prunes it, so `a9` was reported
 /// as BOTH valid and pruned. The fix recomputes `pruned_options` against the solver's
 /// valid set, so no option is ever in both lists.
 #[test]
 fn options_pruned_reasons_never_contradict_solver_valid_set() {
-    let cmp_dir = emitted_cmp_dir("zdf1-pruned-consistency");
+    let cmp_dir = emitted_cmp_dir("pruned-consistency");
     let handle = open_handle(&cmp_dir);
     let selection_state = init_selection_state_for_fixture(&handle, S1_SCOPE, s1_context_tags());
     let after_hydra = apply_selection_step(&handle, selection_state, "cooling_brand", "hydra");
@@ -771,7 +772,7 @@ fn options_pruned_reasons_never_contradict_solver_valid_set() {
     assert_eq!(options_result.status, OperationStatus::Ok);
 
     // Solver-authoritative valid set: `a9` remains satisfiable under `hydra`
-    // (override-not-exclusion — configflux-z1hj), so both options are valid.
+    // (override-not-exclusion), so both options are valid.
     assert!(
         options_result.valid_options.contains(&"a9".to_string()),
         "solver holds cooling_model=a9 valid under hydra; valid_options={:?}",
@@ -1173,7 +1174,7 @@ fn int_012_transport_request_file_negative_matrix_is_deterministic() {
 
     #[cfg(unix)]
     {
-        // configflux-mtmi. Neither size check can refuse a path whose `stat()`
+        // Neither size check can refuse a path whose `stat()`
         // size understates what a read returns -- a directory reports a small
         // size and a FIFO reports none at all -- so the transport refuses
         // anything that is not a regular file before it opens it. Only a
@@ -1208,8 +1209,7 @@ fn transport_request_reader_is_bounded_one_byte_past_the_limit() {
     // An endless stream: the `take` bound is the only thing that can end this
     // read, so a reader waiting for EOF instead would never return at all. Both
     // transports share this reader, which is what makes the FILE path bounded
-    // even though a file's own recorded size is not trustworthy
-    // (configflux-mtmi).
+    // even though a file's own recorded size is not trustworthy.
     struct Endless;
     impl Read for Endless {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -1377,23 +1377,23 @@ fn command_error_exit_path_keeps_diagnostics_and_exit_code_mapping() {
 }
 
 /// Single-path end-to-end coverage for the solver-wired interpreter CLI
-/// (configflux-g3f.5 / ADR-0017 + the 2026-06-09 amendment). This replaces the
-/// retired g3f.2 dual-path parity test: the interpreter selection commands are
+/// (ADR-0017 + the 2026-06-09 amendment). This replaces the
+/// retired dual-path parity test: the interpreter selection commands are
 /// migrated off the legacy `compiler::loader_api` selection entry points
-/// (g3f.2 wired the `SolverSession` wrapper; g3f.5 retires the legacy path), so
+/// (the `SolverSession` wrapper is wired in; the legacy path is retired), so
 /// the test drives the one production path — `init -> options ->
 /// select(accept) -> select(chain) -> select(reject) -> resolve` through the
 /// real CLI dispatch — and asserts the real expected output at each step
-/// instead of diffing against the legacy functions (which g3f.6 deletes).
+/// instead of diffing against the legacy functions (which a follow-up deletes).
 ///
 /// Why no legacy comparison: the migration safety the dual-path test guarded
-/// (solver answer == legacy answer) is confirmed and recorded on g3f.2. Calling
+/// (solver answer == legacy answer) is confirmed and recorded. Calling
 /// `loader_api::{get_selection_options, apply_selection, resolve_from_selection}`
-/// here would re-introduce exactly the legacy selection-path coupling g3f.5
-/// removes and g3f.6 deletes. Coverage is retained by asserting the concrete
-/// contract (domain membership, committed selection state, the ADR-0017 §5
-/// `E_SELECTION_*` rejection family + exit code, and the compiler-composed rich
-/// `ResolveResult`), not by a parity diff.
+/// here would re-introduce exactly the legacy selection-path coupling this
+/// migration removes and a follow-up deletes. Coverage is retained by
+/// asserting the concrete contract (domain membership, committed selection
+/// state, the ADR-0017 §5 `E_SELECTION_*` rejection family + exit code, and
+/// the compiler-composed rich `ResolveResult`), not by a parity diff.
 ///
 /// Hard guard: the fixture is the constraint-bearing S1 model, which emits a
 /// `.ccm` that `open` advertises on `ModelHandle.ccm_ref`. The guard asserts
@@ -1408,7 +1408,7 @@ fn int_016_solver_session_single_path_e2e() {
     // Hard guard #1: the solver path must be reachable, otherwise this test is
     // vacuous (the wrapper would silently serve the pure-legacy fallback). The
     // product compile path emits the `.ccm` sibling and `open` advertises it on
-    // `ModelHandle.ccm_ref` (configflux-9hi2 / ADR-0017 §2).
+    // `ModelHandle.ccm_ref` (ADR-0017 §2).
     assert!(
         !handle.ccm_ref.trim().is_empty(),
         "open must advertise a .ccm ref so the solver path is exercised"
@@ -1557,7 +1557,7 @@ fn int_016_solver_session_single_path_e2e() {
     assert_eq!(resolve_cli.status, OperationStatus::Ok);
     // The rich compiler-composed payload must be present (proves the wrapper
     // delegated envelope construction to the compiler resolver, not the
-    // solver's flat shape — amendment "i0ne demotion"): the legacy-recipe
+    // solver's flat shape — ADR-0017's demotion amendment): the legacy-recipe
     // resolve_hash and the nested resolved_output tree keyed by scope.
     assert!(
         resolve_cli.resolve_hash.is_some(),
@@ -1583,7 +1583,7 @@ fn int_016_solver_session_single_path_e2e() {
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0030 (configflux-dj7f): CCM hard precondition + fallback retirement.
+// ADR-0030: CCM hard precondition + fallback retirement.
 //
 // These tests pin the FAIL-CLOSED contract: when no usable `.ccm` solver model
 // is reachable, the interpreter selection commands return a stable diagnostic
@@ -1602,13 +1602,13 @@ fn handle_with_ccm_ref(handle: &ModelHandle, ccm_ref: &str) -> ModelHandle {
     clone
 }
 
-// ----- Solver-conflict fixture (configflux-whyt / configflux-autp) ----------
+// ----- Solver-conflict fixture ----------------------------------------------
 //
 // The S1 smoke fixture models cross-facet logic only as conditional value
 // *overrides* on `control_driver` (e.g. "if brand=aeroflux & model=a9, use the
 // aeroflux driver"). An override is not an exclusion: every (cooling_brand,
 // cooling_model) pair stays satisfiable, so the now-correct solver
-// (post-configflux-autp) reports `cooling_model=a9` as VALID under
+// reports `cooling_model=a9` as VALID under
 // `cooling_brand=hydra` — there is no conflict to minimise and no core to
 // populate. That is the right answer for that model; it just isn't a conflict.
 //
@@ -1639,7 +1639,7 @@ fn handle_with_ccm_ref(handle: &ModelHandle, ccm_ref: &str) -> ModelHandle {
 const SOLVER_CONFLICT_SCOPE: &str = "component:climate";
 
 const SOLVER_CONFLICT_DEFS: &str = r#"{
-    "package": "s_whyt_conflict",
+    "package": "s_explain_conflict",
     "version": "1.0.0",
     "definitions": {
         "brand_slot": {
@@ -1678,7 +1678,7 @@ const SOLVER_CONFLICT_DEFS: &str = r#"{
 }"#;
 
 const SOLVER_CONFLICT_COMPONENTS: &str = r#"{
-    "package": "s_whyt_conflict",
+    "package": "s_explain_conflict",
     "version": "1.0.0",
     "components": {
         "climate": {
@@ -1692,7 +1692,7 @@ const SOLVER_CONFLICT_COMPONENTS: &str = r#"{
                     "lifecycle": "runtime",
                     "safety": "q_m",
                     "access": "technician",
-                    "req_id": "req_whyt_001"
+                    "req_id": "req_explain_001"
                 },
                 "cooling_model": {
                     "inherits": "model_slot",
@@ -1702,7 +1702,7 @@ const SOLVER_CONFLICT_COMPONENTS: &str = r#"{
                     "lifecycle": "runtime",
                     "safety": "q_m",
                     "access": "technician",
-                    "req_id": "req_whyt_002"
+                    "req_id": "req_explain_002"
                 }
             }
         }
@@ -1714,8 +1714,8 @@ const SOLVER_CONFLICT_COMPONENTS: &str = r#"{
 fn open_solver_conflict_handle(label: &str) -> (TempDirGuard, ModelHandle) {
     let cmp_dir = emitted_cmp_dir_with_chunks(
         label,
-        "scenarios/s_whyt_conflict/00_definitions.toml",
-        "scenarios/s_whyt_conflict/10_components.toml",
+        "scenarios/s_explain_conflict/00_definitions.toml",
+        "scenarios/s_explain_conflict/10_components.toml",
         SOLVER_CONFLICT_DEFS,
         SOLVER_CONFLICT_COMPONENTS,
     );
@@ -1734,12 +1734,12 @@ fn solver_conflict_state_after_hydra(handle: &ModelHandle) -> SelectionState {
 /// no usable solver model is reachable — for both an empty ref and a bogus
 /// (unloadable) path. The legacy `get_selection_options` path is NOT served.
 #[test]
-fn dj7f_options_fails_closed_when_ccm_unavailable() {
-    let cmp_dir = emitted_cmp_dir("dj7f-options-unavailable");
+fn options_fails_closed_when_ccm_unavailable() {
+    let cmp_dir = emitted_cmp_dir("solver-unavailable-options-unavailable");
     let real_handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&real_handle, S1_SCOPE, s1_context_tags());
 
-    for bogus in ["", "/nonexistent/configflux/dj7f/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/unloadable/ccm"] {
         let handle = handle_with_ccm_ref(&real_handle, bogus);
         let request = GetSelectionOptionsRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
@@ -1773,12 +1773,12 @@ fn dj7f_options_fails_closed_when_ccm_unavailable() {
 /// would accept — proving the fail-closed decision is the solver precondition,
 /// not a constraint rejection.
 #[test]
-fn dj7f_select_fails_closed_when_ccm_unavailable() {
-    let cmp_dir = emitted_cmp_dir("dj7f-select-unavailable");
+fn select_fails_closed_when_ccm_unavailable() {
+    let cmp_dir = emitted_cmp_dir("solver-unavailable-select-unavailable");
     let real_handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&real_handle, S1_SCOPE, s1_context_tags());
 
-    for bogus in ["", "/nonexistent/configflux/dj7f/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/unloadable/ccm"] {
         let handle = handle_with_ccm_ref(&real_handle, bogus);
         let request = ApplySelectionRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
@@ -1815,11 +1815,11 @@ fn dj7f_select_fails_closed_when_ccm_unavailable() {
 /// lineage, even though the compiler resolver would independently accept this
 /// (satisfiable) selection.
 #[test]
-fn dj7f_resolve_fails_closed_when_ccm_unavailable() {
-    let cmp_dir = emitted_cmp_dir("dj7f-resolve-unavailable");
+fn resolve_fails_closed_when_ccm_unavailable() {
+    let cmp_dir = emitted_cmp_dir("solver-unavailable-resolve-unavailable");
     let real_handle = open_handle(&cmp_dir);
 
-    for bogus in ["", "/nonexistent/configflux/dj7f/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/unloadable/ccm"] {
         let handle = handle_with_ccm_ref(&real_handle, bogus);
         let full_state = s1_full_selection_state(&handle.model_hash);
         let request = ResolveFromSelectionRequest {
@@ -1859,8 +1859,8 @@ fn dj7f_resolve_fails_closed_when_ccm_unavailable() {
 /// `E_SELECTION_SOLVER_MODEL_UNAVAILABLE`. This is distinct from the empty/
 /// nonexistent ref: it proves an *unloadable* artifact also fails closed.
 #[test]
-fn dj7f_options_fails_closed_on_unloadable_ccm() {
-    let cmp_dir = emitted_cmp_dir("dj7f-options-unloadable");
+fn options_fails_closed_on_unloadable_ccm() {
+    let cmp_dir = emitted_cmp_dir("solver-unavailable-options-unloadable");
     let real_handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&real_handle, S1_SCOPE, s1_context_tags());
 
@@ -1899,8 +1899,8 @@ fn dj7f_options_fails_closed_on_unloadable_ccm() {
 /// `E_SELECTION_UNKNOWN_FACET`, NOT the new model-unavailable code. This proves
 /// the fail-closed change did not over-reach into the legitimate delegations.
 #[test]
-fn dj7f_unknown_facet_still_delegates_to_compiler() {
-    let cmp_dir = emitted_cmp_dir("dj7f-unknown-facet");
+fn unknown_facet_still_delegates_to_compiler() {
+    let cmp_dir = emitted_cmp_dir("solver-unavailable-unknown-facet");
     let handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&handle, S1_SCOPE, s1_context_tags());
 
@@ -1927,7 +1927,7 @@ fn dj7f_unknown_facet_still_delegates_to_compiler() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-whyt / ADR-0031: interpreter `explain` is now a read-side,
+// ADR-0031: interpreter `explain` is now a read-side,
 // solver-decided query routed through `solver_session::explain_via_solver`.
 // These tests pin the M4 contract on the real product `.ccm` (so the solver
 // path is genuinely exercised, not the legacy fallback):
@@ -1946,7 +1946,7 @@ fn dj7f_unknown_facet_still_delegates_to_compiler() {
 // ---------------------------------------------------------------------------
 
 /// Assert that every facet/option string in an unsat core is a non-empty
-/// labeled name — never a bare integer (the ADR-0031 D3 / configflux-osp schema
+/// labeled name — never a bare integer (the ADR-0031 D3 schema
 /// invariant: no raw BDD variable indices anywhere in the core).
 fn assert_core_is_labeled(core: &UnsatCore) {
     let assert_labeled = |facet: &str, option: &str, where_: &str| {
@@ -1990,12 +1990,12 @@ fn assert_core_is_labeled(core: &UnsatCore) {
 /// This is the executable spec of the populated-core behavior, written against
 /// the final contract. It runs live against the real solver path: it exercises
 /// `compile_model -> .ccm -> Session::explain_rejection` end to end, the path
-/// that depends on the configflux-autp fix (solver/src/explain.rs now resolves
+/// that depends on the index-based-terminal fix (solver/src/explain.rs now resolves
 /// the index-based ⊥/⊤ terminal references the real BDD serializer emits, so the
 /// MUS walker no longer faults on a compiler-emitted `.ccm`).
 #[test]
-fn whyt_explain_conflict_returns_labeled_unsat_core_exit_zero() {
-    let (_cmp_dir, handle) = open_solver_conflict_handle("whyt-explain-conflict");
+fn explain_conflict_returns_labeled_unsat_core_exit_zero() {
+    let (_cmp_dir, handle) = open_solver_conflict_handle("explain-conflict");
 
     // Hard guard: the solver path must be reachable, else this test is vacuous.
     assert!(
@@ -2075,11 +2075,11 @@ fn whyt_explain_conflict_returns_labeled_unsat_core_exit_zero() {
 /// exact MUS witness (ADR-0031 D3 deliberately does not promise cross-run
 /// witness identity), but on this fixture the witness is in fact stable. Runs
 /// live against the real solver path alongside
-/// `whyt_explain_conflict_returns_labeled_unsat_core_exit_zero` (both depend on
-/// the configflux-autp index-based-terminal fix).
+/// `explain_conflict_returns_labeled_unsat_core_exit_zero` (both depend on
+/// the index-based-terminal fix).
 #[test]
-fn whyt_explain_conflict_is_deterministic_and_file_mode_parity() {
-    let (_cmp_dir, handle) = open_solver_conflict_handle("whyt-explain-determinism");
+fn explain_conflict_is_deterministic_and_file_mode_parity() {
+    let (_cmp_dir, handle) = open_solver_conflict_handle("explain-determinism");
     let state_after_hydra = solver_conflict_state_after_hydra(&handle);
 
     let explain_request = ExplainRejectionRequest {
@@ -2095,7 +2095,7 @@ fn whyt_explain_conflict_is_deterministic_and_file_mode_parity() {
     let response: ExplainRejectionResult = assert_command_determinism_and_file_mode(
         "explain",
         &explain_request,
-        "whyt-explain-determinism",
+        "explain-determinism",
     );
     assert_eq!(response.status, OperationStatus::Ok);
     assert!(
@@ -2110,12 +2110,12 @@ fn whyt_explain_conflict_is_deterministic_and_file_mode_parity() {
 /// "degraded explanation." The selection state is otherwise valid (derived from
 /// a real handle); only the `ccm_ref` is clobbered.
 #[test]
-fn whyt_explain_fails_closed_when_ccm_unavailable() {
-    let cmp_dir = emitted_cmp_dir("whyt-explain-unavailable");
+fn explain_fails_closed_when_ccm_unavailable() {
+    let cmp_dir = emitted_cmp_dir("explain-unavailable");
     let real_handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&real_handle, S1_SCOPE, s1_context_tags());
 
-    for bogus in ["", "/nonexistent/configflux/whyt/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/explain/ccm"] {
         let handle = handle_with_ccm_ref(&real_handle, bogus);
         let request = ExplainRejectionRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
@@ -2156,8 +2156,8 @@ fn whyt_explain_fails_closed_when_ccm_unavailable() {
 /// conflict to minimize). This pins the "a rejection is not an error" rule for
 /// the compiler-owned rejection family on a reachable model.
 #[test]
-fn whyt_explain_invalid_option_rejection_is_exit_zero_no_core() {
-    let cmp_dir = emitted_cmp_dir("whyt-explain-invalid-option");
+fn explain_invalid_option_rejection_is_exit_zero_no_core() {
+    let cmp_dir = emitted_cmp_dir("explain-invalid-option");
     let handle = open_handle(&cmp_dir);
     let base_state = init_selection_state_for_fixture(&handle, S1_SCOPE, s1_context_tags());
 
@@ -2192,9 +2192,9 @@ fn whyt_explain_invalid_option_rejection_is_exit_zero_no_core() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-vwhj — labeled-MUS exit-criterion E2E (interpreter `explain`).
+// Labeled-MUS exit-criterion E2E (interpreter `explain`).
 //
-// The configflux-osp M4 epic's HARD EXIT CRITERION on the interpreter path:
+// The M4 milestone's HARD EXIT CRITERION on the interpreter path:
 // piping a well-formed ExplainRejectionRequest through the `explain` command
 // over the committed THREE-facet cross-facet-`requires` fixture
 // (compiler/scenarios/s_labeled_mus/) must return an `unsat_core` whose every
@@ -2204,11 +2204,11 @@ fn whyt_explain_invalid_option_rejection_is_exit_zero_no_core() {
 // test (//solver:labeled_mus_test) and the runtime path (run_048).
 // ---------------------------------------------------------------------------
 
-const VWHJ_DEFS: &str =
+const LABELED_MUS_DEFS: &str =
     include_str!("../../compiler/scenarios/s_labeled_mus/00_definitions.json");
-const VWHJ_COMPONENTS: &str =
+const LABELED_MUS_COMPONENTS: &str =
     include_str!("../../compiler/scenarios/s_labeled_mus/10_components.json");
-const VWHJ_SCOPE: &str = "component:rig";
+const LABELED_MUS_SCOPE: &str = "component:rig";
 
 /// Compile and open the committed labeled-MUS fixture, returning the handle.
 fn open_labeled_mus_handle(label: &str) -> (TempDirGuard, ModelHandle) {
@@ -2216,8 +2216,8 @@ fn open_labeled_mus_handle(label: &str) -> (TempDirGuard, ModelHandle) {
         label,
         "scenarios/s_labeled_mus/00_definitions.toml",
         "scenarios/s_labeled_mus/10_components.toml",
-        VWHJ_DEFS,
-        VWHJ_COMPONENTS,
+        LABELED_MUS_DEFS,
+        LABELED_MUS_COMPONENTS,
     );
     let handle = open_handle(&cmp_dir);
     (cmp_dir, handle)
@@ -2225,8 +2225,8 @@ fn open_labeled_mus_handle(label: &str) -> (TempDirGuard, ModelHandle) {
 
 /// Walk an `unsat_core` JSON value and assert NO `facet`/`option` string in
 /// `rejected` or any `conflicting_constraints[*].facets[*]` is a bare integer
-/// — the configflux-osp labeled-MUS exit-criterion invariant (ADR-0031 D3).
-fn vwhj_assert_no_integer_atoms(core_json: &serde_json::Value) {
+/// — the M4 labeled-MUS exit-criterion invariant (ADR-0031 D3).
+fn labeled_mus_assert_no_integer_atoms(core_json: &serde_json::Value) {
     let check_atom = |atom: &serde_json::Value| {
         for key in ["facet", "option"] {
             if let Some(s) = atom.get(key).and_then(|v| v.as_str()) {
@@ -2263,13 +2263,13 @@ fn vwhj_assert_no_integer_atoms(core_json: &serde_json::Value) {
 /// conflict: pin `cpu=highperf` (a feasible selection that REQUIRES
 /// `cooling.liquid`), then explain `cooling=air` (in-domain, but unsatisfiable
 /// under the pin).
-fn vwhj_conflict_request(handle: &ModelHandle) -> ExplainRejectionRequest {
-    let base = init_selection_state_for_fixture(handle, VWHJ_SCOPE, BTreeMap::new());
-    let after = apply_selection_step_for_scope(handle, VWHJ_SCOPE, base, "cpu", "highperf");
+fn labeled_mus_conflict_request(handle: &ModelHandle) -> ExplainRejectionRequest {
+    let base = init_selection_state_for_fixture(handle, LABELED_MUS_SCOPE, BTreeMap::new());
+    let after = apply_selection_step_for_scope(handle, LABELED_MUS_SCOPE, base, "cpu", "highperf");
     ExplainRejectionRequest {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_handle: handle.clone(),
-        scope: VWHJ_SCOPE.to_string(),
+        scope: LABELED_MUS_SCOPE.to_string(),
         selection_state: after,
         rejected_option: SelectionDelta {
             facet: "cooling".to_string(),
@@ -2279,8 +2279,8 @@ fn vwhj_conflict_request(handle: &ModelHandle) -> ExplainRejectionRequest {
 }
 
 #[test]
-fn vwhj_interpreter_explain_labeled_mus_has_no_raw_indices() {
-    let (_cmp_dir, handle) = open_labeled_mus_handle("vwhj-interp-explain");
+fn interpreter_explain_labeled_mus_has_no_raw_indices() {
+    let (_cmp_dir, handle) = open_labeled_mus_handle("labeled-mus-interp-explain");
 
     // The solver explain path must be reachable, else this test is vacuous.
     assert!(
@@ -2292,7 +2292,7 @@ fn vwhj_interpreter_explain_labeled_mus_has_no_raw_indices() {
     );
 
     let (output, response): (RunOutput, ExplainRejectionResult) =
-        run_json_command(&["explain"], &vwhj_conflict_request(&handle));
+        run_json_command(&["explain"], &labeled_mus_conflict_request(&handle));
 
     // A rejection explanation is a successful query (ADR-0031 D2): exit 0.
     assert_eq!(
@@ -2326,12 +2326,12 @@ fn vwhj_interpreter_explain_labeled_mus_has_no_raw_indices() {
     // THE INVARIANT, on the serialized JSON: no integer in any facet/option
     // position anywhere in the unsat_core (the exit-criterion guard).
     let core_json = serde_json::to_value(core).expect("serialize core");
-    vwhj_assert_no_integer_atoms(&core_json);
+    labeled_mus_assert_no_integer_atoms(&core_json);
 }
 
 #[test]
-fn vwhj_interpreter_explain_labeled_mus_shape_is_deterministic() {
-    let (_cmp_dir, handle) = open_labeled_mus_handle("vwhj-interp-determinism");
+fn interpreter_explain_labeled_mus_shape_is_deterministic() {
+    let (_cmp_dir, handle) = open_labeled_mus_handle("labeled-mus-interp-determinism");
 
     // ADR-0031 D3: keys the assertion on the labeled response SHAPE (a
     // populated, fully-labeled core in both stdin and file-I/O transport
@@ -2339,8 +2339,8 @@ fn vwhj_interpreter_explain_labeled_mus_shape_is_deterministic() {
     // additionally proves the two transports return byte-identical responses.
     let response: ExplainRejectionResult = assert_command_determinism_and_file_mode(
         "explain",
-        &vwhj_conflict_request(&handle),
-        "vwhj-interp-determinism",
+        &labeled_mus_conflict_request(&handle),
+        "labeled-mus-interp-determinism",
     );
     assert_eq!(response.status, OperationStatus::Ok);
     let core = response
@@ -2350,11 +2350,11 @@ fn vwhj_interpreter_explain_labeled_mus_shape_is_deterministic() {
         .expect("the conflict explain must carry a populated unsat_core in both transport modes");
     assert_core_is_labeled(core);
     let core_json = serde_json::to_value(core).expect("serialize core");
-    vwhj_assert_no_integer_atoms(&core_json);
+    labeled_mus_assert_no_integer_atoms(&core_json);
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0054 §2/§6 (configflux-4sjk) — the interpreter's `resolve` verb enforces
+// ADR-0054 §2/§6 — the interpreter's `resolve` verb enforces
 // declared constraints, reporting the SAME code the `cfx` surface reports.
 //
 // This is the machine/agent seam, and it is a genuinely independent path from
@@ -2508,7 +2508,7 @@ fn interpreter_resolve_accepts_a_selection_the_policy_permits() {
 
 #[test]
 fn interpreter_select_rejects_a_constraint_violating_choice_as_a_conflict() {
-    // configflux-narb, through the real binary on the real `.ccm`. The solver
+    // Exercised through the real binary on the real `.ccm`. The solver
     // has rejected this choice since the policy became a root conjunct; the
     // LOADER used to accept it, so `session_compose::apply` saw solver-REJECT vs
     // legacy-ACCEPT and fell closed with `E_SELECTION_ENGINE_DIVERGENCE` — the
@@ -2641,7 +2641,7 @@ fn interpreter_options_and_select_agree_about_a_constraint() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-7uex — the tamper family at the interpreter seam.
+// The tamper family at the interpreter seam.
 //
 // INT-004 above drives ONE verb (`explain`) with ONE tampered state. The seam
 // is where a hand-authored `SelectionState` actually arrives: `select`,
@@ -2653,15 +2653,15 @@ fn interpreter_options_and_select_agree_about_a_constraint() {
 //
 // Two families, because the two refusals are decided by different things.
 //
-//   A. A forged integrity binding (configflux-q50t). The state does not hash to
+//   A. A forged integrity binding. The state does not hash to
 //      what it says it does, so `validate_selection_state` refuses it without
 //      ever consulting the model. `explain` already returned the compiler's
 //      envelope for this; `select` composed its own `Ok` over it and `options`
 //      published an option list computed from it, which is why the class went
 //      unnoticed until a diff review found it.
 //
-//   B. An admissible-LOOKING state (configflux-eclx, ADR-0030 Amendment 2
-//      Rule 1). Every one of q50t's six bindings passes — the hash is
+//   B. An admissible-LOOKING state (ADR-0030 Amendment 2
+//      Rule 1). Every one of the six integrity bindings passes — the hash is
 //      canonical, the model and scope match and are non-empty, the tags do not
 //      contradict the choices — and the state still names a facet the model
 //      does not have, or gives a facet a value outside its domain. Not one of
@@ -2756,7 +2756,7 @@ fn s1_explain_request(handle: &ModelHandle, state: &SelectionState) -> ExplainRe
 }
 
 /// A `resolve` request over `state`, with no implied choices — the
-/// caller-supplied map configflux-v93p screens separately, held empty so the
+/// caller-supplied map screened separately, held empty so the
 /// only thing under screen here is the state.
 fn s1_resolve_request(handle: &ModelHandle, state: &SelectionState) -> ResolveFromSelectionRequest {
     ResolveFromSelectionRequest {
@@ -2865,7 +2865,7 @@ fn assert_every_verb_refuses_over_the_cli(
 ///
 /// The state is `s1_empty_selection_state` with its hash overwritten, and the
 /// delta names a facet it does not carry, which is precisely the
-/// configflux-q50t shape: with the delta absent from both maps,
+/// solver-accept-bypass shape: with the delta absent from both maps,
 /// `session_compose::apply` used to take the solver's accept and emit its OWN
 /// `Ok` envelope plus a freshly canonicalized hash, never asking the compiler
 /// that would have refused the state. `options` had the mirror-image hole —
@@ -2874,7 +2874,7 @@ fn assert_every_verb_refuses_over_the_cli(
 /// over an environment the engine had just called incoherent.
 #[test]
 fn interpreter_select_and_options_refuse_a_forged_selection_state_hash() {
-    let cmp_dir = emitted_cmp_dir("7uex-forged-hash");
+    let cmp_dir = emitted_cmp_dir("facet-hash-forged-hash");
     let handle = open_handle(&cmp_dir);
     let mut forged = s1_empty_selection_state(&handle.model_hash);
     forged.selection_state_hash = "00".repeat(32);
@@ -2921,7 +2921,7 @@ fn interpreter_select_and_options_refuse_a_forged_selection_state_hash() {
 /// carrying a facet that does not exist.
 #[test]
 fn interpreter_every_verb_refuses_a_choice_on_an_unknown_facet() {
-    let cmp_dir = emitted_cmp_dir("7uex-unknown-facet");
+    let cmp_dir = emitted_cmp_dir("facet-hash-unknown-facet");
     let handle = open_handle(&cmp_dir);
     let state = s1_authored_selection_state(&handle.model_hash, &[("nosuch_facet", "x")]);
 
@@ -2936,7 +2936,7 @@ fn interpreter_every_verb_refuses_a_choice_on_an_unknown_facet() {
 /// refusable at all.
 #[test]
 fn interpreter_every_verb_refuses_a_choice_outside_its_facets_domain() {
-    let cmp_dir = emitted_cmp_dir("7uex-out-of-domain");
+    let cmp_dir = emitted_cmp_dir("facet-hash-out-of-domain");
     let handle = open_handle(&cmp_dir);
     let state = s1_authored_selection_state(&handle.model_hash, &[("cooling_model", "x999")]);
 

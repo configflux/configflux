@@ -1,5 +1,6 @@
 load("@rules_cc//cc:cc_library.bzl", "cc_library")
 load("@rules_cc//cc:cc_test.bzl", "cc_test")
+load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
@@ -104,6 +105,56 @@ cc_test(
     deps = [":runtime_diagnostics_bridge"],
 )
 
+# ADR-0065 D6: a real colcon build and test of the public
+# ROS 2 package, the way a customer builds it: plain colcon against an SDK
+# prefix staged from this build's runtime C ABI archive, with this build's
+# compiler, interpreter and runtime standing in for the release binaries. It
+# needs ROS 2 under /opt/ros and fails without it, so it is `manual`: public CI
+# runs `bazel test //...` on a runner without ROS 2. It runs where ROS 2 is, as
+# the named "ROS 2 colcon conformance" step of the full local task gate and as a
+# member of //validation:use_cases. `local`, `no-sandbox` and `exclusive`
+# because colcon, CMake and the compilers run outside the sandbox and nothing
+# else should compete with them; the sequential executor holds peak memory
+# near 2 GB.
+sh_test(
+    name = "colcon_conformance_test",
+    size = "large",
+    timeout = "long",
+    srcs = ["tests/colcon_conformance_test.sh"],
+    data = [
+        ":all_files",
+        "//:VERSION",
+        "//compiler:compiler",
+        "//examples:03_motor_controller_files",
+        "//interpreter:interpreter",
+        "//runtime:runtime",
+        "//runtime:runtime_c_abi_static",
+        "//sdk/cpp:all_files",
+        # The stager renders these templates; a target that stages a prefix
+        # depends on both (tools/BUILD.bazel).
+        "//tools:sdk_package_templates",
+        "//tools:stage_sdk_prefix.sh",
+    ],
+    env = {
+        "COMPILER_RLOCATION": "$(rootpath //compiler:compiler)",
+        "C_ABI_LIB_RLOCATION": "$(rootpath //runtime:runtime_c_abi_static)",
+        "INTERPRETER_RLOCATION": "$(rootpath //interpreter:interpreter)",
+        "RUNTIME_RLOCATION": "$(rootpath //runtime:runtime)",
+        "STAGE_SDK_PREFIX_RLOCATION": "$(rootpath //tools:stage_sdk_prefix.sh)",
+        "VERSION_RLOCATION": "$(rootpath //:VERSION)",
+    },
+    tags = [
+        "ci",
+        "exclusive",
+        "local",
+        "manual",
+        "no-sandbox",
+        "owner:sdk",
+        "ros2",
+        "sdk",
+    ],
+)
+
 filegroup(
     name = "docs",
     srcs = glob(["**/*.md"]),
@@ -114,5 +165,30 @@ filegroup(
     srcs = glob(
         ["**"],
         exclude = ["BUILD.bazel"],
+    ),
+)
+
+# ADR-0065 D9: the sources
+# //tools:schema_version_lint_test scans for stale product `schema_version`
+# literals: scripts, C++ and CMake sources, and the Markdown whose fences it
+# reads. Bazel globs stop at package boundaries, so each owning package hands its
+# own files over; the test cross-checks the union against
+# tools/publishignore_manifest.txt and fails when a package is missing rather
+# than skipping it in silence.
+filegroup(
+    name = "schema_version_scan_sources",
+    srcs = glob(
+        [
+            "**/*.cc",
+            "**/*.cmake",
+            "**/*.h",
+            "**/*.md",
+            "**/*.py",
+            "**/*.sh",
+            "**/CMakeLists.txt",
+        ],
+        # Not every package holds every kind; a missing one must not fail
+        # analysis.
+        allow_empty = True,
     ),
 )

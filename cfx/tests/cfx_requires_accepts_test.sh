@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `requires` / `accepts` / `derive` end-to-end check
-# (configflux-secb.5 / ADR-0057 §D4). Resolves the real compiler and cfx
+# (ADR-0057 §D4). Resolves the real compiler and cfx
 # binaries plus the committed three-unit `s_requires_accepts` pack from
 # runfiles, then hands them to the Python driver. Mirrors the
 # runfiles-resolution pattern of the cfx options catalogue-binding sh_test.

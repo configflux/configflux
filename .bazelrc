@@ -41,6 +41,14 @@ build --remote_download_outputs=toplevel
 # Ensure builds are sandboxed (files declared in srcs are the ONLY files visible).
 build --spawn_strategy=sandboxed
 build --sandbox_default_allow_network=false
+# The one test that runs outside the sandbox: //sdk/ros2:colcon_conformance_test
+# builds and tests the ROS 2 SDK with colcon against the host's ROS 2
+# installation, so it is tagged `local` and `no-sandbox`, which the sandboxed
+# strategy refuses. A test spawn falls back to standalone only when the sandbox
+# refuses it, so every other test still runs sandboxed. Bazel cannot hold this
+# fallback to one label (--strategy_regexp never applies to test actions), so no
+# other target may carry those tags or set `local = True`.
+test --strategy=TestRunner=sandboxed,standalone
 
 # =============================================================================
 # 5. TEST CONFIGURATION
@@ -48,27 +56,50 @@ build --sandbox_default_allow_network=false
 # On test failure, print the output to the console immediately (don't bury it in logs).
 test --test_output=errors
 
+# Report-only coverage in the full gate (ADR-0071 D3). One combined LCOV report.
+# The filter keeps the vendored C library under third_party/ out of gcov; it has
+# no effect on Rust. Test targets are instrumented so a rust_test that recompiles
+# its crate from source counts that crate; tools/coverage_summary.py drops the
+# tests' own files.
+coverage --combined_report=lcov
+coverage --instrumentation_filter=^//,-^//third_party[/:]
+coverage --instrument_test_targets
+
 # =============================================================================
 # 6. C++ TOOLCHAIN POLICY (CLANG-ONLY)
 # =============================================================================
 # Use this config for first-party C++ builds:
 #   bazel build --config=clang_cpp //sdk/...
 #
-# clang_cpp resolves clang from PATH. A local non-root clang bundle can be
-# installed to /tmp/configflux-clang-toolchain with tools/install_clang_toolchain.sh.
+# clang_cpp resolves clang from the system directories below only. To build
+# with the optional non-root clang bundle, run tools/install_clang_toolchain.sh
+# and add the three build:clang_cpp lines it prints to $HOME/.bazelrc. Bazel
+# reads that file after this one, so its search path wins.
 build:clang_cpp --repo_env=CC=clang
 build:clang_cpp --repo_env=CXX=clang++
-build:clang_cpp --repo_env=PATH=/tmp/configflux-clang-toolchain/bin:/usr/local/bin:/usr/bin:/bin
+build:clang_cpp --repo_env=PATH=/usr/local/bin:/usr/bin:/bin
 build:clang_cpp --action_env=CC=clang
 build:clang_cpp --action_env=CXX=clang++
-build:clang_cpp --action_env=PATH=/tmp/configflux-clang-toolchain/bin:/usr/local/bin:/usr/bin:/bin
+build:clang_cpp --action_env=PATH=/usr/local/bin:/usr/bin:/bin
 build:clang_cpp --host_action_env=CC=clang
 build:clang_cpp --host_action_env=CXX=clang++
-build:clang_cpp --host_action_env=PATH=/tmp/configflux-clang-toolchain/bin:/usr/local/bin:/usr/bin:/bin
+build:clang_cpp --host_action_env=PATH=/usr/local/bin:/usr/bin:/bin
 
 # Modern C++ baseline for new C++ targets.
 build:clang_cpp --cxxopt=-std=c++20
 build:clang_cpp --host_cxxopt=-std=c++20
+
+# Sanitized test runs: AddressSanitizer and UndefinedBehaviorSanitizer over
+# first-party C++ tests, built with clang. A sanitizer report aborts the test.
+# Bazel links with the C driver, so the C++ halves of the sanitizer runtimes
+# are requested explicitly.
+#   bazel test --config=sanitize //sdk/cpp:runtime_sdk_core_test
+build:sanitize --config=clang_cpp
+build:sanitize --copt=-fsanitize=address,undefined
+build:sanitize --copt=-fno-omit-frame-pointer
+build:sanitize --copt=-fno-sanitize-recover=all
+build:sanitize --linkopt=-fsanitize=address,undefined
+build:sanitize --linkopt=-fsanitize-link-c++-runtime
 
 # =============================================================================
 # 7. DEVELOPER OVERRIDES

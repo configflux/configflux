@@ -1,5 +1,7 @@
 # ConfigFlux Architecture
 
+Status: guide
+
 This document captures the architecture of the configuration compiler, constraint solver, and
 resolution pipeline: CUE authoring, incremental compilation, compiled constraint models,
 solver-decided selection, scoped resolution, output generation, and runtime handoff.
@@ -36,7 +38,7 @@ job when an artifact is missing.
 ## Product Usage Modes
 - Build-time (early binding): generate outputs that influence code compilation (`config.hpp`, macros, build selections).
 - Commissioning/production (late binding): in a separate post-compiler stage/application, apply constrained selections and resolve final deployable configuration.
-- Runtime loading: the shipped runtime CLI/SDK stack consumes resolved outputs, manages persisted overlays, and serves deterministic local operations; a target-side daemon/server protocol remains deferred.
+- Runtime loading: the shipped runtime CLI/SDK stack consumes resolved outputs, manages the overlays carried in the caller-held runtime snapshot, and serves deterministic local operations; a target-side daemon/server protocol remains deferred.
 
 ## Product Ownership and Security Responsibilities
 - Configuration Compiler:
@@ -56,7 +58,7 @@ job when an artifact is missing.
   - collapses open → select → resolve → export into a single operator command.
   - holds no decision logic of its own; it reaches the solver through a shared composition seam rather than depending on it directly.
 - Runtime Surface (shipped today):
-  - owns the runtime CLI/SDK surface, persisted overlay state, and runtime mutation/sync policies.
+  - owns the runtime CLI/SDK surface, overlay state, and runtime mutation/sync policies.
   - does not imply a target-side daemon/server protocol.
 
 Out of scope for interpreter productization:
@@ -73,11 +75,11 @@ Out of scope for interpreter productization:
   - runtime CLI/SDK stack (`configflux-runtime`, `sdk/cpp`, `sdk/ros2`)
 - A usable CCM is a hard precondition for the selection path. `options`, `select`, `resolve`, and `runtime-open` fail closed with a stable diagnostic when no usable solver model is reachable — an empty reference, an unloadable artifact, or a symbol-less stub. There is no availability fallback to a legacy engine, because which engine decided must not be a function of which files happen to be on disk.
 - A target-resident daemon/server protocol remains a deferred extension rather than current shipped scope.
-- Canonical model semantics are defined in `docs/model-spec.md`.
-- Term definitions are in `docs/glossary.md`.
-- Cross-app contracts are defined in `docs/interface-contracts.md`.
-- Canonical software BOM schema is defined in `docs/software-bom-schema.md`.
-- Canonical end-to-end example is defined in `docs/canonical-worked-example.md`.
+- Canonical model semantics are defined in [`docs/model-spec.md`](model-spec.md).
+- Term definitions are in [`docs/glossary.md`](glossary.md).
+- Cross-app contracts are defined in [`docs/interface-contracts.md`](interface-contracts.md).
+- Canonical software BOM schema is defined in [`docs/software-bom-schema.md`](software-bom-schema.md).
+- Canonical end-to-end example is defined in [`docs/canonical-worked-example.md`](canonical-worked-example.md).
 
 ## Current Shipped vs Deferred Architecture
 This snapshot reflects the shipped/deferred status as of the current release (see [CHANGELOG.md](../CHANGELOG.md)).
@@ -109,7 +111,7 @@ flowchart LR
     solver -- decides --> cfx
 
     subgraph runtime_stack["Runtime and integration stage (shipped)"]
-        runtime_cli["configflux-runtime<br/>runtime-open + v1/v2 operations"] <--> runtime_state["Persisted runtime state<br/>baseline snapshot<br/>committed overlay<br/>dirty overlay journal"]
+        runtime_cli["configflux-runtime<br/>runtime-open + v1/v2 operations"] <--> runtime_state["Caller-held runtime_snapshot<br/>resolved baseline<br/>committed overlay<br/>dirty overlay"]
         runtime_cli --> sdk_cpp["C++ SDK<br/>sdk/cpp"]
         runtime_cli --> sdk_ros2["ROS2 adapters<br/>sdk/ros2"]
     end
@@ -173,11 +175,12 @@ Opening a runtime session takes a resolved snapshot plus its identity: the
 model and resolve hashes, the scope, the resolved output and its component
 dependencies and artifact bindings, the selection context that produced it
 (context tags, explicit choices, and any auto-bound facet defaults), and a
-reference to the compiled constraint model. Persisted state — committed
-overlay, dirty overlay and its journal, auto-reset policy, sync status, and
-the audit log — is carried in the same envelope so a session can be restored
-exactly. The authoritative field list lives in
-`docs/runtime-cli-contract.md` and `docs/runtime-v2-contract.md`; it is not
+reference to the compiled constraint model. Session state (committed overlay,
+dirty overlay, auto-reset policy, sync status, event bus and audit log) travels
+in the same envelope, and the runtime persists none of it. A caller that stores
+the returned `runtime_snapshot` can restore the session by passing it back
+([`docs/runtime-cli-contract.md`](runtime-cli-contract.md) §3a). The authoritative field list lives in
+[`docs/runtime-cli-contract.md`](runtime-cli-contract.md) and [`docs/runtime-v2-contract.md`](runtime-v2-contract.md); it is not
 duplicated here.
 
 Read operations return deterministic scope statistics, a lexicographically
@@ -192,7 +195,7 @@ Validation boundaries:
 - runtime envelope hash/model identity mismatch is rejected.
 - unknown scope root or parameter path is rejected explicitly.
 - parameter writes enforce type compatibility, lifecycle mutability policy, numeric and length limits, and artifact reference existence for `type = "artifact"`.
-- a write to a constrained facet is adjudicated by the solver against the same CCM the open validated; a solver fault fails the write rather than silently permitting it.
+- a write to a constrained facet is adjudicated by the solver against the CCM the snapshot's `ccm_ref` names. `runtime-open` validated that reference, and later operations reload it without repeating the check, so the snapshot must be passed back unmodified; a solver fault fails the write rather than silently permitting it.
 
 Transport behavior:
 - stdin/stdout JSON mode plus request/response file mode.
@@ -210,7 +213,7 @@ distributed runtime sessions, and persistent conflict merge policy.
 - `schema::Artifact`: a specialized parameter type representing a binary or external resource. It includes metadata (logical name, version, hash, path) but does not contain the binary data itself.
 - `schema::Facet`: a first-class declared selection dimension — an ordered, non-empty, unique value domain with an optional default and an open/closed flag. Facet keys occupy a fourth top-level namespace alongside definitions, components, and artifacts. Declaration is opt-in per facet; an undeclared facet keeps the legacy behavior where its domain is exactly the literals some condition compares it against.
 - `resolved_models::ResolvedConfig` / `ResolvedComponent` / `ResolvedParameter`: strict output; required fields enforced (type, value, safety defaults, etc.).
-- `loader_api::contracts::SelectionState`, `GetSelectionOptionsResult`, `ResolveResult`: the cross-application contract layer. Canonical field lists are in `docs/model-spec.md` and `docs/interface-contracts.md`.
+- `loader_api::contracts::SelectionState`, `GetSelectionOptionsResult`, `ResolveResult`: the cross-application contract layer. Canonical field lists are in [`docs/model-spec.md`](model-spec.md) and [`docs/interface-contracts.md`](interface-contracts.md).
 
 **Inheritance is authored in CUE, not in TOML.** CUE dereferences `inherits`
 during whole-pack export, so the JSON a chunk ingests as already carries
@@ -231,7 +234,7 @@ and selectors, and the hashes of the interfaces it was compiled against. An
 object holds no constraint model and no package index; those are link products.
 
 `link` turns a set of objects into the package `compile` produces. Its three
-stages are documented in `docs/model-spec.md` §6b: the graph checks from headers
+stages are documented in [`docs/model-spec.md`](model-spec.md) §6b: the graph checks from headers
 alone (unit and id uniqueness, unresolved imports, interface-hash agreement),
 the constraint model from those same headers in a canonical clause order, and
 the emit. Errors between units gain names at that step — `E_LINK_DUPLICATE_ID`

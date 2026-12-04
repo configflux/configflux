@@ -377,6 +377,7 @@ fn run_closed_loop(spec: &ScenarioSpec, label: &str) -> Result<ClosedLoopResult>
         source_manifest: manifest,
         output_dir: Some(output_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -491,11 +492,11 @@ fn assert_hash_stability(label: &str, first: &ClosedLoopResult, second: &ClosedL
     );
 }
 
-// configflux-pz81 precedent (compiler/tests/ccm_emitter_scale.rs): wall-clock
+// Precedent (compiler/tests/ccm_emitter_scale.rs): wall-clock
 // and RSS budgets are a flaky gate when this non-exclusive target is
 // co-scheduled with the parallel suite. The metrics eprintln! snapshots stay
 // always-on; the budget *assertions* fire only when opted in via
-// CONFIGFLUX_SCALE_WALLTIME_ASSERT (configflux-xowl.2).
+// CONFIGFLUX_SCALE_WALLTIME_ASSERT.
 fn perf_asserts_enabled() -> bool {
     std::env::var_os("CONFIGFLUX_SCALE_WALLTIME_ASSERT").is_some()
 }
@@ -641,6 +642,7 @@ fn scale_medium_mutations_cycle_and_unsatisfied_emit_stable_codes() -> Result<()
         source_manifest: cycle_manifest,
         output_dir: Some(cycle_compile_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -657,6 +659,7 @@ fn scale_medium_mutations_cycle_and_unsatisfied_emit_stable_codes() -> Result<()
         source_manifest: unsat_manifest,
         output_dir: Some(unsat_compile_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -728,6 +731,7 @@ fn scale_large_diamond_accepted_and_unsatisfied_emits_stable_code() -> Result<()
         source_manifest: large_unsat_manifest,
         output_dir: Some(large_unsat_compile_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

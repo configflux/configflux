@@ -34,7 +34,7 @@ const HEURISTIC_FACET_ASC: &str = "facet-name-ascending";
 const HEURISTIC_CLAUSE_DFS: &str = "clause-grouped-dfs";
 
 /// Hand-built model with 12 features and 4 cross-tree implications
-/// (>= 10 features, >= 3 cross-tree as bd-lxah requires).
+/// (>= 10 features, >= 3 cross-tree, as required).
 ///
 /// **Clause order matters:** the cross-tree implications appear
 /// FIRST so the two heuristics genuinely disagree on the BDD
@@ -103,7 +103,7 @@ fn cross_heuristic_boolean_equivalence_pins_adr_0005_r2() {
     //    half of ADR-0005 §6 R2: the choice changes the artifact, but
     //    not the function it encodes.
     //
-    // configflux-mwyp / ADR-0012 Amendment 1 §11: under v2 the BDD
+    // ADR-0012 Amendment 1 §11: under v2 the BDD
     // lives in `partition-0000/ccm.bdd.bin` for the single-partition
     // (collapse) case the FAMA-scale fixtures produce.
     let bytes_facet_asc = fs::read(dir_facet_asc.join("partition-0000").join("ccm.bdd.bin"))
@@ -151,7 +151,7 @@ fn load_session(dir: &PathBuf) -> Session<OxiddBackend> {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

@@ -207,7 +207,7 @@ selection_label() {
   # Restrict to a safe token set for a file name component. `printf '%s'`, NOT
   # `echo`: echo appends a newline, which `tr` then folds into the safe set as a
   # trailing '_' — so every label came out as "<values>_" and no longer matched
-  # the name `cfx resolve --out` writes for the same target (configflux-dkmm.1).
+  # the name `cfx resolve --out` writes for the same target.
   printf '%s' "${label}" | tr -c 'A-Za-z0-9._-' '_'
 }
 
@@ -236,7 +236,7 @@ scope_root() {
 # verbs never read stdin — but a CONFIGFLUX_INTERPRETER override that ATTACHES
 # stdin (e.g. a `docker run -i` wrapper around the toolchain image, ADR-0033,
 # or an ssh wrapper) would otherwise drain the loop's input and silently apply
-# only the first choice / resolve only the first environment (configflux-f3uf).
+# only the first choice / resolve only the first environment.
 # `open` legitimately pipes its request on stdin and is therefore left as-is.
 resolve_cell() {
   local env_name="$1" scope="$2" cell_out="$3"

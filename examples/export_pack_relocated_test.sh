@@ -1,7 +1,6 @@
 #!/usr/bin/env bash
 # Bazel sh_test: examples/export_pack_test.sh must resolve the example data it
-# guards relative to ITS OWN bazel package, never to the workspace root
-# (configflux-k5gt).
+# guards relative to ITS OWN bazel package, never to the workspace root.
 #
 # Why this guard exists
 # ---------------------

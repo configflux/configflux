@@ -23,7 +23,7 @@
 //! `--source` chunks by `package`, builds one header per unit without writing
 //! it, and runs the same stages. There is one code path, so the two forms
 //! cannot produce different packages — which is the byte-identity oracle
-//! configflux-p0jz.2 is accepted against.
+//! the link stage is accepted against.
 //!
 //! **What is checked where, and why the two forms can still differ on a
 //! DIAGNOSTIC.** Stage 1 answers from headers alone; the complete-model checks

@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! `verify` and `compile` report ONE model identity (ADR-0056 Amendment 2,
-//! configflux-3ukw).
+//! `verify` and `compile` report ONE model identity (ADR-0056 Amendment 2).
 //!
 //! Before this suite, `VerifyReport.model_hash` meant two different things
 //! depending on which command filled it: `compile`'s success path assigned the
@@ -77,7 +76,7 @@ macro_rules! example_pack {
     };
 }
 
-/// The corpus configflux-3ukw pins the identity over: every scenario smoke pack
+/// The corpus this file pins the identity over: every scenario smoke pack
 /// and every shipped example. Deliberately the shapes an author meets — one
 /// unit and many, a flat single-file pack, and the four-unit polyrepo whose
 /// `--source` order is not unit-name order.
@@ -153,7 +152,7 @@ fn assert_no_model_hash_key(label: &str, envelope: &JsonValue) {
 /// link stages `compile` runs, and the ADR-0056 Amendment 2 D4 claim is that on
 /// a complete model they cannot fail where the complete-model checks passed. A
 /// pack that reached the `status` assertion below with an error is that claim
-/// being false — the configflux-3ukw HARD STOP — and must be reported rather
+/// being false — a HARD STOP — and must be reported rather
 /// than special-cased.
 #[test]
 fn t1_verify_reports_the_identity_compile_emits_for_every_pack() {
@@ -179,6 +178,7 @@ fn t1_verify_reports_the_identity_compile_emits_for_every_pack() {
             source_manifest: manifest(pack.chunks),
             output_dir: Some(out.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -282,6 +282,7 @@ fn t3_a_failing_compile_omits_model_hash_from_its_verify_report() {
             source_manifest: sources,
             output_dir: Some(out.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -314,6 +315,7 @@ fn t3b_a_schema_version_refusal_omits_model_hash_from_its_verify_report() {
         source_manifest: manifest(CORPUS[0].chunks),
         output_dir: None,
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

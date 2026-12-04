@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Parity test for `cfx resolve --manifest ... --all` against the reference
-# envelope path (configflux-dkmm.4, ADR-0059 D2/D6/M1).
+# envelope path (ADR-0059 D2/D6/M1).
 #
 # ADR-0059 makes the environment manifest a first-class `cfx` input, but it
 # keeps examples/resolve_environment.sh — the script that unfolds a named

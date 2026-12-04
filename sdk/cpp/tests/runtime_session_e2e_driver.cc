@@ -3,7 +3,7 @@
 // Linked-C-ABI driver for the C++ SDK's documented integration example
 // (sdk/cpp/README.md "Integration Example"), exercised end to end by
 // sdk/cpp/tests/runtime_sdk_linked_abi_e2e_test.sh against a snapshot the real
-// compiler and interpreter binaries produced (ADR-0061 D3, configflux-x5gb.8).
+// compiler and interpreter binaries produced (ADR-0061 D3).
 //
 // It links //runtime:runtime_c_abi_static, exactly as
 // runtime_session_linked_abi_test does, so every operation below crosses the
@@ -37,11 +37,13 @@
 #include <string>
 #include <string_view>
 
+#include "configflux/sdk/protocol_version.h"
 #include "configflux/sdk/runtime_linked_c_abi.h"
 #include "configflux/sdk/runtime_session.h"
 
 namespace {
 
+using configflux::sdk::kProtocolSchemaVersion;
 using configflux::sdk::RuntimeCallResult;
 using configflux::sdk::RuntimeSdkStatus;
 using configflux::sdk::RuntimeSession;
@@ -65,21 +67,19 @@ void EmitStep(std::string_view step, const std::string& response_json) {
   std::cout << R"({"step":")" << step << R"(","response":)" << response_json << "}\n";
 }
 
-// PRODUCT_SCHEMA_VERSION as of this test. The linked-ABI test beside this file
-// pins the same literal for the same reason: a C++ client has no compiled
-// access to the Rust constant, so a schema bump updates both by hand.
-constexpr int kSchemaVersion = 5;
-
+// Requests take schema_version from configflux/sdk/protocol_version.h, the
+// header rendered from PRODUCT_SCHEMA_VERSION (ADR-0065 D5), exactly as the
+// README tells an SDK client to build them; a schema bump needs no edit here.
 std::string GetRequest(const std::string& path) {
   std::ostringstream request;
-  request << R"({"schema_version":)" << kSchemaVersion << R"(,"path":")" << path << R"("})";
+  request << R"({"schema_version":)" << kProtocolSchemaVersion << R"(,"path":")" << path << R"("})";
   return request.str();
 }
 
 std::string SetRequest(const std::string& path, const std::string& value_json) {
   std::ostringstream request;
-  request << R"({"schema_version":)" << kSchemaVersion << R"(,"path":")" << path << R"(","value":)"
-          << value_json << "}";
+  request << R"({"schema_version":)" << kProtocolSchemaVersion << R"(,"path":")" << path
+          << R"(","value":)" << value_json << "}";
   return request.str();
 }
 

@@ -1,4 +1,4 @@
-// 02-sensor-gateway — components chunk (ADR-0027 E-5, configflux-bmgy).
+// 02-sensor-gateway — components chunk (ADR-0027 E-5).
 // Authored source for the CUE front-end. A component param's `inherits` pointer
 // is gap-filled against the sibling 00_definitions chunk during whole-pack
 // evaluation; `cue export` then emits the inheritance-resolved 10_components.json

@@ -1,7 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Constraint enforcement for the runtime's three write commands
-// (configflux-jraj, per the 2026-08-03 amendment to ADR-0017).
+// Constraint enforcement for the runtime's four write commands
+// (per the 2026-08-03 amendment to ADR-0017;
+// `pull_updates` added under ADR-0074).
 //
 // # What this module owns, and what it does not
 //
@@ -21,7 +22,7 @@
 // reachable from the staticlib crate root (`c_abi_lib.rs`), which deliberately
 // excludes the clap-based CLI shell. Putting them here keeps the staticlib free
 // of clap and gives both surfaces one enforcement point — the same unification
-// configflux-u32v performed for open, extended to the write path.
+// already performed for open, extended to the write path.
 //
 // # The ordering that makes this correct (amendment D1)
 //
@@ -45,8 +46,9 @@ use compiler::product_api::{
     Diagnostic, DiagnosticSeverity, DiagnosticsReport, OperationStatus, PRODUCT_SCHEMA_VERSION,
 };
 use compiler::runtime_api::{
-    commit_configuration, set_parameter, set_parameters_atomically, CommitConfigurationRequest,
-    CommitConfigurationResult, RuntimeSnapshot, SetParameterRequest, SetParameterResult,
+    commit_configuration, pull_updates, set_parameter, set_parameters_atomically,
+    CommitConfigurationRequest, CommitConfigurationResult, PullUpdatesRequest,
+    PullUpdatesResult, RuntimeSnapshot, SetParameterRequest, SetParameterResult,
     SetParametersAtomicallyRequest, SetParametersAtomicallyResult,
 };
 use solver::{CuddBackend, Session};
@@ -54,7 +56,7 @@ use std::collections::BTreeSet;
 use std::path::Path;
 
 /// A solver-decided constraint rejection of a write (ADR-0017 amendment
-/// D4/D5). Carries everything the three result envelopes need: the diagnostic,
+/// D4/D5). Carries everything the four result envelopes need: the diagnostic,
 /// the shared labeled core, and the set of facets that core names — which is
 /// what `set_parameters_atomically` uses to decide which batch paths
 /// participate in the violation.
@@ -68,11 +70,12 @@ pub(crate) struct ConstraintRejection {
 /// assignment (ADR-0017 amendment D1–D5).
 ///
 /// `written_paths` are the paths this operation writes — one for
-/// `set_parameter`, the batch for `set_parameters_atomically`, and **none** for
-/// `commit_configuration`, which changes no effective value and is checked as
-/// the D6 defense-in-depth boundary. `snapshot` is the **resulting** snapshot:
-/// the compiler operation has already run and succeeded, so its writes are
-/// already in the overlays and the assignment below is the post-operation one.
+/// `set_parameter`, the batch for `set_parameters_atomically` and the writes of
+/// `pull_updates`, and **none** for `commit_configuration`, which changes no
+/// effective value and is checked as the D6 defense-in-depth boundary.
+/// `snapshot` is the **resulting** snapshot: the compiler operation has already
+/// run and succeeded, so its writes are already in the overlays and the
+/// assignment below is the post-operation one.
 ///
 /// Returns `None` when the operation is accepted or falls outside the solver's
 /// remit (ADR-0030 D5), and `Some(..)` when the resulting assignment is
@@ -104,6 +107,14 @@ pub(crate) fn enforce_write_constraints(
         Ok(ccm) => ccm,
         Err(_) => return fail_closed.map(|facet| solver_fault_rejection(&facet)),
     };
+    // ADR-0077 D9: a SAT-served artifact has no decision diagram to check against.
+    if let Some(diagnostic) = crate::sat_engine_refusal::sat_engine_refusal(&ccm) {
+        return Some(ConstraintRejection {
+            diagnostic,
+            core: None,
+            core_facets: BTreeSet::new(),
+        });
+    }
     let mut session = match Session::<CuddBackend>::new(ccm) {
         Ok(session) => session,
         Err(_) => return fail_closed.map(|facet| solver_fault_rejection(&facet)),
@@ -172,10 +183,12 @@ pub(crate) fn enforce_write_constraints(
             continue;
         }
         // The assignment carries every facet this operation wrote: the write is
-        // already in the dirty overlay (tier 1) and a bound parameter is always
-        // `string` (ADR-0064 D2.2), which the compiler operation checked before
-        // this ran. The guard covers only that unreachable residue; there is no
-        // longer an "omitted because two paths disagree" case to skip.
+        // already in the dirty overlay (tier 1), or for a pull in the committed
+        // overlay with any dirty entry on its path cleared, and a bound
+        // parameter is always `string` (ADR-0064 D2.2), which the compiler
+        // operation checked before this ran. The guard covers only that
+        // unreachable residue; there is no longer an "omitted because two paths
+        // disagree" case to skip.
         let Some(option) = assignment.get(facet.as_str()) else {
             continue;
         };
@@ -464,7 +477,7 @@ fn solver_fault_rejection(param_key: &str) -> ConstraintRejection {
 /// This wrapper lives here rather than in `cli_adapter` because the C ABI
 /// staticlib must call it too and its crate root deliberately excludes the
 /// clap-based CLI shell (`c_abi_lib.rs`). One enforcement point, both transports
-/// — the same unification configflux-u32v performed for open.
+/// — the same unification already performed for open.
 pub(crate) fn set_parameter_with_solver_validation(
     request: SetParameterRequest,
 ) -> SetParameterResult {
@@ -529,6 +542,69 @@ pub(crate) fn commit_configuration_with_solver_validation(
     rejected_commit_configuration(&identity, rejection)
 }
 
+/// `pull_updates` with the same check (ADR-0074 D1). The compiler operation runs
+/// first, so every sync, hash, path, type and limit refusal reports as itself;
+/// then the resulting snapshot is tested with the pull's writes as the
+/// operation's own, whichever `source` the request names: the live
+/// configuration first, then the committed one the pull leaves (D1 step 5). A
+/// pull with no writes changes no value and is returned unchecked: an empty path
+/// list would make the check the commit's whole-assignment one (D6), which would
+/// only stop a session already holding a violation from recording a sync.
+pub(crate) fn pull_updates_with_solver_validation(
+    request: PullUpdatesRequest,
+) -> PullUpdatesResult {
+    let paths: Vec<String> = request.writes.iter().map(|write| write.path.clone()).collect();
+    let identity = SnapshotIdentity::of(&request.runtime_snapshot);
+    let result = pull_updates(request);
+    if result.status != OperationStatus::Ok || paths.is_empty() {
+        return result;
+    }
+    let Some(written) = result.runtime_snapshot.as_ref() else {
+        return result;
+    };
+    let rejection = enforce_write_constraints(written, &paths)
+        .or_else(|| committed_configuration_rejection(written, &paths));
+    let Some(rejection) = rejection else {
+        return result;
+    };
+    rejected_pull_updates(&identity, rejection)
+}
+
+/// The committed configuration a pull leaves, checked on its own (ADR-0074 D1
+/// step 5). A pull writes the committed overlay, but the live check reads a
+/// dirty value ahead of it, so an uncommitted value on a path the pull does not
+/// write can hide a committed configuration the model forbids, one that
+/// `rollback-dirty` or a lease expiry then makes live. With no dirty value left
+/// the committed configuration is the live one already checked, and a pull that
+/// writes no bound parameter is outside the solver's remit (ADR-0030 D5), so
+/// only a facet-writing pull over dirty values pays for the clone and the check.
+fn committed_configuration_rejection(
+    snapshot: &RuntimeSnapshot,
+    written_paths: &[String],
+) -> Option<ConstraintRejection> {
+    if snapshot.dirty_overlay.values().all(|entries| entries.is_empty())
+        || !written_paths.iter().any(|path| bound_facet(snapshot, path).is_some())
+    {
+        return None;
+    }
+    // The assignment reads its dirty tier from `dirty_overlay` alone, so the
+    // clone without it holds exactly the committed configuration.
+    let mut committed = snapshot.clone();
+    committed.dirty_overlay.clear();
+    let mut rejection = enforce_write_constraints(&committed, written_paths)?;
+    rejection.diagnostic.message = format!(
+        "The pull would commit a configuration the model forbids, hidden from the live \
+         configuration by uncommitted values on paths it does not write. {}",
+        rejection.diagnostic.message
+    );
+    rejection.diagnostic.hint = Some(
+        "Commit the session's uncommitted values with commit-configuration and pull again, \
+         or include their paths in the pull"
+            .to_string(),
+    );
+    Some(rejection)
+}
+
 /// The three identity fields every rejection envelope echoes. Captured from the
 /// request before the compiler consumes it, because the compiler operation takes
 /// the snapshot by value and a rejection returns none of it back. Holding just
@@ -573,6 +649,7 @@ fn rejected_set_parameter(
         scope: identity.scope.clone(),
         path,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         parameter: None,
         unsat_core: rejection.core,
         error_count: diagnostics.error_count,
@@ -616,6 +693,7 @@ fn rejected_set_parameters_atomically(
         resolve_hash: identity.resolve_hash.clone(),
         scope: identity.scope.clone(),
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         applied_count: 0,
         rejected_paths: participating,
         dirty_generation_max: 0,
@@ -639,11 +717,42 @@ fn rejected_commit_configuration(
         resolve_hash: identity.resolve_hash.clone(),
         scope: identity.scope.clone(),
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         commit_id: None,
         base_configuration_id: None,
         target_configuration_id: None,
         changed_paths: Vec::new(),
         delta_manifest: None,
+        unsat_core: rejection.core,
+        error_count: diagnostics.error_count,
+        warning_count: diagnostics.warning_count,
+        diagnostics_ref: None,
+        diagnostics,
+    }
+}
+
+/// The refusal in the shape of every failed pull (ADR-0074 D2): nothing was
+/// applied, so no snapshot, configuration id, sync status or audit event comes
+/// back, and the caller's session stays as it was.
+fn rejected_pull_updates(
+    identity: &SnapshotIdentity,
+    rejection: ConstraintRejection,
+) -> PullUpdatesResult {
+    let diagnostics = rejection_report(&rejection);
+    PullUpdatesResult {
+        schema_version: PRODUCT_SCHEMA_VERSION,
+        status: OperationStatus::Error,
+        model_hash: identity.model_hash.clone(),
+        resolve_hash: identity.resolve_hash.clone(),
+        scope: identity.scope.clone(),
+        runtime_snapshot: None,
+        applied_resets: Vec::new(),
+        applied_paths: Vec::new(),
+        conflict_paths: Vec::new(),
+        base_configuration_id: None,
+        target_configuration_id: None,
+        sync_status: None,
+        audit_event_id: None,
         unsat_core: rejection.core,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,

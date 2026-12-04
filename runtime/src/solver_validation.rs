@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// The `runtime-open` `.ccm` precondition (configflux-dj7f, per ADR-0030 D2) and
+// The `runtime-open` `.ccm` precondition (per ADR-0030 D2) and
 // the projection of a `RuntimeSnapshot` onto the facet assignment a session
-// knows (configflux-jraj, per the 2026-08-03 amendment to ADR-0017 §3).
+// knows (per the 2026-08-03 amendment to ADR-0017 §3).
 //
 // # Where this lives and why
 //
@@ -28,7 +28,7 @@
 // are the division-of-labor cases (non-string value, non-`component.*.param.*`
 // path, unconstrained facet).
 //
-// # Which model that CCM is (configflux-nnwa)
+// # Which model that CCM is
 //
 // Loadable is not the same as correct. The open also binds the artifact to the
 // snapshot: the `.ccm`'s `bound_model_hash` must equal the snapshot's
@@ -69,7 +69,7 @@ use std::path::Path;
 /// the CLI handler (`cli_adapter::Commands::RuntimeOpen`) and the C ABI export
 /// (`runtime_c_abi::configflux_runtime_session_open`). Keeping it here — beside
 /// `ccm_usable_for_open` — guarantees the precondition applies uniformly no
-/// matter which surface drives the open (configflux-u32v; ADR-0030 Amendment 1).
+/// matter which surface drives the open (ADR-0030 Amendment 1).
 ///
 /// `runtime_open` itself lives in the compiler crate, which may not import
 /// `solver` (ADR-0003 §2), so the usability check is layered in the runtime
@@ -84,8 +84,8 @@ use std::path::Path;
 /// through untouched; the precondition is only checked on an otherwise-
 /// successful open.
 ///
-/// A SECOND precondition is the lineage bind described in the module header
-/// (configflux-nnwa): the loaded `.ccm`'s `bound_model_hash` must equal the
+/// A SECOND precondition is the lineage bind described in the module header:
+/// the loaded `.ccm`'s `bound_model_hash` must equal the
 /// snapshot's `model_hash`, or the open fails closed. It reuses
 /// `E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE` — to this caller the model they
 /// asked for is still not available, and a second code would split one "the
@@ -111,10 +111,18 @@ pub(crate) fn runtime_open_with_solver_validation(
     let Some(snapshot) = result.runtime_snapshot.as_ref() else {
         return result;
     };
+    // ADR-0077 D9: a SAT-served artifact has no decision diagram, so it is
+    // refused with its own code before `ccm_usable_for_open` can report it as
+    // an unusable model.
+    if let Ok(ccm) = Session::<CuddBackend>::load_ccm(Path::new(snapshot.ccm_ref.trim())) {
+        if let Some(diagnostic) = crate::sat_engine_refusal::sat_engine_refusal(&ccm) {
+            return runtime_open_sat_engine_refused(&result, diagnostic);
+        }
+    }
     if !ccm_usable_for_open(&snapshot.ccm_ref) {
         return runtime_open_solver_model_unavailable(&result);
     }
-    // configflux-nnwa: loaded ONCE here and threaded into the D6 check below,
+    // Loaded ONCE here and threaded into the D6 check below,
     // which used to read the same directory a second time. The check above
     // just proved this load succeeds, so the `Err` arm fails closed rather
     // than unwrapping: a race that swapped the artifact between the two reads
@@ -139,8 +147,8 @@ pub(crate) fn runtime_open_with_solver_validation(
     result
 }
 
-/// Whether the loaded `.ccm` is bound to the model the snapshot claims
-/// (configflux-nnwa): the artifact's `bound_model_hash`, which the loader
+/// Whether the loaded `.ccm` is bound to the model the snapshot claims:
+/// the artifact's `bound_model_hash`, which the loader
 /// already decoded to 32 bytes, against `model_hash` decoded from the snapshot.
 /// A `model_hash` that is not 64-char lowercase hex names no compiled model at
 /// all, so it is not bound to this one — the compiler's open validation rejects
@@ -197,8 +205,8 @@ fn hex_digit_lower(byte: u8) -> Option<u8> {
 /// An ABSENT table is not checked and not an error: it degrades to
 /// asserted-only attribution (D7). Only a table the model cannot account for is.
 ///
-/// `ccm` is the artifact the caller already loaded for the lineage bind
-/// (configflux-nnwa); this used to re-read it from `ccm_ref`, so one open read
+/// `ccm` is the artifact the caller already loaded for the lineage bind;
+/// this used to re-read it from `ccm_ref`, so one open read
 /// the same directory twice and could, in principle, check the two
 /// preconditions against two different artifacts.
 fn unknown_facet_domain_symbol(snapshot: &RuntimeSnapshot, ccm: &Ccm) -> Option<String> {
@@ -251,6 +259,8 @@ fn runtime_open_facet_domain_unknown(ok: &RuntimeOpenResult, symbol: &str) -> Ru
         resolve_hash: ok.resolve_hash.clone(),
         scope: ok.scope.clone(),
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
+        auto_reset_policy: ok.auto_reset_policy.clone(),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -259,7 +269,7 @@ fn runtime_open_facet_domain_unknown(ok: &RuntimeOpenResult, symbol: &str) -> Ru
 }
 
 /// The `.ccm` named by `ccm_ref` loads, but is bound to a different model than
-/// the snapshot's `model_hash` names (configflux-nnwa). The message names the
+/// the snapshot's `model_hash` names. The message names the
 /// CLASS and echoes NEITHER hash: both are caller-held values already in the
 /// request, so repeating them back tells an operator nothing they do not have.
 fn runtime_open_solver_model_mismatched(ok: &RuntimeOpenResult) -> RuntimeOpenResult {
@@ -272,6 +282,17 @@ fn runtime_open_solver_model_mismatched(ok: &RuntimeOpenResult) -> RuntimeOpenRe
          model_hash names, or re-resolve and re-open against the model this .ccm \
          belongs to",
     )
+}
+
+/// The ADR-0077 D9 refusal envelope: the one diagnostic of the SAT-engine
+/// refusal, in the same layout as the `.ccm` refusals.
+fn runtime_open_sat_engine_refused(
+    ok: &RuntimeOpenResult,
+    diagnostic: compiler::product_api::Diagnostic,
+) -> RuntimeOpenResult {
+    let mut refused = runtime_open_solver_model_unavailable(ok);
+    refused.diagnostics.diagnostics = vec![diagnostic];
+    refused
 }
 
 /// Build the fail-closed `runtime-open` error envelope (ADR-0030 D2), mirroring
@@ -316,6 +337,8 @@ fn runtime_open_solver_model_error(
         resolve_hash: ok.resolve_hash.clone(),
         scope: ok.scope.clone(),
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
+        auto_reset_policy: ok.auto_reset_policy.clone(),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -505,7 +528,7 @@ fn baseline_tier(snapshot: &RuntimeSnapshot) -> Result<BTreeMap<String, String>,
 /// is. It replaces `parse_param_key`, which named the facet by the path's last
 /// segment: a many-to-one guess nothing in the model declared, under which two
 /// paths could land on one facet and disagree, and the facet was then dropped
-/// from the assignment entirely (configflux-jraj's skip rule, retired here).
+/// from the assignment entirely (an earlier skip rule, retired here).
 ///
 /// The grammar is `component.<id>.param.<key>` exactly as before; the
 /// scope-qualified `<scope_root>/…` spelling is stripped upstream, so the
@@ -552,7 +575,7 @@ pub(crate) fn bound_facet(snapshot: &RuntimeSnapshot, path: &str) -> Option<Stri
 /// Whether the loaded CCM's symbol table contains a facet named `facet`
 /// (i.e. some `{facet}.{value}` symbol is present). Mirrors the prefix
 /// convention `Session::valid_options` uses. Lifted beside the path-to-facet
-/// mapping (configflux-jraj) so both surfaces share one definition, and kept
+/// mapping so both surfaces share one definition, and kept
 /// by ADR-0064 D5.3 as the division-of-labour gate: a declared binding to a
 /// facet the loaded `.ccm` does not carry is not enforced, exactly as before.
 pub(crate) fn facet_present(session: &Session<CuddBackend>, facet: &str) -> bool {

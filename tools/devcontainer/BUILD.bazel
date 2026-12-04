@@ -1,0 +1,18 @@
+# Host-side checks run by .devcontainer/devcontainer.json before the container
+# starts. Inside the container df cannot see the Windows drive that backs the
+# WSL/Docker virtual disks, so the host-drive floor lives here.
+sh_test(
+    name = "check_host_disk_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["check_host_disk_test.sh"],
+    data = ["check_host_disk.sh"],
+)
+
+# Supplies the bytes of this package's scripts to //tools:schema_version_lint_test,
+# which fails when a tracked script is not visible to its scan.
+filegroup(
+    name = "schema_version_scan_sources",
+    srcs = glob(["**/*.sh"]),
+    visibility = ["//tools:__pkg__"],
+)

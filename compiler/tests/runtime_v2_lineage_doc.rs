@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-3j2i: pins the `entry_id` worked example in
+//! Pins the `entry_id` worked example in
 //! `docs/runtime-v2-contract.md` section 11.4 to the real serializer.
 //!
 //! Section 11.4 documents a *normative* byte layout and two normative content

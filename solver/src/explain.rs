@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // `Session::explain_rejection()` — labeled minimal-unsatisfiable-subset
-// (MUS) extraction per ADR-0004 §4 (configflux-kv5d). Split out of
+// (MUS) extraction per ADR-0004 §4. Split out of
 // `session.rs` as a sibling `impl Session<B>` block so neither file
 // exceeds the repository line cap; the MUS walk is cohesive enough to
 // stand alone (the same shape `resolve.rs` follows).
@@ -12,7 +12,7 @@
 //     module returns the solver-owned `RejectionExplanation { core:
 //     Option<LabeledCore> }` defined in `session.rs`; the labeled core
 //     carries labeled `{facet}.{value}` strings only. The
-//     interpreter/runtime wrappers (configflux-whyt / configflux-3b5y)
+//     interpreter/runtime wrappers
 //     convert it into the compiler-side `UnsatCore`.
 //   - **ADR-0004 §4**: `batsat::*` is confined to
 //     `sat_backend_batsat.rs`. This module calls through the `SatBackend`
@@ -52,8 +52,7 @@
 //     literal maps via the symbol table to a labeled `{facet}.{value}` — an
 //     unmappable index is a fail-closed `Err`. (f) Returns `LabeledCore`.
 //
-// The full rationale (incl. Q2/Q3 dispositions) is recorded on the bd issue
-// configflux-kv5d.
+// The full rationale (incl. Q2/Q3 dispositions) is recorded in the issue tracker.
 
 use std::collections::{BTreeMap, BTreeSet};
 
@@ -104,7 +103,7 @@ struct IndexedCore {
 impl<B: SolverBackend> Session<B> {
     /// Explain why a `(facet, option)` pair would be rejected. Pure query.
     ///
-    /// Real MUS extraction per ADR-0004 §4 (configflux-kv5d). The outcomes:
+    /// Real MUS extraction per ADR-0004 §4. The outcomes:
     ///
     ///   - **Genuinely valid option** → `Ok(RejectionExplanation {
     ///     would_reject: false, core: None })`. The candidate does not
@@ -608,7 +607,7 @@ fn extract_indexed_mus(
 /// see the fail-closed signal (ADR-0030/0031 D4). The SAT side is internal;
 /// it never leaks a batsat type, so the BDD-side `BackendError::Invariant`
 /// is the natural carrier (the public `Error` enum has no SAT variant and
-/// growing it is out of scope for kv5d).
+/// growing it is out of scope here).
 fn sat_fault(msg: &'static str) -> Error {
     Error::Backend(BackendError::Invariant(msg))
 }
@@ -679,6 +678,7 @@ fn label_indexed_core<B: SolverBackend>(
             kind,
             atoms,
             forbidden,
+            roster_index: None,
         });
     }
 
@@ -800,7 +800,7 @@ mod tests {
 
     /// The same XOR table but with terminal children referenced BY INDEX
     /// (0 = ⊥, 1 = ⊤) instead of sentinels — the real oxidd/cudd serializer's
-    /// convention (`ccm_emitter/bdd.rs::child_id`). Before configflux-autp the
+    /// convention (`ccm_emitter/bdd.rs::child_id`). Formerly the
     /// walk faulted here; it must now produce the identical two clauses.
     fn xor_nodes_index_terminals() -> Vec<BddNode> {
         vec![
@@ -814,7 +814,7 @@ mod tests {
 
     #[test]
     fn index_based_terminal_refs_walk_like_sentinels() {
-        // Regression (configflux-autp): index-form terminal children must walk.
+        // Regression: index-form terminal children must walk.
         let nodes = xor_nodes_index_terminals();
         let mut out: Vec<ModelClause> = Vec::new();
         enumerate_falsifying_clauses(&nodes, 4, &[0u32, 1u32], &mut out)

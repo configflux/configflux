@@ -7,6 +7,257 @@ and this project adheres to [Semantic Versioning](https://semver.org/spec/v2.0.0
 
 ## [Unreleased]
 
+### Added
+
+- The compiler imports feature models written in UVL at the Boolean
+  language level. `configflux-compiler import-uvl --input model.uvl --out
+  model.json` writes one model chunk with an on/off facet per feature and
+  a constraint for every group and cross-tree constraint; the chunk
+  compiles like any other source. A construct outside the Boolean level,
+  such as group or feature cardinality, typed features, arithmetic,
+  comparison or aggregate expressions, imports or another language
+  level, is refused with the file, the line and the construct's name,
+  and nothing is written.
+- A new example, `examples/07-runtime-lifecycle`, takes one runtime session
+  through the whole write lifecycle over the command line using only the
+  release binaries. It opens a session, writes a parameter, lists and rolls
+  back the dirty write, commits a second write, and sends an atomic batch the
+  model refuses with exit status 2 and nothing applied. It then reads and
+  re-times the auto-reset policy, leaves a write uncommitted past a one-second
+  deadline to show its reset reported in `applied_resets`, and re-opens from
+  the committed overlay with a byte-identical configuration identity. Its
+  README shows the exact output.
+- Runtime responses now report the auto-resets they apply. Every command that
+  can reset an uncommitted write (`runtime-open`, `set-parameter`,
+  `set-parameters-atomically`, `set-auto-reset-policy`, `rollback-dirty`,
+  `commit-configuration`, `check-for-updates` and `pull-updates`) carries a
+  top-level `applied_resets` list. Each entry names an uncommitted write the
+  command reset because its deadline had passed, with the cause, the id of the
+  event the reset recorded, the write's generation, and the deadline. The list
+  is empty when nothing was due. `runtime-open` also echoes the auto-reset
+  policy the session runs under as a top-level `auto_reset_policy`: auto-reset
+  enabled with a thirty-second timeout, unless the request sets another.
+- `rollback-dirty` responses now carry a top-level `outcome`: `rolled_back`
+  when the command reverted at least one uncommitted write, and
+  `nothing_dirty` when it reverted none. Together with `applied_resets`, the
+  top-level fields tell apart a rollback that discarded writes, one that found
+  nothing to discard, and one whose writes had already expired and were reset
+  by the same command.
+- Each release now publishes an SDK tarball per platform next to the binaries,
+  `configflux-sdk-v<version>-x86_64-linux.tar.gz` and
+  `configflux-sdk-v<version>-aarch64-linux.tar.gz`, with its own checksum and
+  signature and covered by the signed `SHA256SUMS`. It holds the runtime C ABI
+  as a static library for Linux with glibc 2.28 or newer, the three headers
+  that declare it, and a CMake package, `configflux_runtime`. Its target
+  `configflux::runtime_c_abi` carries the include directory and every system
+  library the archive needs, so a C++ program links the runtime into its own
+  process without building it from source. `docs/runtime-c-abi.md` says what
+  the tarball holds and how to link it.
+- The C++ SDK builds with plain CMake against the SDK tarball of the same
+  release, from a checkout of the release tag, and installs a `configflux_sdk`
+  package that exports `configflux::sdk_cpp`. Configure refuses an SDK tarball
+  of another release and names both versions. `sdk/cpp/README.md` shows the
+  build and how to link the installed package.
+- Models whose constraints do not fit a single decision diagram are now
+  served by a SAT engine: `options`, `select` and `explain` answer on them
+  instead of refusing the model. A request the engine cannot decide within
+  its fixed search budget fails with `E_SELECTION_SOLVER_BUDGET_EXHAUSTED`.
+- `compiler compile` and `compiler link` accept `--bdd-node-budget <N>`. A model whose decision diagram would need more nodes is compiled without a diagram and served by the SAT engine; `0` skips the diagram.
+- `resolve` on a model served by the SAT engine infers the choices the constraints force, with the same result as on a model served by a decision diagram.
+
+### Changed
+
+- The dependency policy in `deny.toml` rejects every advisory class, and each
+  exception to it carries the date it was added, an expiry date at most 180 days
+  later, and a tracking reference.
+- `list-dirty-parameters` and `get-dirty-metadata` no longer reset uncommitted
+  writes whose auto-reset deadline has passed, because they return no snapshot
+  that could carry the change. They report such a write instead, in a new
+  `expired_paths` list and a new `expired` field, and keep listing it as dirty.
+  The next command that carries `applied_resets` resets it and lists it there.
+- `rollback-dirty` with `mode: subset` no longer fails when a path it names was
+  reset in the same command because its auto-reset deadline had passed. The
+  command succeeds, lists that reset in `applied_resets`, and returns its
+  snapshot. A named path that is not dirty is still refused with
+  `E_RUNTIME_DIRTY_INVALID`, and a refusal that follows a reset now returns the
+  snapshot with that reset instead of dropping it.
+- The runtime C ABI moves to version 2.1. `configflux_runtime_session_open` and
+  `configflux_runtime_session_execute_json` keep the runtime snapshot in the
+  session and no longer return it in their responses; read it with
+  `configflux_runtime_session_snapshot_json`, which the C++ SDK's
+  `RuntimeSession::SnapshotJson()` wraps. A client that asks for major 1 is
+  refused with `VersionMismatch`, so rebuild C and C++ clients; the SDK's
+  `RuntimeSession::Open` asks for major 2 by default. One export is new,
+  `configflux_runtime_protocol_schema_version()`, which returns the protocol
+  `schema_version` the runtime accepts. No other symbol or signature changes.
+  The `runtime` command line still returns `runtime_snapshot`. `PullUpdates`
+  now refuses a pull whose writes break a constraint the model declares; a
+  client that relies on that check asks the handshake for minor 1.
+- The C++ SDK now checks the runtime's protocol schema version when a session
+  opens. A runtime that speaks a different version is refused at `Open` with
+  `kVersionMismatch` and a message naming both versions, instead of rejecting
+  every request afterwards. The SDK's version is `kProtocolSchemaVersion` in the
+  new header `configflux/sdk/protocol_version.h`; build request JSON from it
+  rather than from a hand-written number.
+- `runtime --version` now prints the protocol schema version and the C ABI
+  version after the release version, in the form
+  `configflux-runtime <version> (protocol schema_version <N>; c_abi <major>.<minor>.<patch>)`,
+  so a client that drives the CLI can read the `schema_version` its requests
+  must carry.
+- Every runtime command now refuses a top-level request field it does not
+  declare. A misspelled or unsupported field, such as a `persistence_root`
+  sent to `runtime-open`, used to be accepted and ignored. It is now rejected
+  with `E_RUNTIME_CLI_REQUEST_INVALID` and exit status 1, and the message lists
+  the fields the command accepts without repeating the one that was sent. A
+  `runtime_snapshot` that carries fields this runtime does not know is still
+  accepted, so a snapshot from a newer runtime keeps working. Through the C
+  ABI, `configflux_runtime_session_execute_json` now returns the same code and
+  message as JSON alongside its `InvalidJson` status; release that string with
+  `configflux_runtime_string_free` like any other the ABI returns.
+- The ROS 2 package's message definitions changed, so rebuild code generated
+  from them. `CommitConfiguration.srv` gains `has_expected_base_configuration_id`,
+  a presence flag for its compare-and-swap guard. An empty
+  `expected_base_configuration_id` no longer stands for "no guard": with the flag
+  set, the id is forwarded exactly as sent and the runtime refuses an empty one,
+  and an id sent without the flag is refused before the runtime is called. A new
+  service, `SetParametersAtomically.srv`, served as `set_parameters_atomically`,
+  writes a batch of parameters in one step and carries the working-configuration
+  guard `expected_working_configuration_id` under the same rule, with its flag
+  `has_expected_working_configuration_id`. Parameter writes through the ROS
+  parameter callbacks still carry no guard. `sdk/ros2/README.md` lists which
+  requests do.
+- `check-for-updates`, `pull-updates` and `push-audit-events` now require
+  `backend_connected`. A request without it was treated as `true`; it is now
+  refused with `E_RUNTIME_CLI_REQUEST_INVALID`, exit status 1, and a message
+  naming the field, and the C ABI returns the same refusal. An explicit value
+  keeps its meaning, and only an explicit `true` on `push-audit-events` marks
+  the pushed events as uploaded.
+- The ROS 2 `pull_updates` action is a direct push only. The adapter always
+  tells the runtime that the backend is not connected and that the writes are
+  a direct push, so a goal can no longer claim that its writes came from the
+  backend. A cancel request is now refused: the runtime call cannot be
+  interrupted, so the goal reports the runtime's result. Rebuild code
+  generated from the package's interfaces.
+- The compiler no longer depends on the bundled SQLite library, which it never
+  used. A source build no longer compiles SQLite, and the dependency lockfile
+  is twenty packages shorter.
+- Compiled model artifacts carry a clause form of the constraints next to the
+  decision diagram, and the artifact manifest moves to schema version 3. Models
+  compiled by an earlier version must be recompiled.
+- `SECURITY.md` now names the dependency and memory-safety checks that run:
+  `cargo deny` and `cargo vet` for dependencies, and AddressSanitizer and
+  UndefinedBehaviorSanitizer over the C++ SDK core tests before a release.
+  Earlier text named checks that were not run.
+- The runtime refuses a model that is served by the SAT engine with `E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED` instead of failing on the missing decision diagram. Selection and resolution of such a model are unaffected.
+
+### Removed
+
+- The ROS 2 `check_for_updates` and `push_audit_events` services, their
+  `CheckForUpdates.srv` and `PushAuditEvents.srv` definitions, the
+  `RuntimeControlAdapter::CheckForUpdates` and
+  `RuntimeControlAdapter::PushAuditEvents` methods, and the
+  `RuntimeControlLifecyclePolicy` fields
+  `allow_check_for_updates_while_inactive` and
+  `allow_push_audit_events_while_inactive`. Positional initializers of
+  `RuntimeControlLifecyclePolicy` now set different fields, so set its fields
+  by name. The transport owner that talks to the backend calls
+  `RuntimeSession::CheckForUpdates` and `RuntimeSession::PushAuditEvents` in
+  its own process.
+- The `backend_connected`, `source` and `pending_update_summary` fields of the
+  `PullUpdates` action goal, and the `runtime_snapshot_json` field of every
+  ROS 2 service request and action goal. The session supplies the snapshot;
+  read it in-process with `RuntimeSession::SnapshotJson()`.
+
+### Fixed
+
+- The ROS 2 adapters sent an outdated `schema_version`, so the runtime rejected
+  every request they built with `E_RUNTIME_UNSUPPORTED_SCHEMA_VERSION`. They now
+  take the version from `configflux/sdk/protocol_version.h`, which is generated
+  from the runtime's own constant.
+- The ROS 2 packages now build, link and pass their tests with plain `colcon`
+  against the SDK tarball, on ROS 2 Jazzy and Kilted. Before, the adapters
+  compiled against the C++ SDK headers alone. Neither the SDK nor the runtime
+  library it calls was built or shipped, so a program that used the adapters
+  could not link. A new package in the same workspace, `configflux_sdk_cpp`,
+  builds the C++ SDK from source, the adapters link it and the runtime library,
+  and a test drives adapter requests through a live runtime session.
+  `sdk/ros2/README.md` shows the whole sequence: fetch the two tarballs of a
+  release, check out its tag, and run `colcon build` with the SDK tarball on
+  `CMAKE_PREFIX_PATH`.
+- Destroying a ROS 2 `RuntimeControlNodeAdapter`, or calling its
+  `StopServers`, while a `pull_updates` goal was running left the goal's thread
+  running on freed memory. Nothing waited for that thread, so the adapter, and
+  the runtime adapter and session an application tears down after it, could be
+  freed while the goal still used them. `StopServers` and the destructor now
+  wait until every goal the adapter accepted has finished its runtime call and
+  reported its result, so `RuntimeLifecycleMode::OnCleanup` and `OnShutdown`
+  wait for it too. A goal that arrives once `StopServers` has started is
+  aborted without calling the runtime.
+- The release binaries tarballs and the toolchain container image now include
+  `LICENSING.md`, which `LICENSE` and `NOTICE` both reference. It holds the
+  dual-license summary, the Change Date table and the commercial-licensing
+  contact.
+- The runtime documentation now says what persists. The runtime keeps no state
+  between commands and writes no file except a response file you name, and a
+  committed configuration survives into a new process only through the
+  `runtime_snapshot` you store and pass back. The runtime CLI contract
+  (`docs/runtime-cli-contract.md`) says so, and `docs/runtime-v2-persistence.md`,
+  which described on-disk files and recovery the runtime never implemented, is
+  now a guide to storing that snapshot durably.
+
+### Security
+
+- The published `Cargo.lock` now pins exactly the dependency versions that
+  `cargo deny` and `cargo vet` check before a release. Publishing used to
+  re-resolve it, so a source build with `--locked`, and the release binaries
+  built that way, could use newer dependency versions that had not been
+  checked; v0.4.0 shipped with such a lock. The lock is now the checked one
+  with unused entries removed, and a release is refused if it would differ.
+- The optional non-root clang bundle no longer defaults to a fixed directory
+  under /tmp. On a shared host, any local account could create that directory
+  first and have its own program run as your compiler. The installer,
+  `tools/install_clang_toolchain.sh`, and the clang wrapper now default to your
+  cache directory: `$XDG_CACHE_HOME/configflux/clang-toolchain`, or
+  `$HOME/.cache/configflux/clang-toolchain` when `XDG_CACHE_HOME` is unset.
+  `CONFIGFLUX_CLANG_TOOLCHAIN_DIR` still overrides the location. Both now use a
+  bundle directory only when you own it and neither group nor others can write
+  to it. The wrapper ignores any other bundle with a warning and falls back to
+  the clang on `PATH`, skipping any `PATH` directory inside that bundle, and
+  the installer refuses it. `--config=clang_cpp` now finds clang only in
+  /usr/local/bin, /usr/bin and /bin. To keep building with the bundle,
+  re-run the installer, add the three `build:clang_cpp` lines it prints to
+  `$HOME/.bazelrc`, and delete the old /tmp/configflux-clang-toolchain
+  directory, removing it from `PATH` and from `CONFIGFLUX_CLANG_TOOLCHAIN_DIR`
+  if your shell sets either.
+- A ROS 2 caller can no longer mark audit events as uploaded or read the
+  runtime snapshot. Any participant that could reach the node could call
+  `push_audit_events` with `backend_connected` set, so that later pushes and
+  exports left those events out, and most replies returned the full runtime
+  snapshot, including its configuration and audit trail. No ROS 2 call can
+  now mark audit events as uploaded or record a write as coming from the
+  backend, no reply carries the snapshot, and `export_pending_sync_bundle` is
+  the only reply that lists audit events. The parameter adapter now refuses a
+  remote parameter write until `RegisterSetParametersCallback` binds the
+  runtime, and again after `ClearSetParametersCallback`; before, such a write
+  changed the node's copy of the parameter with no runtime check and no audit
+  event. The services are still unauthenticated, and a `pull_updates` goal
+  still updates the sync status as every pull does, so any caller that can
+  send one can make the status report a successful sync: `SECURITY.md` says
+  how to restrict who can call them.
+- A pull could commit a configuration that breaks a constraint the model
+  declares. `pull-updates`, the C ABI's `PullUpdates` and the ROS 2
+  `pull_updates` action checked each write's path, type and limits but not
+  the model's constraints, so a pull, including a ROS 2 goal from any caller
+  that could reach the node, could make durable a configuration that
+  `set-parameters-atomically` refuses, after which later writes and commits
+  were refused until it was repaired. A pull is now checked like every other
+  write, whichever `source` it names, against the configuration it commits as
+  well as the live one, so an uncommitted change on another parameter cannot
+  hide the conflict. A pull whose result breaks a declared constraint is
+  refused with `E_SELECTION_CONFLICT`, exit status 2 and an `unsat_core`
+  naming the constraint, and changes nothing. A pull without writes is not
+  checked.
+
 ## [0.4.0] - 2026-09-19
 
 ### Added

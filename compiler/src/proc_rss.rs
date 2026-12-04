@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Process resident-set-size lookup — configflux-9pjy.3, per ADR-0039 §7.
+//! Process resident-set-size lookup, per ADR-0039 §7.
 //!
 //! A single, non-feature-gated helper that reads the current process's
 //! `VmRSS` from `/proc/self/status`. It was lifted out of

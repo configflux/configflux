@@ -13,7 +13,7 @@ filegroup(
 )
 
 # Shared solver-composition crate (ADR-0003 §2 amendment / ADR-0042 §2
-# amendment, configflux-szwp / configflux-kkhc). Extracted VERBATIM from the
+# amendment). Extracted VERBATIM from the
 # interpreter's former `src/solver_session.rs` so BOTH the interpreter
 # (`//interpreter:interpreter`) and `cfx` (`//cfx:cfx`, in later tasks) consume
 # one implementation and produce byte-identical `options` / `select` /
@@ -26,7 +26,7 @@ SESSION_COMPOSE_DEPS = [
     "//solver:solver",
 ]
 
-# configflux-secb.3 (ADR-0057 §D6): the inference fixpoint's suite rides in this
+# ADR-0057 §D6: the inference fixpoint's suite rides in this
 # crate because this crate is where the decision is made. Both product CLIs reach
 # it through `resolve`, so a test driving either binary would pin the caller
 # rather than the rule. The fixtures are compiled in-process with
@@ -35,14 +35,27 @@ SESSION_COMPOSE_DEPS = [
 # is the very library `//compiler:compiler` itself is built from, so the `.ccm`
 # the tests load into `Session<CuddBackend>` is the product's `.ccm`.
 SESSION_COMPOSE_SRCS = [
+    "src/engine.rs",
     "src/lib.rs",
     "src/tests.rs",
+    "src/tests/apply_empty_delta_tests.rs",
+    "src/tests/explain_restamp_tests.rs",
+    "src/tests/infer_zero_option_tests.rs",
+    "src/tests/options_prescreen_tests.rs",
 ]
 
 rust_library(
     name = "session_compose",
     srcs = SESSION_COMPOSE_SRCS,
     crate_name = "session_compose",
+    # The engine-dispatch and engine-parity tests `include_str!` the shared
+    # labeled-MUS and facet-equality scenarios.
+    compile_data = [
+        "//compiler:scenarios/s_facet_equality/00_definitions.json",
+        "//compiler:scenarios/s_facet_equality/10_components.json",
+        "//compiler:scenarios/s_labeled_mus/00_definitions.json",
+        "//compiler:scenarios/s_labeled_mus/10_components.json",
+    ],
     edition = "2021",
     deps = SESSION_COMPOSE_DEPS,
 )

@@ -5,15 +5,29 @@ edition.workspace = true
 license.workspace = true
 publish = false
 
+# The cargo mirror of `runtime_c_abi_static` in runtime/BUILD.bazel: the same
+# crate root, so the runtime C ABI the SDK release asset ships is the library
+# Bazel builds and tests (ADR-0065 D2). Static only, so the `runtime` binary
+# does not depend on it; the release builds it with `--lib` for a glibc target
+# and builds the binaries with `--bins`.
+[lib]
+name = "configflux_runtime_c_abi"
+path = "src/c_abi_lib.rs"
+crate-type = ["staticlib"]
+test = false
+doctest = false
+bench = false
+doc = false
+
 [dependencies]
 clap = { version = "4.5.53", features = ["derive"] }
 compiler = { path = "../compiler" }
 serde = { version = "1.0.228", features = ["derive"] }
 serde_json = "1.0.140"
-# configflux-ykae: mirrors //session_compose:session_compose in COMMON_DEPS
+# Mirrors //session_compose:session_compose in COMMON_DEPS
 # (BUILD.bazel) — src/explain_rejection.rs and src/write_enforcement.rs call
 # session_compose::labeled_core_to_unsat_core. Bazel is the only build the
 # internal gate exercises, so a missing entry here surfaces solely in the
-# cargo-zigbuild release cross-compile, after publish (configflux-3ho7).
+# cargo-zigbuild release cross-compile, after publish.
 session_compose = { path = "../session_compose" }
 solver = { path = "../solver" }

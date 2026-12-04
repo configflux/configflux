@@ -38,7 +38,7 @@ use std::path::Path;
 /// exactly as `IrChunk::format_version` is: a header written under another
 /// version is rejected rather than read under this one.
 ///
-/// It did NOT move when configflux-p0jz.2 added `selectors` and `open_facets`.
+/// It did NOT move when the link change added `selectors` and `open_facets`.
 /// ADR-0058 §D2 sketched the header's clause list as "conditions with owner
 /// path, constraints with id" and fixed the wire version at 1; the §A1
 /// reconciliation replaced the sketch with the ADR-0057 §D9 shapes and dropped

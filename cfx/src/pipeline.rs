@@ -11,7 +11,7 @@
 // semantics (ADR-0042 §2).
 //
 // `cfx` holds no decision logic: inference and resolve go through
-// `session_compose` (ADR-0057 §D6, configflux-secb.3). `resolve` used to call
+// `session_compose` (ADR-0057 §D6). `resolve` used to call
 // the compiler's resolve entry point directly, bypassing that seam, on the
 // reasoning that the solver only GATED satisfiability and so added nothing to
 // the bytes. That stopped being true when resolve gained inferred binding: the
@@ -123,7 +123,7 @@ pub struct PipelineError {
     /// The facet a rejected choice named, set ONLY where the rejection is
     /// `E_SELECTION_INVALID_OPTION` — the facet IS declared and the value is
     /// not in its domain — so the caller can point the user at the listing of
-    /// what IS valid (configflux-ineg). `None` on every other path.
+    /// what IS valid. `None` on every other path.
     ///
     /// Its own field for the same reason `unsatisfiable` is one: which guidance
     /// line a refusal earns is a property of the refusal, settled where the
@@ -219,8 +219,8 @@ fn first_message(diagnostics: &DiagnosticsReport) -> String {
 /// (unknown facet, invalid option, loader/schema faults) is a usage error
 /// (exit `2`).
 ///
-/// One code moved class when `resolve` went through `session_compose`
-/// (configflux-secb.3): `E_RESOLVE_SOLVER_MODEL_UNAVAILABLE`, which the seam
+/// One code moved class when `resolve` went through `session_compose`:
+/// `E_RESOLVE_SOLVER_MODEL_UNAVAILABLE`, which the seam
 /// raises when no usable `.ccm` is reachable, is a usage error (exit `2`) and
 /// not the unsatisfiable case — nothing about the SELECTION is wrong, the model
 /// is unreadable. In practice this is unreachable: `compile_model` emits the
@@ -234,7 +234,7 @@ fn first_message(diagnostics: &DiagnosticsReport) -> String {
 /// them and let `emit_error` print the "run cfx explain" guidance alone, which
 /// left the user with a verdict and no reason. ADR-0054 §6 makes that
 /// untenable: a resolve rejected by a declared policy carries the constraint's
-/// id and its condition text in exactly this payload (configflux-4sjk), and a
+/// id and its condition text in exactly this payload, and a
 /// surface that discards it cannot tell the user WHICH policy they broke.
 pub(crate) fn classify(diagnostics: &DiagnosticsReport) -> PipelineError {
     let code = first_code(diagnostics);
@@ -268,7 +268,7 @@ pub struct PreparedSelection {
 /// merged (file + `--select`) choice map, and the freshly-initialised base
 /// `SelectionState` (no choices applied yet). `cfx resolve`/`options` fold every
 /// choice onto it; `cfx explain` applies them one at a time to locate the
-/// conflicting choice (configflux-2awb.3).
+/// conflicting choice.
 pub struct OpenedModel {
     pub handle: ModelHandle,
     pub scope: String,
@@ -301,7 +301,7 @@ pub fn open_and_init(
 
 /// Open a compiled model and return its handle, which carries the `model_hash`.
 ///
-/// Split out of `open_and_init` (configflux-dkmm.5) because `cfx diff` opens
+/// Split out of `open_and_init` because `cfx diff` opens
 /// each side ONCE and resolves every cell against that one handle. Two things
 /// follow from that and neither is an optimization: the report's
 /// `base_model_hash`/`head_model_hash` exist even when every cell is rejected,
@@ -385,7 +385,7 @@ fn apply_all(
             let mut err = classify(&applied.diagnostics);
             // This loop is the ONE place the refused facet is still in hand:
             // `classify` is handed diagnostics and nothing else, and past it the
-            // id survives only inside the message text (configflux-ineg).
+            // id survives only inside the message text.
             if first_code(&applied.diagnostics) == E_SELECTION_INVALID_OPTION {
                 err.invalid_option_facet = Some(facet.clone());
             }
@@ -497,7 +497,7 @@ pub(crate) fn scope_root(scope: &str) -> String {
 }
 
 /// The snapshot file name for a resolve: `resolve_result.<root>.<selection>.json`
-/// (configflux-dkmm.1, ADR-0042 amendment).
+/// (ADR-0042 amendment).
 ///
 /// `<root>` is the scope root — `all` for the whole-model scope, the component
 /// name for `component:<name>`, otherwise the whole scope string sanitized.
@@ -603,7 +603,7 @@ pub fn run_cell(
 
     // --- write the resolved snapshot itself --------------------------------
     // The `ResolveResult` envelope is what a Pattern 1 service reads at
-    // startup; before configflux-dkmm.1 it existed only on `--format json`
+    // startup; before `--out` it existed only on `--format json`
     // stdout, so every integrator redirected it into a file by hand. Written
     // through the SAME `render::snapshot_bytes` `--format json` uses, so the
     // file is byte-identical to that stdout — and therefore to the interpreter

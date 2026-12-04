@@ -1,0 +1,1 @@
+refuse_typed_feature.uvl:4: unsupported UVL construct 'typed feature'

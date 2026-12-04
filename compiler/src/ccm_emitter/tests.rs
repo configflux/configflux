@@ -28,7 +28,8 @@ fn build_ccm_artifact_with_memo_cap_for_test(
     let parsed = parse_clauses(&model.clauses)?;
     let symbols = compute_variable_order(&parsed, VarOrderHeuristic::FacetNameAscending);
     let mut builder = BddBuilder::with_memo_cap(memo_cap);
-    let bdd_bin = build_bdd_bin_with_builder_progress(&parsed, &symbols, &mut builder, None)?;
+    let bdd_bin = build_bdd_bin_with_builder_progress(&parsed, &symbols, &mut builder, None)?
+        .expect("an unbudgeted build keeps its diagram");
     let symbols_json = serialize_symbols(&symbols)?;
     let manifest_json = serialize_manifest(
         &model.bound_model_hash,
@@ -47,7 +48,7 @@ fn build_ccm_artifact_with_memo_cap_for_test(
 }
 
 /// Test-only entry point exercising the live adaptive memo-cap shrink
-/// (configflux-9pjy.4 / ADR-0039 §5). Builds the BDD with a starting
+/// (ADR-0039 §5). Builds the BDD with a starting
 /// `memo_cap`, a soft RSS budget (in KiB), and an injectable RSS sampler,
 /// then returns both the emitted artifact and the post-build
 /// [`MemoAdaptation`] so a test can assert (a) the cap dropped and (b) the
@@ -68,7 +69,8 @@ fn build_ccm_artifact_with_rss_budget_for_test(
         rss_budget_kib,
         rss_sampler,
     );
-    let bdd_bin = build_bdd_bin_with_builder_progress(&parsed, &symbols, &mut builder, None)?;
+    let bdd_bin = build_bdd_bin_with_builder_progress(&parsed, &symbols, &mut builder, None)?
+        .expect("an unbudgeted build keeps its diagram");
     let adaptation = builder.adaptation();
     let symbols_json = serialize_symbols(&symbols)?;
     let manifest_json = serialize_manifest(
@@ -98,14 +100,14 @@ fn always_over_budget_rss() -> Option<u64> {
 
 #[test]
 fn parse_condition_model_exposes_condition_exprs_for_partitioner() {
-    // configflux-lz70: lifted `pub(crate) parse_condition_model` is
+    // Lifted `pub(crate) parse_condition_model` is
     // the partitioner-facing entry point. (a) validates
     // `bound_model_hash` first (matching full-build error order),
     // (b) returns the SAME `Vec<ConditionExpr>` the inline
     // `parse_clauses` call inside `build_ccm_artifact_inner`
     // previously produced — byte-stability of emitted CCM depends
-    // transitively on this. Sole consumer: configflux-0qo3
-    // (rung-3 scope partitioner).
+    // transitively on this. Sole consumer: the
+    // rung-3 scope partitioner.
     let bad = ConditionModel::from_clauses(
         "not-a-hash".to_string(),
         vec!["a == 'x'".to_string()],
@@ -157,7 +159,7 @@ fn compiles_full_condition_grammar() {
 
 #[test]
 fn any_of_lowers_to_or_reduction() {
-    // configflux-ccs.4: `any_of(...)` lowers to an OR-reduction (ADR-0006
+    // `any_of(...)` lowers to an OR-reduction (ADR-0006
     // §4) over its children in ascending `Vec` index order (§5, pinned
     // left fold). Truth check: satisfiable iff at least one child predicate
     // holds; unsatisfiable only when none hold.
@@ -191,7 +193,7 @@ fn any_of_lowers_to_or_reduction() {
 
 #[test]
 fn all_of_lowers_to_and_reduction() {
-    // configflux-ccs.5: `all_of(...)` lowers to an AND-reduction (ADR-0006
+    // `all_of(...)` lowers to an AND-reduction (ADR-0006
     // §4) over its children in ascending `Vec` index order (§5, pinned
     // left fold). Truth check: satisfiable iff EVERY child predicate
     // holds; unsatisfiable as soon as any one fails.
@@ -220,7 +222,7 @@ fn all_of_lowers_to_and_reduction() {
 
 #[test]
 fn exactly_one_of_lowers_to_alo_and_pairwise_amo() {
-    // configflux-ccs.6: `exactly_one_of(...)` lowers to at-least-one (OR)
+    // `exactly_one_of(...)` lowers to at-least-one (OR)
     // ∧ pairwise at-most-one (AMO) (ADR-0006 §4), folded in the §5 pinned
     // order. The function must be satisfiable iff EXACTLY one child
     // predicate holds — unsatisfiable for zero, and for two or more.
@@ -286,7 +288,7 @@ fn exactly_one_of_two_args_is_xor() {
 #[test]
 fn exactly_one_of_single_arg_is_the_child() {
     // ADR-0006 §4: for N = 1, AMO is vacuously true and the result reduces
-    // to the single child `c_1`. The parser permits N = 1 (configflux-ccs.3);
+    // to the single child `c_1`. The parser permits N = 1;
     // construct the AST directly to pin the lowering edge case independent
     // of the parser's minimum-arg policy.
     let child = parse_condition_expr("a == 'x'").unwrap();
@@ -348,7 +350,7 @@ fn default_heuristic_byte_stable_against_explicit_facet_name_ascending() {
     // caller that explicitly passes "facet-name-ascending" via the
     // public string-based API MUST produce a byte-identical
     // emission. This is the load-bearing test for the entire
-    // qjjh refactor: if it ever fails, every committed fixture
+    // var_order refactor: if it ever fails, every committed fixture
     // (FAMA, scenario loop*, synthetic 10k) is at risk.
     let model = sample_model();
     let default_emission = build_ccm_artifact(&model).expect("default emit");
@@ -388,10 +390,10 @@ fn manifest_records_actual_heuristic_chosen() {
 
 #[test]
 fn manifest_records_in_crate_algorithm_tag() {
-    // ADR-0011 Amendment 1 §A1.1 (configflux-ew24): the in-crate hand-rolled
+    // ADR-0011 Amendment 1 §A1.1: the in-crate hand-rolled
     // BddBuilder path emits `algorithm: "robdd-handrolled-v1"`. The previous
     // value `"robdd-oxidd-v1"` was wrong — the compiler crate has no oxidd
-    // dependency. The CUDD path (configflux-wbzw) will emit
+    // dependency. The CUDD path will emit
     // `"robdd-cudd-v1"`; that is NOT under this test.
     let model = sample_model();
     let emission = build_ccm_artifact(&model).expect("default emit");
@@ -409,15 +411,15 @@ fn manifest_records_in_crate_algorithm_tag() {
 
 #[test]
 fn manifest_records_accurate_in_crate_algorithm_params() {
-    // ADR-0011 Amendment 1 §A1.4 (configflux-3t3z): the in-crate
+    // ADR-0011 Amendment 1 §A1.4: the in-crate
     // hand-rolled `BddBuilder` path emits
     // `apply_cache=hashmap-default` (names the HashMap-backed apply
     // memos with clear-when-full eviction) and `manager=in-crate-v1`
     // (names the in-crate BddBuilder manager-equivalent, versioned in
     // the configflux schema). The previous oxidd-shaped values
     // `apply_cache=direct-mapped` / `manager=index` were inaccurate
-    // descriptions of the hand-rolled implementation; the configflux-ew24
-    // rotation left them alone, and configflux-3t3z rotates them here.
+    // descriptions of the hand-rolled implementation; the algorithm-tag
+    // rotation left them alone, and they are rotated here.
     let model = sample_model();
     let emission = build_ccm_artifact(&model).expect("default emit");
     let manifest = std::str::from_utf8(&emission.manifest_json)
@@ -510,7 +512,7 @@ fn clause_grouped_dfs_is_deterministic() {
 
 #[test]
 fn aggressive_memo_eviction_preserves_bdd_bytes() {
-    // bd-93oj: the three memo tables (not_memo / and_memo / or_memo)
+    // The three memo tables (not_memo / and_memo / or_memo)
     // are caches, not canonical indices — `unique` is the canonical
     // interner. Aggressively clearing the memos between operations
     // (or between clauses, as `build_bdd_bin` now does) must NOT
@@ -532,7 +534,7 @@ fn aggressive_memo_eviction_preserves_bdd_bytes() {
 
 #[test]
 fn per_clause_memo_clear_path_is_byte_stable() {
-    // bd-93oj: `build_bdd_bin` clears the BDD memos between
+    // `build_bdd_bin` clears the BDD memos between
     // top-level clause `and()` calls to bound peak memory on
     // 10k+ workloads. That clear must not perturb output bytes
     // for any model — same input, same output, regardless of
@@ -548,7 +550,7 @@ fn per_clause_memo_clear_path_is_byte_stable() {
 
 #[test]
 fn live_memo_shrink_drops_cap_below_initial_and_is_byte_neutral() {
-    // configflux-9pjy.4 / ADR-0039 §5 — the headline acceptance (AC1).
+    // ADR-0039 §5 — the headline acceptance (AC1).
     // A deliberately tight RSS budget, with a sampler that always reports
     // over-budget, must drive the live memo_cap BELOW its initial derived
     // value AND the produced artifact bytes must equal the unbudgeted
@@ -669,7 +671,7 @@ fn under_budget_sampler_does_not_shrink() {
 
 #[test]
 fn adaptive_shrink_count_non_decreasing_as_budget_shrinks() {
-    // configflux-9pjy.5 / ADR-0039 §8 — the ADAPTIVE half of the core
+    // ADR-0039 §8 — the ADAPTIVE half of the core
     // graceful-degradation contract. As the soft RSS budget shrinks, the
     // live adaptive memo-clear count (shrink_count) must be NON-DECREASING:
     // a tighter budget trips the 0.85×budget shrink trigger at more clause
@@ -739,7 +741,7 @@ fn adaptive_shrink_count_non_decreasing_as_budget_shrinks() {
 
 #[test]
 fn with_timings_byte_identical_to_legacy() {
-    // configflux-o89x: the timed entry point must produce a
+    // The timed entry point must produce a
     // byte-identical `CcmEmission` to the legacy entry point on the
     // same input. This is the load-bearing guarantee that the
     // `--profile` plumbing did not perturb the canonical bytes —
@@ -761,7 +763,7 @@ fn with_timings_byte_identical_to_legacy() {
 
 #[test]
 fn with_timings_records_nonzero_stages_for_real_input() {
-    // configflux-o89x: a non-empty model exercises every measured
+    // A non-empty model exercises every measured
     // stage at least briefly. We do not assert specific absolute
     // wall-clock numbers — the test machine is non-deterministic and
     // a strict bound would be flaky. We only assert that the parse,
@@ -781,19 +783,19 @@ fn with_timings_records_nonzero_stages_for_real_input() {
 
 #[test]
 fn emit_ccm_dir_with_timings_records_disk_write_and_matches_legacy() {
-    // configflux-o89x: the dir-writing path records disk_write as a
+    // The dir-writing path records disk_write as a
     // distinct stage AND produces byte-identical output to the
     // legacy `emit_ccm_dir_with_heuristic` call (when the same
     // heuristic is passed). We round-trip the three written files
     // through `std::fs::read` and compare against the in-memory
     // emission to pin the contract.
     let model = sample_model();
-    let dir = unique_temp_path("configflux-o89x", "emit-dir-with-timings");
+    let dir = unique_temp_path("configflux-compiler-emit-timings", "emit-dir-with-timings");
     let timings = emit_ccm_dir_with_timings(&model, &dir, "facet-name-ascending")
         .expect("timed dir emit");
     // disk_write must have advanced (we wrote 3 small files).
     assert!(timings.disk_write > std::time::Duration::ZERO);
-    // configflux-vmlb / ADR-0012 §4: under the v2 multi-part wire
+    // ADR-0012 §4: under the v2 multi-part wire
     // format, the legacy single-triple lives inside `partition-0000/`
     // (single-partition collapse). The in-memory `build_ccm_artifact`
     // return is the per-partition shape — bit-equal to the bytes
@@ -815,7 +817,7 @@ fn emit_ccm_dir_with_timings_records_disk_write_and_matches_legacy() {
     let _ = std::fs::remove_dir_all(&dir);
 }
 
-// configflux-4jmc: in the lean default build (compiler crate without the `cudd`
+// In the lean default build (compiler crate without the `cudd`
 // feature), the `Construction::Cudd` arm fails closed instead of linking the
 // CUDD C backend. This runs ONLY in that configuration — the cudd-feature build
 // (//compiler:compiler_lib_cudd) exercises the real path via
@@ -834,7 +836,7 @@ fn cudd_construction_fails_closed_in_lean_build() {
     );
     // (2) multi-part dir entry point (the second gated arm via
     // `build_bdd_bin_via_construction`) must also fail closed.
-    let dir = unique_temp_path("cfx-4jmc", "lean-cudd");
+    let dir = unique_temp_path("cfx-lean-cudd", "lean-cudd");
     let dir_err = emit_ccm_dir_with_construction(&model, &dir, "facet-name-ascending", "cudd")
         .expect_err("cudd dir emit must fail closed without the `cudd` feature");
     assert!(
@@ -847,3 +849,23 @@ fn cudd_construction_fails_closed_in_lean_build() {
     build_ccm_artifact_with_construction(&model, "facet-name-ascending", "in-crate")
         .expect("in-crate construction still works in the lean build");
 }
+
+/// ADR-0077 D4: a builder past its node budget answers `FALSE_REF` for every
+/// node it would have to create, and says so, from then on.
+#[test]
+fn builder_budget_is_sticky() {
+    let mut builder = BddBuilder::default();
+    builder.set_node_budget(Some(2));
+    assert_ne!(builder.var(0), FALSE_REF);
+    assert_ne!(builder.var(1), FALSE_REF);
+    assert!(!builder.budget_exceeded(), "two nodes fit a budget of two");
+    assert_eq!(builder.var(2), FALSE_REF, "a third distinct node exceeds it");
+    assert!(builder.budget_exceeded());
+    assert_eq!(builder.var(3), FALSE_REF);
+    assert!(builder.budget_exceeded(), "the flag stays set");
+    assert_eq!(builder.allocated_nodes(), 2);
+}
+
+#[cfg(test)]
+#[path = "bdd_profile_tests.rs"]
+mod bdd_profile_tests;

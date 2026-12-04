@@ -1,5 +1,5 @@
-// 04-fleet-edge-node — components + artifacts chunk (ADR-0027 E-5,
-// configflux-bmgy). Authored source for the CUE front-end; component params
+// 04-fleet-edge-node — components + artifacts chunk (ADR-0027 E-5).
+// Authored source for the CUE front-end; component params
 // inherit from the sibling 00_definitions chunk during whole-pack evaluation,
 // and `cue export` emits the inheritance-resolved 10_components.json that the
 // compiler ingests. `condition`/`overrides` are opaque pass-through data.

@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// `Session::explain_rejection` over a *real-serializer* `.ccm` — configflux-autp.
+// `Session::explain_rejection` over a *real-serializer* `.ccm`.
 //
 // REGRESSION TEST for the index-based-terminal fault. The existing
-// `explain_rejection_mus.rs` (configflux-kv5d) suite exercises ONLY
+// `explain_rejection_mus.rs` suite exercises ONLY
 // hand-rolled BDD fixtures whose non-terminal nodes reference the ⊥/⊤
 // terminals using the SENTINEL constants (`TERMINAL_FALSE=0xFFFFFFFF /
 // TERMINAL_TRUE=0xFFFFFFFE`). The real oxidd/cudd compiler serializer
@@ -32,7 +32,7 @@
 // `Session::load_ccm`; the gap this test closes is that `explain_rejection`
 // was never driven over that shape. The end-to-end `compile_model -> .ccm ->
 // explain_rejection` path is covered downstream by the runtime / interpreter
-// E2E fixtures (configflux-3b5y / configflux-whyt), which activate once this
+// E2E fixtures, which activate once this
 // fix lands.
 //
 // Mirrors the `s_solver` runtime fixture's semantics (a `cooling_brand`
@@ -95,7 +95,7 @@ fn bdd_header(out: &mut Vec<u8>, var_count: u32, node_count: u32, root: u32) {
 /// CRITICAL: nodes 2 and 3 reference the ⊥ / ⊤ terminals BY INDEX
 /// (`0` / `1`) — the convention the real oxidd/cudd serializer emits
 /// (`compiler/src/ccm_emitter/bdd.rs::child_id`), NOT the sentinel
-/// constants the kv5d fixtures use. The two terminal nodes (0, 1) still
+/// constants the MUS-suite fixtures use. The two terminal nodes (0, 1) still
 /// carry their sentinel backpointers, matching the real emitter.
 ///
 /// Root = 3. Falsifying paths (root -> ⊥):

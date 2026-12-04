@@ -1,4 +1,4 @@
-// 04-fleet-edge-node — definitions chunk (ADR-0027 E-5, configflux-bmgy).
+// 04-fleet-edge-node — definitions chunk (ADR-0027 E-5).
 // CUE authoring front-end; exported to 00_definitions.json. Valueless roots.
 package configflux
 

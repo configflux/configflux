@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Internal CCM bytestream <-> CUDD translation pass — configflux-fvew.
+// Internal CCM bytestream <-> CUDD translation pass.
 //
 // This module owns the internal mapping between the on-disk
 // `ccm.bdd.bin` byte layout (ADR-0005 §4 canonical post-order node
@@ -10,7 +10,7 @@
 // translation is exercised independently by a round-trip integration
 // test.
 //
-// # Scope of configflux-fvew
+// # Scope
 //
 // - **Reverse direction (`cudd_to_canonical`)**: walk a CUDD-rooted
 //   sub-DAG and emit the ADR-0005 §4 canonical node table (post-order,
@@ -526,7 +526,7 @@ pub(crate) fn encode_canonical_to_bytes(var_count: u32, nodes: &[BddNode], root:
 #[cfg(test)]
 mod tests {
     //! Crate-internal round-trip tests for the CCM <-> CUDD translation
-    //! pass — configflux-fvew acceptance criterion 1.
+    //! pass.
     //!
     //! These live inside the module so the tests can reach the
     //! `pub(crate)` translation entry points and the `pub(crate)` parser
@@ -714,7 +714,7 @@ mod tests {
             assert_eq!(
                 bytes_a, bytes_b,
                 "x0 ∧ x1 round-trip must be byte-identical (CUDD-emitted .ccm \
-                 must re-emit deterministically per configflux-fvew acceptance)"
+                 must re-emit deterministically)"
             );
         }
     }

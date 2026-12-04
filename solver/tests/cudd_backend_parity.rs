@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// CuddBackend parity integration test — configflux-jxk6
+// CuddBackend parity integration test
 //
 // This file mirrors `solver/tests/oxidd_backend_parity.rs` but for the
 // CUDD-backed implementation of `SolverBackend` per ADR-0004 §3
-// second-pass amendment 2026-05-09 (configflux-dwwv) and ADR-0003 §3.
+// second-pass amendment 2026-05-09 and ADR-0003 §3.
 //
 // Three purposes:
 //
@@ -24,9 +24,9 @@
 //
 // Note on test surface: this file does NOT exercise `Session::load_ccm`
 // against a real on-disk CCM directory because the CUDD backend's job
-// in jxk6 is the trait surface, not the format reader. The
-// CCM-bytestream → CUDD translation pass is its own follow-on task
-// (configflux-fvew). The `deserialize_bdd` call here directly feeds
+// here is the trait surface, not the format reader. The
+// CCM-bytestream → CUDD translation pass is its own follow-on task.
+// The `deserialize_bdd` call here directly feeds
 // the `BddNode` table the loader would have produced, which is
 // sufficient for parity proof.
 
@@ -78,7 +78,7 @@ fn cudd_backend_session_round_trip_matches_null_backend() {
         .retract("engine")
         .expect("retract on cudd-backed empty session must return Ok");
 
-    // configflux-kv5d: real MUS extraction (ADR-0004 §4). On the cudd-backed
+    // Real MUS extraction (ADR-0004 §4). On the cudd-backed
     // empty session there is no symbol table, so the candidate is "unknown" —
     // a typed `UnknownOption`, not the old stub `Ok`.
     let explanation = session.explain_rejection("engine", "v6");
@@ -97,8 +97,8 @@ fn cudd_backend_session_round_trip_matches_null_backend() {
 fn cudd_backend_advertises_stable_backend_id() {
     // ADR-0005 §2 pins `ccm.manifest.json.algorithm` as the stable
     // backend identifier. Pinning the string here ensures the CCM
-    // manifest writer (a future translation-pass task,
-    // configflux-fvew) sees the expected tag; a silent CUDD bump that
+    // manifest writer (a future translation-pass task)
+    // sees the expected tag; a silent CUDD bump that
     // changed this value would fail here before shipping.
     let session = fresh_empty_cudd_session();
     assert_eq!(
@@ -251,7 +251,7 @@ fn cudd_backend_matches_oxidd_backend_on_and_fixture() {
     // ADR-0005 §4 node table for `a ∧ b`; both must agree on every
     // `is_var_sat_under` query and on `is_true` / `is_false` for the
     // root. This is the headline contract of the ADR-0004 second-pass
-    // amendment (configflux-dwwv): swapping the engine MUST NOT change
+    // amendment: swapping the engine MUST NOT change
     // the answers solver-side, only the gate-time RSS / wall envelope.
     let (nodes, root) = build_and_bdd_table();
 

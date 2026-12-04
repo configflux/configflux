@@ -1,0 +1,30 @@
+{
+  "constraints": {
+    "root_on": {
+      "condition": "r == 'on'"
+    },
+    "tree_a": {
+      "condition": "!(a == 'on') || r == 'on'"
+    }
+  },
+  "facets": {
+    "a": {
+      "default": "off",
+      "doc": "a",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "r": {
+      "default": "off",
+      "doc": "r",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_comments",
+  "version": "0.0.0"
+}

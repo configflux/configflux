@@ -1,0 +1,1 @@
+refuse_group_cardinality.uvl:3: unsupported UVL construct 'group cardinality'

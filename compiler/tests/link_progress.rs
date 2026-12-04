@@ -173,6 +173,7 @@ fn link_model_or_plain(
         object_dirs: object_dirs.to_vec(),
         output_dir: out.to_string_lossy().into_owned(),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
         lock_path: None,

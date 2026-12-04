@@ -25,7 +25,7 @@ pub fn render_text<W: Write>(outcome: &ResolveOutcome, out: &mut W) -> std::io::
 
 /// The lineage block itself, with every `wrote:` path prefixed.
 ///
-/// ONE definition, TWO callers (configflux-dkmm.4): a single resolve passes an
+/// ONE definition, TWO callers: a single resolve passes an
 /// empty prefix and its output is byte-unchanged, while a matrix cell passes
 /// `<environment>/<root>/` so the printed paths are relative to `--out` rather
 /// than to the cell directory the reader never named.
@@ -110,7 +110,7 @@ pub fn render_cells_json<W: Write>(
 /// newline, matching `interpreter/src/cli_adapter.rs`'s
 /// `write_response_payload`.
 ///
-/// ONE definition, TWO consumers (configflux-dkmm.1): `render_json` writes
+/// ONE definition, TWO consumers: `render_json` writes
 /// these bytes to stdout and `pipeline::run` writes the same bytes to
 /// `<out>/resolve_result.<root>.<selection>.json`. Factoring it here is what
 /// makes "the file is byte-identical to `--format json` stdout" true by
@@ -193,7 +193,7 @@ pub fn render_options_json<W: Write>(
 
 /// Render `cfx explain` as human text. A genuine conflict renders the shared
 /// unsat-core block via the extracted `explain_renderer::render_unsat_core` (the
-/// SAME renderer the interpreter carries — ADR-0042 §2, configflux-2awb.3), so
+/// SAME renderer the interpreter carries — ADR-0042 §2), so
 /// the human wording is defined in exactly one place. A rejection that carries
 /// no solver core (a division-of-labor rejection, e.g. an invalid option —
 /// ADR-0031 D2) has nothing to minimize, so its canonical message is shown
@@ -224,7 +224,7 @@ pub fn render_explain_json<W: Write>(
     out.write_all(&bytes)
 }
 
-/// Dispatch the resolve-context explanation (configflux-sc69) to JSON (the
+/// Dispatch the resolve-context explanation to JSON (the
 /// unmodified `ResolveResult` envelope) or human text (the named unbound tags).
 pub fn render_resolve_context<W: Write>(
     conflict: &ResolveContextConflict,
@@ -238,7 +238,7 @@ pub fn render_resolve_context<W: Write>(
     }
 }
 
-/// Render a resolve-context unsatisfiability as human text (configflux-sc69):
+/// Render a resolve-context unsatisfiability as human text:
 /// the same "unsatisfiable" verdict `cfx resolve` reaches, but EXPLAINED — echo
 /// the resolve diagnostic (which carries the failing condition) and its hint.
 /// Determinism-safe: no hashes, no timestamps, no absolute paths.
@@ -247,7 +247,7 @@ pub fn render_resolve_context<W: Write>(
 /// original one is an active condition naming a tag nothing binds, which is
 /// what `unbound_tags` describes. The second arrived with ADR-0054: resolve now
 /// also fails closed when the total post-default assignment violates a declared
-/// constraint (configflux-4sjk). That case has no unbound tag at all — every
+/// constraint. That case has no unbound tag at all — every
 /// facet IS bound, and that is precisely why the policy could be decided — so
 /// the original headline would be a false statement. The `constraints/` prefix
 /// ADR-0054 §6 puts on `entity_path` is the discriminator.
@@ -563,7 +563,7 @@ mod tests {
 
     #[test]
     fn resolve_context_text_does_not_blame_an_unbound_tag_for_a_policy_violation() {
-        // ADR-0054 §6 / configflux-4sjk: a constraint violation reaches this
+        // ADR-0054 §6: a constraint violation reaches this
         // renderer with every facet BOUND (that is why the policy could be
         // decided at all), so the unbound-tag headline would be a false
         // statement. The `constraints/` entity_path prefix is the discriminator.

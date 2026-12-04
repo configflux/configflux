@@ -54,6 +54,10 @@ enum Commands {
     ///
     /// Example: configflux-compiler open-model --cmp-manifest out/cmp/manifest.json
     OpenModel(OpenModelArgs),
+    /// Import a Boolean-level UVL feature model as one model chunk
+    ///
+    /// Example: configflux-compiler import-uvl --input model.uvl --out model.json
+    ImportUvl(ImportUvlArgs),
 }
 
 #[derive(Args)]
@@ -65,17 +69,23 @@ struct CompileArgs {
     #[arg(long = "out", default_value = "out/cmp")]
     out_dir: PathBuf,
     /// Target maximum number of distinct variables per BDD partition
-    /// (configflux-0qo3, ADR-0012 §2). When omitted, defaults to
+    /// (ADR-0012 §2). When omitted, defaults to
     /// `usize::MAX` so every model collapses to a single partition
     /// (full backward compatibility). End-to-end wiring through the
-    /// v2 multi-part emission path lands in configflux-vmlb; this
+    /// v2 multi-part emission path lands separately; this
     /// flag is intentionally a no-op end-to-end today and is plumbed
     /// here so the CLI surface is present on `--help` before the
     /// emitter rewires.
     #[arg(long = "cluster-size", default_value_t = usize::MAX)]
     cluster_size: usize,
-    /// Soft target peak resident memory in MiB (configflux-9pjy.2,
-    /// ADR-0039). A *soft* budget the compiler honours by trading
+    #[arg(
+        long = "bdd-node-budget",
+        value_name = "N",
+        help = "Largest number of decision-diagram nodes built for the model. When the model needs more, or N is 0, no diagram is written and the model is served by the SAT engine [default: 33554432]"
+    )]
+    bdd_node_budget: Option<usize>,
+    /// Soft target peak resident memory in MiB
+    /// (ADR-0039). A *soft* budget the compiler honours by trading
     /// wall-clock for a lower peak (it never kills the build — the
     /// kernel-aware resource guard remains the hard backstop). When set,
     /// the compiler shrinks the byte-neutral apply-memo cache and, if the
@@ -85,14 +95,14 @@ struct CompileArgs {
     #[arg(long = "max-rss-mb")]
     max_rss_mb: Option<u64>,
     /// Maximum thread count for the parallel compile/solve paths
-    /// (configflux-9pjy.2, ADR-0039). Honestly narrow: the in-crate BDD
+    /// (ADR-0039). Honestly narrow: the in-crate BDD
     /// compile is single-threaded, so this knob only bites where
     /// parallelism actually exists (the CUDD compile path and the runtime
     /// solver session). It does NOT reduce the in-crate compile's CPU
     /// peak.
     #[arg(long = "max-threads")]
     max_threads: Option<u32>,
-    /// Compile-time progress signal (configflux-9pjy.3, ADR-0039 §7).
+    /// Compile-time progress signal (ADR-0039 §7).
     /// `none` (default) emits nothing and is byte-for-byte identical to a
     /// compile without the flag. `plain` writes human-readable phase /
     /// percent / RSS / ETA lines to STDERR. `json` writes a JSON-lines
@@ -101,7 +111,7 @@ struct CompileArgs {
     #[arg(long = "progress", value_enum, default_value_t = ProgressMode::None)]
     progress: ProgressMode,
     /// Stamp the emitted `provenance.json` sidecars with a wall-clock
-    /// `stamped_at` (ADR-0044 D1, configflux-pq2w.1). OFF by default so the
+    /// `stamped_at` (ADR-0044 D1). OFF by default so the
     /// compile stays byte-stable end-to-end (same inputs → same bytes,
     /// sidecar included). The timestamp never enters any hashed artifact.
     #[arg(long = "stamp-time", default_value_t = false)]
@@ -156,6 +166,12 @@ struct LinkArgs {
     /// (ADR-0012 §2). Omitted collapses every model to a single partition
     #[arg(long = "cluster-size", default_value_t = usize::MAX)]
     cluster_size: usize,
+    #[arg(
+        long = "bdd-node-budget",
+        value_name = "N",
+        help = "Largest number of decision-diagram nodes built for the model. When the model needs more, or N is 0, no diagram is written and the model is served by the SAT engine [default: 33554432]"
+    )]
+    bdd_node_budget: Option<usize>,
     /// Soft target peak resident memory in MiB (ADR-0039). See `compile`
     #[arg(long = "max-rss-mb")]
     max_rss_mb: Option<u64>,
@@ -223,7 +239,7 @@ enum LinkFormat {
     Json,
 }
 
-/// The `--progress` output mode (configflux-9pjy.3 / ADR-0039 §7).
+/// The `--progress` output mode (ADR-0039 §7).
 #[derive(Copy, Clone, Debug, PartialEq, Eq, ValueEnum)]
 enum ProgressMode {
     /// No progress output; byte-identical to a compile without the flag.
@@ -255,6 +271,16 @@ struct OpenModelArgs {
     /// Path to the compiled model package manifest
     #[arg(long = "cmp-manifest", required = true)]
     cmp_manifest: PathBuf,
+}
+
+#[derive(Args)]
+struct ImportUvlArgs {
+    /// Path to the UVL feature model
+    #[arg(long = "input", required = true)]
+    input: PathBuf,
+    /// Path of the model chunk to write
+    #[arg(long = "out", required = true)]
+    out: PathBuf,
 }
 
 #[derive(Subcommand)]
@@ -323,6 +349,7 @@ fn run() -> Result<ExitCode> {
         Commands::Verify(args) => run_verify(args),
         Commands::Inspect(args) => run_inspect(args),
         Commands::OpenModel(args) => run_open_model(args),
+        Commands::ImportUvl(args) => run_import_uvl(args),
     }
 }
 
@@ -350,7 +377,7 @@ fn in_crate_threads_warning(max_threads: Option<u32>) -> Option<String> {
 }
 
 /// Emit the in-crate `--max-threads` inertness warning to stderr at most
-/// once per process (configflux-9pjy.4 / ADR-0039 §6).
+/// once per process (ADR-0039 §6).
 fn warn_in_crate_threads_once(max_threads: Option<u32>) {
     use std::sync::Once;
     static WARNED: Once = Once::new();
@@ -360,7 +387,7 @@ fn warn_in_crate_threads_once(max_threads: Option<u32>) {
 }
 
 /// Build the soft [`ResourceBudget`] from the parsed `--max-rss-mb` /
-/// `--max-threads` flags (configflux-9pjy.2 / ADR-0039). Returns `None`
+/// `--max-threads` flags (ADR-0039). Returns `None`
 /// when BOTH knobs are unset, so the resulting `CompileModelRequest` carries
 /// NO `budget` key for an unbudgeted compile — a byte-identical wire surface
 /// that mirrors how `--cluster-size` is dropped when omitted.
@@ -381,11 +408,11 @@ fn budget_from_args(max_rss_mb: Option<u64>, max_threads: Option<u32>) -> Option
 
 fn run_compile(args: CompileArgs) -> Result<ExitCode> {
     let source_manifest = load_sources(&args.sources)?;
-    // configflux-9pjy.4 / ADR-0039 §6: warn (once) that --max-threads does
+    // ADR-0039 §6: warn (once) that --max-threads does
     // nothing for a pure in-crate compile, rather than implying CPU scaling
     // that cannot happen. Output and behaviour are otherwise unchanged.
     warn_in_crate_threads_once(args.max_threads);
-    // configflux-vmlb: cluster_size = usize::MAX collapses to a
+    // cluster_size = usize::MAX collapses to a
     // single partition (the no-flag default). Pass `None` in that
     // case so the canonical JSON form of CompileModelRequest does
     // not carry a redundant `cluster_size: 18446744073709551615`
@@ -395,7 +422,7 @@ fn run_compile(args: CompileArgs) -> Result<ExitCode> {
     } else {
         Some(args.cluster_size)
     };
-    // configflux-9pjy.2 / ADR-0039: build the soft budget only when at
+    // ADR-0039: build the soft budget only when at
     // least one knob is set, so the canonical JSON form of
     // CompileModelRequest carries NO `budget` key for an unbudgeted
     // compile (byte-identical wire surface, mirroring `cluster_size`).
@@ -405,10 +432,11 @@ fn run_compile(args: CompileArgs) -> Result<ExitCode> {
         source_manifest,
         output_dir: Some(args.out_dir.to_string_lossy().into_owned()),
         cluster_size,
+        bdd_node_budget: args.bdd_node_budget,
         budget,
         stamp_time: args.stamp_time,
     };
-    // configflux-9pjy.3 / ADR-0039 §7: select the progress sink. `none`
+    // ADR-0039 §7: select the progress sink. `none`
     // takes the plain `compile_model` path with NO sink wired — byte-for-
     // byte identical to a compile without the flag (ADR-0005 Amendment 2).
     let result = match args.progress {
@@ -488,6 +516,7 @@ fn run_link(args: LinkArgs) -> Result<ExitCode> {
             .collect(),
         output_dir: out_dir.clone(),
         cluster_size,
+        bdd_node_budget: args.bdd_node_budget,
         budget: budget_from_args(args.max_rss_mb, args.max_threads),
         stamp_time: args.stamp_time,
         lock_path: args.lock.map(|path| path.to_string_lossy().into_owned()),
@@ -660,6 +689,16 @@ fn run_open_model(args: OpenModelArgs) -> Result<ExitCode> {
     Ok(status_exit_code(result.status))
 }
 
+fn run_import_uvl(args: ImportUvlArgs) -> Result<ExitCode> {
+    match compiler::uvl_import::import_uvl_file(&args.input, &args.out)? {
+        Ok(()) => Ok(ExitCode::SUCCESS),
+        Err(line) => {
+            eprintln!("{line}");
+            Ok(ExitCode::from(1))
+        }
+    }
+}
+
 fn load_sources(paths: &[PathBuf]) -> Result<Vec<SourceManifestEntry>> {
     let mut sources = Vec::with_capacity(paths.len());
     for path in paths {
@@ -773,7 +812,7 @@ mod tests {
 
     #[test]
     fn cli_compile_accepts_cluster_size_flag() {
-        // configflux-0qo3 acceptance bar 4: `--cluster-size` must be
+        // `--cluster-size` must be
         // present on `configflux-compiler compile --help`. We verify
         // by parsing a compile invocation that uses the flag and
         // confirming the parsed value round-trips into CompileArgs.
@@ -796,7 +835,7 @@ mod tests {
 
     #[test]
     fn cli_compile_accepts_progress_flag() {
-        // configflux-9pjy.3 acceptance: `--progress {none|plain|json}`
+        // `--progress {none|plain|json}`
         // must be present on `configflux-compiler compile --help` and
         // parse into the ProgressMode enum.
         for (arg, expected) in [
@@ -843,7 +882,7 @@ mod tests {
         // as `compile` does, and `--progress` is one of them — the constraint
         // model is a LINK product, so the step that builds it is the step whose
         // progress an operator watches. It was the only one of the five the
-        // verb did not accept (configflux-p0jz.2 QA).
+        // verb did not accept (found in QA).
         for (arg, expected) in [
             ("none", ProgressMode::None),
             ("plain", ProgressMode::Plain),
@@ -967,7 +1006,7 @@ mod tests {
 
     #[test]
     fn cli_compile_accepts_max_threads_flag() {
-        // configflux-9pjy.4 / ADR-0039 §6: `--max-threads` must parse into
+        // ADR-0039 §6: `--max-threads` must parse into
         // CompileArgs so it can be plumbed to the budget (where it is honest
         // and narrow — it bites only the runtime solver, not the in-crate
         // compile).
@@ -988,7 +1027,7 @@ mod tests {
 
     #[test]
     fn cli_compile_accepts_max_rss_mb_flag() {
-        // configflux-9pjy.5 / ADR-0039: `--max-rss-mb` must be present on
+        // ADR-0039: `--max-rss-mb` must be present on
         // `configflux-compiler compile --help` and parse into CompileArgs as
         // the soft RSS target (MiB).
         let cli = Cli::try_parse_from([
@@ -1008,7 +1047,7 @@ mod tests {
 
     #[test]
     fn cli_max_rss_and_threads_round_trip_into_resource_budget() {
-        // configflux-9pjy.5 / ADR-0039 — hardening (4b): the parsed
+        // ADR-0039 — hardening (4b): the parsed
         // `--max-rss-mb` / `--max-threads` flags must round-trip into the
         // exact `ResourceBudget` the compile request carries. Drives the
         // same `budget_from_args` mapping `run_compile` uses, so the wire
@@ -1069,7 +1108,7 @@ mod tests {
 
     #[test]
     fn in_crate_threads_warning_fires_only_when_set() {
-        // configflux-9pjy.4 / ADR-0039 §6 (AC4): setting --max-threads on an
+        // ADR-0039 §6 (AC4): setting --max-threads on an
         // in-crate compile must produce a warning rather than silently
         // implying CPU scaling; omitting it must produce none. The warning
         // text must name the knob and point at the real RAM lever

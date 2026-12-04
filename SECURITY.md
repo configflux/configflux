@@ -25,7 +25,7 @@ Security controls for configflux — a safety-critical Rust compiler for product
 ### Dependency Auditing
 
 - All Rust dependencies are pinned via `Cargo.lock` (committed to git).
-- Use `cargo audit` to screen for known advisories before releases.
+- `cargo deny` (advisories, licenses, sources) and `cargo vet` (audited dependency versions) screen every dependency in the quality gate.
 - Use `cargo deny` to enforce allowlists for licenses and deny known-vulnerable or yanked crates.
 - No dependencies may be added without reviewing their security track record.
 - Bazel module hashes are pinned in `MODULE.bazel.lock`; changes to the lockfile require explicit review.
@@ -40,6 +40,7 @@ Security controls for configflux — a safety-critical Rust compiler for product
 
 - `bazel build` runs in a sandbox with no network access.
 - Bazel sandbox is enforced; do not disable it (`--spawn_strategy=local` is prohibited except in documented infrastructure contexts).
+- One test is exempt: `//sdk/ros2:colcon_conformance_test` runs outside the sandbox because it builds and tests the ROS 2 SDK with colcon against the host's ROS 2 installation, which is not a declared build input; no other test may run outside the sandbox.
 - Build artifacts are deterministic outputs; generated files are not committed to main.
 
 ### Secrets Management
@@ -54,9 +55,8 @@ Security controls for configflux — a safety-critical Rust compiler for product
 
 ### Static Analysis
 
-- Clippy (`cargo clippy`) is part of the standard build — treat warnings as errors in CI.
-- AddressSanitizer / MemorySanitizer runs are part of the release gate for native code paths.
-- C++ SDK code (`sdk/cpp`, `sdk/ros2`) is linted with clang-tidy and formatted with clang-format.
+- AddressSanitizer and UndefinedBehaviorSanitizer run over the C++ SDK core tests in the release gate.
+- C++ SDK code (`sdk/cpp`, `sdk/ros2`) is formatted with clang-format.
 
 ### Threat Model and Residual Risks
 
@@ -92,6 +92,15 @@ but the later read and write operations reload that reference without repeating
 either check, so a hand-assembled snapshot can point them at a different model's
 solver artifact.
 
+The `resolve_hash` pre-image is the model hash, the scope, the context tags,
+the choices, the resolved output, and the defaulted and implied choices. The
+committed and dirty overlay tiers are outside it. Each overlay value is checked
+for a path the model declares and a value its type and limits accept, and the
+tiers are otherwise carried onto the snapshot as supplied. A read returns the
+dirty value where there is one, else the committed value, else the resolved
+baseline, so a `resolve_hash` that verifies does not by itself attest the value
+a read returns.
+
 What this does and does not mean:
 
 - The `resolve_hash` recompute is a **keyless consistency check over a public
@@ -126,6 +135,74 @@ package whose chunks were rewritten with recomputed hashes is internally
 consistent and can still carry a model the compiler would have refused. Take
 packages from a build you trust, and use the link lockfile (`--lock`) to pin
 that provenance.
+
+**The ROS 2 runtime-control services are unauthenticated.** The SDK does not
+check who calls. Any participant that can reach the node can call each
+runtime-control service (by default under `configflux/runtime_control/`:
+`commit_configuration`, `set_parameters_atomically`, `rollback_dirty`,
+`get_sync_status` and `export_pending_sync_bundle`), the `pull_updates` action,
+and the standard ROS parameter services of a node whose parameters the runtime
+backs. The compare-and-swap guard is concurrency control, not authorization,
+and the `actor` an audit event records is the name the request carries.
+
+Some limits hold whatever access control a deployment applies. No call can
+mark audit events as uploaded: only the transport owner, in its own process,
+acknowledges an upload. A `pull_updates` goal is always a direct push, so no
+call can record a write as coming from the backend. No reply carries the
+runtime snapshot, and `export_pending_sync_bundle` is the only reply that lists
+audit events. The parameter services refuse a write until the node binds the
+runtime with `RegisterSetParametersCallback`, and again after
+`ClearSetParametersCallback`. Every write, a `pull_updates` goal included, is
+checked against the model's declared constraints, and a refused write changes
+nothing. A pull is checked against the configuration it commits as well as the
+live one, so an uncommitted value cannot hide a conflict in what it commits.
+
+`rollback_dirty` writes no new value and is not checked, and neither is the
+auto-reset that reverts an expired write. Reverting every dirty value returns
+to the committed configuration, which every commit and every pull is checked
+to keep valid. Reverting only some, as a `rollback_dirty` call that names
+parameters does, or as an auto-reset does when only some writes have
+expired, can leave a live configuration that breaks a constraint. That
+configuration cannot be committed, and reverting the remaining dirty values
+restores the committed one. Only access control keeps a caller from leaving
+one live: grant `rollback_dirty` only to trusted enclaves. An auto-reset
+that reverts only some writes needs no caller, so access control does not
+cover that case.
+
+A `pull_updates` goal does change the sync status, as every pull does, with or
+without writes. The sync state becomes idle, even after the transport owner
+found the backend offline, and the goal's time becomes the last successful
+sync. The pending-update summary and the offline warning are cleared, and a
+goal without writes adds nothing to the audit trail. Only access control keeps
+a caller from making the sync status report a successful sync: grant
+`pull_updates` only to trusted enclaves.
+
+This is by design: access control is a deployment control, outside the SDK.
+Only SROS2 (DDS Security) with the `Enforce` strategy restricts which callers a
+node accepts: set `ROS_SECURITY_ENABLE=true` and
+`ROS_SECURITY_STRATEGY=Enforce`, and grant these services, the action and the
+node's parameter services only to trusted enclaves. rclcpp also publishes the
+value of every parameter a node declares or changes on the shared
+`/parameter_events` topic: construct the node with
+`rclcpp::NodeOptions().start_parameter_event_publisher(false)`, or grant
+subscription to that topic only to trusted enclaves, which on Jazzy stops any
+rclcpp node outside them from starting. The `ROS_SECURITY_*` variables
+configure a DDS middleware only; `rmw_zenoh_cpp` takes its access control from
+its Zenoh configuration, which its `zenoh_security_tools` package generates
+from an SROS2 policy. A private `ROS_DOMAIN_ID` and
+`ROS_AUTOMATIC_DISCOVERY_RANGE=LOCALHOST` reduce exposure but are not access
+control, and `ROS_LOCALHOST_ONLY` is deprecated on Jazzy and has no effect on
+Kilted. Without SROS2, limit who can reach the node with a host firewall or an
+isolated network. Residual risk: without SROS2 enforcement, every participant
+that can reach the node can change the runtime's configuration, make its sync
+status report a successful sync, read the sync status, the pending audit events
+and the runtime-backed parameter values, and record any actor name in the audit
+trail. With it, a trusted enclave can still record any actor name, an enclave
+granted `pull_updates` can still make the sync status report a successful sync,
+an enclave granted `rollback_dirty` can still leave a live configuration that
+breaks a constraint, and unless the node's parameter events are turned off,
+every enclave allowed to subscribe to `/parameter_events` can read the
+runtime-backed parameter values.
 
 ### Routine Security Screening
 

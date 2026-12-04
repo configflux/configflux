@@ -15,6 +15,7 @@ cc_library(
         "src/runtime_session_status.cc",
     ],
     hdrs = [
+        "include/configflux/sdk/protocol_version.h",
         "include/configflux/sdk/runtime_c_abi.h",
         "include/configflux/sdk/runtime_linked_c_abi.h",
         "include/configflux/sdk/runtime_session.h",
@@ -30,6 +31,7 @@ cc_library(
         "src/runtime_session_status.cc",
     ],
     hdrs = [
+        "include/configflux/sdk/protocol_version.h",
         "include/configflux/sdk/runtime_c_abi.h",
         "include/configflux/sdk/runtime_linked_c_abi.h",
         "include/configflux/sdk/runtime_session.h",
@@ -87,7 +89,7 @@ cc_test(
     ],
     deps = [
         ":runtime_sdk_core",
-        # configflux-u32v: the runtime C ABI staticlib moved from the compiler
+        # The runtime C ABI staticlib moved from the compiler
         # crate to the runtime crate so its open entrypoint enforces the
         # ADR-0030 D2 `.ccm` solver-model precondition (needs //solver:solver,
         # which the compiler may not import — ADR-0003 §2).
@@ -95,7 +97,7 @@ cc_test(
     ],
 )
 
-# The C++ SDK against the REAL runtime (ADR-0061 D3, configflux-x5gb.8).
+# The C++ SDK against the REAL runtime (ADR-0061 D3).
 #
 # runtime_sdk_core_linked_abi_test above links the same static library but only
 # reaches the fail-closed open; every happy-path SDK test runs against a test
@@ -118,12 +120,15 @@ cc_binary(
     ],
 )
 
+# The compile-to-open-request pipeline lives in tests/make_open_request.sh, the
+# one copy the colcon link proof in sdk/ros2 runs too (ADR-0065 D7).
 sh_test(
     name = "runtime_sdk_linked_abi_e2e_test",
     size = "small",
     timeout = "short",
     srcs = ["tests/runtime_sdk_linked_abi_e2e_test.sh"],
     data = [
+        "tests/make_open_request.sh",
         ":runtime_session_e2e_driver",
         "//compiler:compiler",
         "//examples:03-motor-controller/00_definitions.json",
@@ -136,7 +141,61 @@ sh_test(
         "DEFS_RLOCATION": "$(rootpath //examples:03-motor-controller/00_definitions.json)",
         "DRIVER_RLOCATION": "$(rootpath :runtime_session_e2e_driver)",
         "INTERPRETER_RLOCATION": "$(rootpath //interpreter:interpreter)",
+        "MAKE_OPEN_REQUEST_RLOCATION": "$(rootpath tests/make_open_request.sh)",
     },
+    tags = [
+        "ci",
+        "owner:sdk",
+        "sdk",
+    ],
+)
+
+# The protocol `schema_version` a C++ client sends is derived, never copied
+# (ADR-0065 D5). The genrule renders configflux/sdk/protocol_version.h from the
+# PRODUCT_SCHEMA_VERSION declaration in compiler/src/product_api.rs. The same
+# rendering is checked in under include/, because that copy is what both build
+# systems compile and what a CMake consumer, who has no Bazel, receives. The
+# parity test holds the checked-in copy equal to the rendering, and
+# `bazel run :regen_protocol_version_header` rewrites it after a bump.
+py_binary(
+    name = "protocol_version_header_tool",
+    srcs = ["tools/protocol_version_header.py"],
+    main = "tools/protocol_version_header.py",
+    visibility = ["//visibility:private"],
+)
+
+genrule(
+    name = "gen_protocol_version_header",
+    srcs = ["//compiler:src/product_api.rs"],
+    outs = ["configflux/sdk/protocol_version.h"],
+    cmd = "$(execpath :protocol_version_header_tool) " +
+          "--product-api $(execpath //compiler:src/product_api.rs) --out $@",
+    tools = [":protocol_version_header_tool"],
+)
+
+py_binary(
+    name = "regen_protocol_version_header",
+    srcs = ["tools/protocol_version_header.py"],
+    main = "tools/protocol_version_header.py",
+)
+
+# The product_api.rs edge is what makes Bazel re-run this test when the constant
+# moves; without it a bump would leave the result cached as passed.
+py_test(
+    name = "protocol_version_header_parity_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tools/protocol_version_header.py",
+        "tools/protocol_version_header_parity_test.py",
+    ],
+    data = [
+        "include/configflux/sdk/protocol_version.h",
+        ":gen_protocol_version_header",
+        "//compiler:src/product_api.rs",
+    ],
+    imports = ["tools"],
+    main = "tools/protocol_version_header_parity_test.py",
     tags = [
         "ci",
         "owner:sdk",
@@ -157,20 +216,27 @@ filegroup(
     ),
 )
 
-# configflux-ulbg: the shell/python sources //tools:schema_version_lint_test
-# scans for stale product `schema_version` literals. Bazel globs stop at package
-# boundaries, so each owning package has to hand its own scripts over; the test
-# cross-checks the union against tools/publishignore_manifest.txt and fails when
-# a package is missing rather than skipping it in silence.
+# ADR-0065 D9: the sources
+# //tools:schema_version_lint_test scans for stale product `schema_version`
+# literals: scripts, C++ and CMake sources, and the Markdown whose fences it
+# reads. Bazel globs stop at package boundaries, so each owning package hands its
+# own files over; the test cross-checks the union against
+# tools/publishignore_manifest.txt and fails when a package is missing rather
+# than skipping it in silence.
 filegroup(
     name = "schema_version_scan_sources",
     srcs = glob(
         [
+            "**/*.cc",
+            "**/*.cmake",
+            "**/*.h",
+            "**/*.md",
             "**/*.py",
             "**/*.sh",
+            "**/CMakeLists.txt",
         ],
-        # sdk/cpp has no python and validation has no shell; a package holding
-        # only one of the two kinds is normal and must not fail analysis.
+        # Not every package holds every kind; a missing one must not fail
+        # analysis.
         allow_empty = True,
     ),
 )

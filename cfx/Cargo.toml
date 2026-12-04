@@ -15,7 +15,7 @@ publish = false
 [dependencies]
 clap = { version = "4.5.53", features = ["derive"] }
 compiler = { path = "../compiler" }
-# configflux-9a29 / configflux-2awb.3: the shared unsat-core text renderer.
+# The shared unsat-core text renderer.
 # Mirrors //interpreter:explain_renderer (BUILD.bazel) — the `interpreter`
 # package exposes it as a `[lib]` target named `explain_renderer` (see
 # interpreter/Cargo.toml) rather than its default `interpreter`-named lib, so

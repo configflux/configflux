@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # End-to-end check that a BINDING is offered by `cfx options` exactly as the
-# facet it is — configflux-secb.4 / ADR-0057 §D3.
+# facet it is — ADR-0057 §D3.
 #
 # The claim under test is the sentence the whole design rests on: "a binding is
 # a declared closed facet whose values are the catalogue's entry ids, and

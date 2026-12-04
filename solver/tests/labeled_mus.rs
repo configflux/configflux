@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Labeled-MUS exit-criterion invariant — configflux-vwhj (the configflux-osp
+// Labeled-MUS exit-criterion invariant (the
 // M4 epic's HARD EXIT CRITERION made executable). The contract under test:
 // `Session::explain_rejection` returns a labeled minimal unsatisfiable subset
 // in which **no raw BDD variable index** appears — every facet/option in
@@ -9,13 +9,13 @@
 // (ADR-0031 D3/D4). The epic does not close until this test is green and
 // pinned in CI.
 //
-// # Fixture (the configflux-vwhj synthetic CCM)
+// # Fixture (the synthetic labeled-MUS CCM)
 //
 // Models the committed shared fixture
 // `compiler/scenarios/s_labeled_mus/{00_definitions,10_components}.json` — a
 // THREE-facet model (`cpu`, `cooling`, `psu`) with a CROSS-FACET `requires`
 // constraint: selecting `cpu.highperf` requires `cooling.liquid` (and
-// `psu.gold`). The interpreter (configflux-vwhj `int_*`) and runtime
+// `psu.gold`). The interpreter (`int_*`) and runtime
 // (`run_*`) E2E tests compile that committed scenario through the real
 // `compile_model -> .ccm` path; this solver-level test hand-rolls a
 // byte-for-byte v2 single-partition `.ccm` carrying the SAME semantics,
@@ -83,7 +83,7 @@ fn bdd_header(out: &mut Vec<u8>, var_count: u32, node_count: u32, root: u32) {
 /// ```
 /// Reduced ROBDD node table (index 0 = ⊥, 1 = ⊤; children referenced by the
 /// real-emitter table-index form, 0 = ⊥ / 1 = ⊤, which the explain walker
-/// accepts per configflux-autp):
+/// accepts):
 /// ```text
 ///   2: psu.gold       { var=3, low=⊥,  high=⊤ }
 ///   3: ¬air∧gold      { var=2, low=2,  high=⊥ }
@@ -175,7 +175,7 @@ fn load_labeled_mus_session(label: &str) -> Session<OxiddBackend> {
 }
 
 // ---------------------------------------------------------------------------
-// The labeled-MUS invariant assertion (the configflux-osp exit criterion)
+// The labeled-MUS invariant assertion (the M4 exit criterion)
 // ---------------------------------------------------------------------------
 
 /// A label is a non-empty `String` that is NOT a bare integer. The
@@ -188,7 +188,7 @@ fn assert_is_label(s: &str, context: &str) {
     assert!(
         s.parse::<i64>().is_err(),
         "{context}: '{s}' is a bare integer — a raw BDD variable index leaked \
-         into the labeled core (the configflux-osp exit criterion forbids this)",
+         into the labeled core (the M4 exit criterion forbids this)",
     );
     assert!(
         s.chars().any(|c| c.is_ascii_alphabetic()),
@@ -214,7 +214,7 @@ fn assert_atom_labeled(atom: &LabeledAtom, context: &str) {
 /// stub (`RejectionExplanation { would_reject: false, core: None }` /
 /// `RejectionExplanation::default()`): the stub returns `would_reject: false`
 /// with no core, so the `would_reject` assertion and the `core` unwrap below
-/// both fail. Verified locally per the configflux-vwhj acceptance criterion.
+/// both fail. Verified locally per the acceptance criterion.
 #[test]
 fn labeled_mus_cross_facet_requires_conflict_has_no_raw_indices() {
     let mut session = load_labeled_mus_session("cross_facet_requires");

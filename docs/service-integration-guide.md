@@ -1,5 +1,7 @@
 # ConfigFlux Service Integration Guide
 
+Status: guide
+
 This guide explains how a service — in **any** language, with no ConfigFlux
 SDK embedded in it — consumes a resolved ConfigFlux configuration at runtime.
 It is organized around the **three consumption patterns** that exist today,
@@ -49,7 +51,7 @@ deliver the bundle as one unit**. The bundle is:
 | Artifact | Purpose |
 |----------|---------|
 | `resolve_result.<root>.<selection>.json` | The resolved snapshot: every parameter's final value and metadata for one scope. This is what a Pattern 1 consumer reads directly. |
-| `ccm/` (a directory) | The solver model: `ccm.manifest.json`, `ccm.symbols.json`, and one or more `partition-*/ccm.bdd.bin`. Required by Pattern 2's validated session. |
+| `ccm/` (a directory) | The solver model: `ccm.manifest.json`, `ccm.symbols.json`, `ccm.cnf.bin`, and one or more `partition-*/ccm.bdd.bin`. Required by Pattern 2's validated session. |
 | Hash lineage | The `model_hash`, `resolve_hash` and `resolved_output_hash` carried inside the snapshot. The first two identify exactly which compiled model and which resolution this bundle represents; `resolved_output_hash` is the **"did the delivered bytes change"** identity — it covers the resolved payload alone, so an unrelated edit elsewhere in the model rotates `resolve_hash` while leaving it untouched. |
 
 This layout — the per-scope snapshot at the bundle root plus a sibling `ccm/`
@@ -832,6 +834,13 @@ A successful open returns (abbreviated):
   "model_hash": "<from snapshot>",
   "resolve_hash": "<from snapshot>",
   "runtime_snapshot": { "ccm_ref": "<path>/ccm", "...": "..." },
+  "applied_resets": [],
+  "auto_reset_policy": {
+    "enabled": true,
+    "default_timeout_ms": 30000,
+    "per_path_overrides": {},
+    "policy_revision": 0
+  },
   "error_count": 0,
   "warning_count": 0,
   "diagnostics": { "...": "..." }
@@ -852,11 +861,16 @@ service must then:
   discard everything, or `"mode": "subset"` with a `paths` list to discard
   specific ones.
 
-There is an **auto-reset policy** (enabled by default, with a default timeout
-on the order of tens of seconds) that reverts *uncommitted* dirty changes when
-the timer expires. A service that wants a change to stick must
-**`commit-configuration` within that window**, or the change is automatically
-reset. `list-dirty-parameters` shows what is currently pending.
+There is an **auto-reset policy** (enabled by default with a thirty-second
+timeout, echoed by `runtime-open` as `auto_reset_policy`) that reverts
+*uncommitted* dirty changes once their deadline passes. It is evaluated lazily:
+the reset takes effect at the start of the next command whose response carries
+`applied_resets`, and that command lists it there. A service
+that wants a change to stick must **`commit-configuration` within that
+window**, or the change is automatically reset; set `auto_reset_policy` in the
+`runtime-open` request to choose another window. `list-dirty-parameters` shows
+what is currently pending, and its `expired_paths` names the pending changes
+whose window has already closed.
 
 ### Python
 

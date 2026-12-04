@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // `Session::resolve()` materialized-output + deterministic resolve_hash —
-// configflux-i0ne (g3f.2 dual-path-parity blocker).
+// the prerequisite for dual-path parity.
 //
 // Exercises the real `Session::resolve()` walk end-to-end over
 // `OxiddBackend` on the same hand-crafted three-variable CCM fixture
@@ -16,7 +16,7 @@
 // facet -> selected-option map — plus a deterministic `resolve_hash` over
 // `(ccm_hash, bound_model_hash, canonical resolved_output)`. The compiler
 // API supplies the component/artifact fields of the legacy ResolveResult
-// in the g3f.2 dual-path wiring; that is out of this task's scope.
+// in the dual-path wiring; that is out of scope here.
 //
 // Acceptance coverage:
 //   (1) resolve() materializes a non-empty facet -> option map consistent
@@ -195,7 +195,7 @@ fn resolve_hash_is_deterministic_across_independent_loads() {
     // Acceptance #2: same artifact + same (empty) selection => identical
     // resolve_hash and identical resolved_output across two independent
     // loads. This is the determinism guarantee the dual-path parity test
-    // (g3f.2) depends on.
+    // depends on.
     let a = load_xor_and_auto_session("determinism_a")
         .resolve()
         .expect("resolve a");

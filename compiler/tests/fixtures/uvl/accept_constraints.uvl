@@ -1,0 +1,10 @@
+features
+    r
+        optional
+            a
+            b
+            c
+constraints
+    a & b | c
+    !a => (b <=> c)
+    a => b => c

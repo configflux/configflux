@@ -4,7 +4,7 @@ package(default_visibility = ["//visibility:public"])
 
 exports_files(["Cargo.toml"])
 
-# configflux-2awb.3 / CFX-2 (ADR-0031 D5, ADR-0042 §2): the pure human-readable
+# CFX-2 (ADR-0031 D5, ADR-0042 §2): the pure human-readable
 # unsat-core renderer, extracted from the interpreter binary into a shared
 # `rust_library` so the interpreter binary AND `cfx` consume ONE renderer rather
 # than each forking a copy. It is a total function over the compiler-side
@@ -47,13 +47,13 @@ filegroup(
 
 COMMON_DEPS = [
     "//compiler:compiler_lib",
-    # configflux-kkhc / ADR-0003 §2 amendment: the selection composition moved
+    # ADR-0003 §2 amendment: the selection composition moved
     # out of the interpreter into the shared `//session_compose` crate, which
     # owns the sole compiler + solver edge and routes options/select/resolve/
     # explain through `solver::Session<CuddBackend>`. The interpreter no longer
     # depends on `//solver` directly.
     "//session_compose",
-    # configflux-2awb.3 / CFX-2 (ADR-0031 D5): the unsat-core renderer now lives
+    # CFX-2 (ADR-0031 D5): the unsat-core renderer now lives
     # in the shared `:explain_renderer` library. The interpreter binary consumes
     # it here rather than compiling the source directly — the same library `cfx`
     # depends on, so there is one renderer, not a fork per binary.
@@ -73,7 +73,7 @@ INTERPRETER_TEST_SRCS = INTERPRETER_BINARY_SRCS + [
 ]
 
 SCENARIO_COMPILE_DATA = [
-    # S1/S3 added in E-1c (configflux-zxni): interpreter S1/S3 fixtures now
+    # S1/S3 added in E-1c: interpreter S1/S3 fixtures now
     # include_str! these resolved CUE-JSON siblings (as S2/S4/S5 already do).
     "//compiler:scenarios/s1_water_pump/smoke/cue/00_definitions.json",
     "//compiler:scenarios/s1_water_pump/smoke/cue/10_components.json",
@@ -89,7 +89,7 @@ SCENARIO_COMPILE_DATA = [
     "//compiler:scenarios/s4_mobile_robot/smoke/cue/10_components.json",
     "//compiler:scenarios/s4_mobile_robot/medium/cue/00_definitions.json",
     "//compiler:scenarios/s4_mobile_robot/medium/cue/10_components.json",
-    # configflux-vwhj: committed synthetic THREE-facet cross-facet-`requires`
+    # Committed synthetic THREE-facet cross-facet-`requires`
     # fixture, include_str!'d by the labeled-MUS exit-criterion E2E tests.
     "//compiler:scenarios/s_labeled_mus/00_definitions.json",
     "//compiler:scenarios/s_labeled_mus/10_components.json",
@@ -115,7 +115,7 @@ rust_binary(
     # src/cli_adapter.rs resolves `--version` to the workspace release
     # version. rules_rust defaults CARGO_PKG_VERSION to "0.0.0" when this
     # attr is absent, so it must mirror /VERSION (lint_repo.py enforces this).
-    version = "0.4.0",
+    version = "0.5.0-beta.1",
     deps = COMMON_DEPS,
 )
 
@@ -160,7 +160,7 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-7uex: the tamper gate is a FAMILY, not one case. INT-004 pinned a
+# The tamper gate is a FAMILY, not one case. INT-004 pinned a
 # forged `selection_state_hash` on `explain` alone, so the two classes of
 # tampered `SelectionState` a caller can hand the CLI went ungated on the other
 # verbs. The three tests below join it here rather than in targets of their own:
@@ -427,12 +427,12 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# Single-path end-to-end coverage for the solver-wired CLI — configflux-g3f.5 /
+# Single-path end-to-end coverage for the solver-wired CLI —
 # ADR-0017 + the 2026-06-09 compiler-delegated-resolve amendment. Replaces the
-# retired g3f.2 dual-path parity test now that the interpreter selection
+# retired dual-path parity test now that the interpreter selection
 # commands are migrated off the legacy `compiler::loader_api` selection entry
 # points. Compiles the constraint-bearing S1 scenario (which emits the `.ccm`
-# sibling, configflux-9hi2), then drives the one production path through the
+# sibling), then drives the one production path through the
 # real CLI — init / options / select(accept) / select(chain) / select(reject) /
 # resolve — asserting the concrete contract at each step (a hard guard keeps
 # the solver path genuinely active so it cannot silently fall back to legacy).
@@ -460,8 +460,8 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-vwhj — labeled-MUS exit-criterion E2E on the interpreter `explain`
-# path (configflux-osp M4 hard exit criterion). Drives a well-formed
+# labeled-MUS exit-criterion E2E on the interpreter `explain`
+# path (the M4 hard exit criterion). Drives a well-formed
 # ExplainRejectionRequest over the committed THREE-facet cross-facet-`requires`
 # fixture and asserts the `unsat_core` carries NO raw BDD variable index (a
 # bare integer) in any facet/option position, plus a deterministic response
@@ -475,7 +475,7 @@ rust_test(
     crate_root = "src/main.rs",
     args = [
         "--exact",
-        "tests::vwhj_interpreter_explain_labeled_mus_has_no_raw_indices",
+        "tests::interpreter_explain_labeled_mus_has_no_raw_indices",
     ],
     compile_data = SCENARIO_COMPILE_DATA,
     edition = "2021",
@@ -498,7 +498,7 @@ rust_test(
     crate_root = "src/main.rs",
     args = [
         "--exact",
-        "tests::vwhj_interpreter_explain_labeled_mus_shape_is_deterministic",
+        "tests::interpreter_explain_labeled_mus_shape_is_deterministic",
     ],
     compile_data = SCENARIO_COMPILE_DATA,
     edition = "2021",

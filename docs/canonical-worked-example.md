@@ -1,5 +1,7 @@
 # ConfigFlux Canonical Worked Example
 
+Status: guide
+
 This walkthrough takes the S1 water-pump reference model from CUE-authored
 source chunks all the way to a resolved, byte-reproducible configuration,
 using two commands: the ConfigFlux compiler and the `cfx` one-shot resolver.
@@ -75,7 +77,7 @@ $ configflux-compiler compile --source compiler/scenarios/s1_water_pump/smoke/cu
       "warning_count": 0
     }
   },
-  "tool_version": "0.4.0"
+  "tool_version": "0.5.0-beta.1"
 }
 ```
 

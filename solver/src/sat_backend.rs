@@ -31,14 +31,12 @@
 //   - conflict/reason extraction, i.e. the unsat core as a subset of the
 //     supplied assumptions (`unsat_core`, `core_contains`).
 //
-// `Session::explain_rejection` (a separate issue, `configflux-kv5d`)
+// `Session::explain_rejection` (a separate issue)
 // serializes the BDD-committed feasible space into CNF, adds the
 // candidate `(facet, option)` unit clause as an assumption, confirms
 // UNSAT, and then runs deletion-based shrinking over the clause set using
-// exactly this surface. Model-value introspection (`get_model`,
-// `value_lit`) is intentionally absent: MUS extraction never reads a
-// satisfying assignment, so adding it here would be unused surface and a
-// re-audit liability on every SAT-library bump.
+// exactly this surface. Model introspection is limited to
+// `model_value` (ADR-0077 D5).
 
 use core::fmt;
 
@@ -220,6 +218,12 @@ pub trait SatBackend {
     ///
     /// [`unsat_core`]: SatBackend::unsat_core
     fn core_contains(&self, lit: SatLit) -> Result<bool, SatError>;
+
+    /// The value of `var` in the model of the most recent solve when that
+    /// solve was satisfiable (ADR-0077 D5). `None` when it was not, when
+    /// no solve has run since the last clause was added, and for a
+    /// variable the model leaves unassigned or this backend never issued.
+    fn model_value(&self, var: SatVar) -> Option<bool>;
 
     /// Human-readable backend identifier (e.g. `"batsat-v0.6"`). Stable
     /// across the backend's lifetime for a given solver version; pinned

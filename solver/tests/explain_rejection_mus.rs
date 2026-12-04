@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// `Session::explain_rejection` labeled-MUS extraction — configflux-kv5d.
+// `Session::explain_rejection` labeled-MUS extraction.
 //
 // Exercises the real ADR-0004 §4 deletion-based MUS extraction end-to-end
 // through the public `solver` API (compiled as an external crate, so a
@@ -10,7 +10,7 @@
 // ADR-0005 §§2-5, identical in shape to `apply_retract.rs` /
 // `multi_partition_session.rs`.
 //
-// Acceptance coverage (issue configflux-kv5d):
+// Acceptance coverage:
 //   (1) minimal 2-option / 1-constraint model: after `apply(engine, v6)`,
 //       `explain_rejection(engine, v8)` returns `would_reject: true` and a
 //       core whose conflicting constraints contain exactly the exclusion
@@ -253,6 +253,7 @@ fn minimal_two_option_one_constraint_returns_the_conflicting_constraint() {
             literal("engine", "v6", true),
             literal("engine", "v8", true),
         ],
+        roster_index: None,
     };
     assert!(
         core.conflicting_constraints.contains(&exclusion),
@@ -457,6 +458,7 @@ fn multi_partition_composite_formula_is_explained_with_labels() {
         }],
         // The clause is the unit `(¬power.grid)`: it forbids ASSERTING grid.
         forbidden: vec![literal("power", "grid", true)],
+        roster_index: None,
     };
     assert!(
         core.conflicting_constraints.contains(&forbid),

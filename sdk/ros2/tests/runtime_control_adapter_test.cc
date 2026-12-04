@@ -2,6 +2,7 @@
 
 #include "configflux/ros2/runtime_control_adapter.h"
 
+#include <cctype>
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
@@ -9,20 +10,21 @@
 #include <string>
 #include <vector>
 
+#include "configflux/sdk/protocol_version.h"
+
 namespace {
 
-using configflux::ros2::CheckForUpdatesServiceRequest;
+using configflux::ros2::AtomicParameterWrite;
 using configflux::ros2::CommitConfigurationServiceRequest;
 using configflux::ros2::ControlOperationContext;
 using configflux::ros2::ExportPendingSyncBundleServiceRequest;
 using configflux::ros2::GetSyncStatusServiceRequest;
 using configflux::ros2::PullUpdatesActionRequest;
-using configflux::ros2::PullUpdatesSource;
 using configflux::ros2::PullUpdateWrite;
-using configflux::ros2::PushAuditEventsServiceRequest;
 using configflux::ros2::RollbackDirtyServiceRequest;
 using configflux::ros2::RuntimeControlAdapter;
 using configflux::ros2::RuntimeControlOutcome;
+using configflux::ros2::SetParametersAtomicallyServiceRequest;
 using configflux::sdk::MakeRuntimeCAbiApi;
 using configflux::sdk::RuntimeAbiStatus;
 using configflux::sdk::RuntimeAbiVersion;
@@ -50,7 +52,7 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -58,7 +60,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;
@@ -111,12 +113,12 @@ RuntimeAbiStatus FakeSessionExecuteJson(RuntimeSessionHandle* handle,
       response = R"({"status":"ok","commit_id":"commit-1"})";
     }
   } else if (operation ==
+             static_cast<uint32_t>(RuntimeOperation::kSetParametersAtomically)) {
+    response = R"({"status":"ok","applied_count":2})";
+  } else if (operation ==
              static_cast<uint32_t>(RuntimeOperation::kRollbackDirty)) {
     response =
         R"({"status":"ok","rolled_back_paths":["component.thermal_control.param.max_rpm"]})";
-  } else if (operation ==
-             static_cast<uint32_t>(RuntimeOperation::kCheckForUpdates)) {
-    response = R"({"status":"ok","sync_status":{"sync_state":"offline"}})";
   } else if (operation == static_cast<uint32_t>(RuntimeOperation::kPullUpdates)) {
     if (request.find("missing_status") != std::string::npos) {
       response = R"({"applied_paths":[]})";
@@ -130,9 +132,6 @@ RuntimeAbiStatus FakeSessionExecuteJson(RuntimeSessionHandle* handle,
   } else if (operation ==
              static_cast<uint32_t>(RuntimeOperation::kExportPendingSyncBundle)) {
     response = R"({"status":"ok","bundle":{"bundle_id":"offline-sync-1"}})";
-  } else if (operation ==
-             static_cast<uint32_t>(RuntimeOperation::kPushAuditEvents)) {
-    response = R"({"status":"ok","pushed_count":2,"pending_count":0})";
   } else {
     response = R"({"status":"error","code":"E_RUNTIME_UNSUPPORTED_OPERATION"})";
   }
@@ -193,8 +192,37 @@ void ResetFakeState() {
 
 #define CHECK_EQ(lhs, rhs) CHECK_TRUE((lhs) == (rhs))
 
-constexpr char kRuntimeSnapshot[] =
-    R"({"schema_version":2,"scope":"component:thermal_control"})";
+// True when the request opens with its own schema_version, as the adapters
+// build it, and every schema_version it carries is the header's version.
+bool CarriesOnlyTheProtocolSchemaVersion(const std::string& request_json) {
+  const std::string key = R"("schema_version":)";
+  const std::string expected = std::to_string(configflux::sdk::kProtocolSchemaVersion);
+  if (request_json.rfind("{" + key, 0) != 0) {
+    return false;
+  }
+  for (size_t pos = request_json.find(key); pos != std::string::npos;
+       pos = request_json.find(key, pos + key.size())) {
+    const size_t digits_begin = pos + key.size();
+    size_t digits_end = digits_begin;
+    while (digits_end < request_json.size() &&
+           std::isdigit(static_cast<unsigned char>(request_json[digits_end])) != 0) {
+      ++digits_end;
+    }
+    if (request_json.compare(digits_begin, digits_end - digits_begin, expected) != 0) {
+      return false;
+    }
+  }
+  return true;
+}
+
+// Prints the request the fake ABI received last on one line, named by the
+// runtime CLI command that accepts it, so a black-box check can replay it
+// through the runtime binary; then checks its schema_version.
+bool LogAndCheckLastRequest(const char* runtime_command) {
+  std::cout << "CONTROL_ADAPTER_REQUEST op=" << runtime_command
+            << " json=" << g_state.last_request_json << std::endl;
+  return CarriesOnlyTheProtocolSchemaVersion(g_state.last_request_json);
+}
 
 bool TestCommitConfigurationMapsRuntimeV2Request() {
   ResetFakeState();
@@ -203,7 +231,6 @@ bool TestCommitConfigurationMapsRuntimeV2Request() {
 
   RuntimeControlAdapter adapter(&session);
   CommitConfigurationServiceRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.context = ControlOperationContext{
       .actor = "ros2.commit_service",
       .reason = std::optional<std::string>("operator commit"),
@@ -239,7 +266,6 @@ bool TestCommitConfigurationForwardsPresentExpectedBaseIdAsSent() {
 
   RuntimeControlAdapter adapter(&session);
   CommitConfigurationServiceRequest blank_request;
-  blank_request.runtime_snapshot_json = kRuntimeSnapshot;
   blank_request.context.actor = "ros2.commit_service";
   blank_request.expected_base_configuration_id = std::string();
 
@@ -251,7 +277,6 @@ bool TestCommitConfigurationForwardsPresentExpectedBaseIdAsSent() {
              std::string::npos);
 
   CommitConfigurationServiceRequest absent_request;
-  absent_request.runtime_snapshot_json = kRuntimeSnapshot;
   absent_request.context.actor = "ros2.commit_service";
 
   const auto absent_result = adapter.CommitConfiguration(absent_request);
@@ -265,6 +290,61 @@ bool TestCommitConfigurationForwardsPresentExpectedBaseIdAsSent() {
   return true;
 }
 
+// ADR-0065 D10 (REQ-SDK-ROS2-007): an atomic set maps each write by ROS
+// parameter name to the runtime's path and value, and carries the working
+// configuration guard under the commit guard's presence rule: unset sends no
+// field, and a set value, blank included, is forwarded exactly as sent.
+bool TestSetParametersAtomicallyForwardsPresentGuardAsSent() {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
+
+  RuntimeControlAdapter adapter(&session);
+  SetParametersAtomicallyServiceRequest request;
+  request.writes = {
+      AtomicParameterWrite{.ros_parameter_name = "thermal_control.max_rpm",
+                           .value = int64_t{4700}},
+      AtomicParameterWrite{.ros_parameter_name = "thermal_control.mode",
+                           .value = std::string("eco")},
+  };
+
+  const auto unguarded = adapter.SetParametersAtomically(request);
+  CHECK_EQ(unguarded.status, configflux::sdk::RuntimeSdkStatus::kOk);
+  CHECK_TRUE(unguarded.successful);
+  CHECK_EQ(g_state.last_operation,
+           static_cast<uint32_t>(RuntimeOperation::kSetParametersAtomically));
+  CHECK_TRUE(g_state.last_request_json.find(
+                 R"("writes":[{"path":"component.thermal_control.param.max_rpm","value":4700},{"path":"component.thermal_control.param.mode","value":"eco"}])") !=
+             std::string::npos);
+  CHECK_TRUE(g_state.last_request_json.find(R"("actor":"ros2.set_parameters_atomically")") !=
+             std::string::npos);
+  CHECK_TRUE(g_state.last_request_json.find("expected_working_configuration_id") ==
+             std::string::npos);
+
+  request.expected_working_configuration_id = std::string();
+  CHECK_TRUE(adapter.SetParametersAtomically(request).successful);
+  CHECK_TRUE(g_state.last_request_json.find(R"("expected_working_configuration_id":"")") !=
+             std::string::npos);
+
+  request.expected_working_configuration_id = "abc123";
+  CHECK_TRUE(adapter.SetParametersAtomically(request).successful);
+  CHECK_TRUE(g_state.last_request_json.find(R"("expected_working_configuration_id":"abc123")") !=
+             std::string::npos);
+
+  // A value the runtime cannot represent never reaches it.
+  ResetFakeState();
+  request.writes = {AtomicParameterWrite{.ros_parameter_name = "thermal_control.max_rpm",
+                                         .value = std::numeric_limits<double>::infinity()}};
+  const auto non_finite = adapter.SetParametersAtomically(request);
+  CHECK_EQ(non_finite.status, configflux::sdk::RuntimeSdkStatus::kInvalidArgument);
+  CHECK_TRUE(!non_finite.successful);
+  CHECK_TRUE(non_finite.reason.find("non-finite double") != std::string::npos);
+  CHECK_EQ(g_state.last_operation, static_cast<uint32_t>(0));
+
+  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
+  return true;
+}
+
 bool TestRollbackDirtySubsetConvertsRosNames() {
   ResetFakeState();
   RuntimeSession session(FakeApi());
@@ -272,7 +352,6 @@ bool TestRollbackDirtySubsetConvertsRosNames() {
 
   RuntimeControlAdapter adapter(&session);
   RollbackDirtyServiceRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.context.actor = "ros2.rollback_service";
   request.rollback_ros_parameter_names = {"thermal_control.max_rpm"};
 
@@ -292,29 +371,13 @@ bool TestRollbackDirtySubsetConvertsRosNames() {
   return true;
 }
 
-bool TestCheckForUpdatesAndGetSyncStatusMapServices() {
+bool TestGetSyncStatusMapsService() {
   ResetFakeState();
   RuntimeSession session(FakeApi());
   CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
 
   RuntimeControlAdapter adapter(&session);
-  CheckForUpdatesServiceRequest check_request;
-  check_request.runtime_snapshot_json = kRuntimeSnapshot;
-  check_request.backend_connected = false;
-  check_request.pending_update_summary = "one update available";
-
-  auto check_result = adapter.CheckForUpdates(check_request);
-  CHECK_EQ(check_result.status, configflux::sdk::RuntimeSdkStatus::kOk);
-  CHECK_EQ(check_result.outcome, RuntimeControlOutcome::kOk);
-  CHECK_TRUE(check_result.successful);
-  CHECK_EQ(g_state.last_operation,
-           static_cast<uint32_t>(RuntimeOperation::kCheckForUpdates));
-  CHECK_TRUE(g_state.last_request_json.find(R"("backend_connected":false)") !=
-             std::string::npos);
-
-  GetSyncStatusServiceRequest status_request;
-  status_request.runtime_snapshot_json = kRuntimeSnapshot;
-  auto status_result = adapter.GetSyncStatus(status_request);
+  auto status_result = adapter.GetSyncStatus(GetSyncStatusServiceRequest{});
   CHECK_EQ(status_result.status, configflux::sdk::RuntimeSdkStatus::kOk);
   CHECK_EQ(status_result.outcome, RuntimeControlOutcome::kOk);
   CHECK_TRUE(status_result.successful);
@@ -332,15 +395,11 @@ bool TestPullUpdatesActionSupportsOfflineReconcileShape() {
 
   RuntimeControlAdapter adapter(&session);
   PullUpdatesActionRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.context.reason = "apply offline bundle";
-  request.backend_connected = false;
-  request.source = PullUpdatesSource::kDirectPush;
   request.base_configuration_id =
       "base-config-id-11111111111111111111111111111111";
   request.target_configuration_id =
       "target-config-id-222222222222222222222222222222";
-  request.pending_update_summary = "offline direct push";
   request.writes = {
       PullUpdateWrite{
           .ros_parameter_name = "thermal_control.max_rpm",
@@ -385,7 +444,6 @@ bool TestControlCharactersAreEscapedInRequestPayloads() {
   reason.append("separator");
 
   CommitConfigurationServiceRequest commit_request;
-  commit_request.runtime_snapshot_json = kRuntimeSnapshot;
   commit_request.context.actor = actor;
   commit_request.context.reason = reason;
 
@@ -405,7 +463,6 @@ bool TestControlCharactersAreEscapedInRequestPayloads() {
   control_value.append("mode");
 
   PullUpdatesActionRequest pull_request;
-  pull_request.runtime_snapshot_json = kRuntimeSnapshot;
   pull_request.writes = {
       PullUpdateWrite{
           .ros_parameter_name = "thermal_control.control_driver",
@@ -432,7 +489,6 @@ bool TestRuntimeErrorClassificationExtractsRuntimeCode() {
 
   RuntimeControlAdapter adapter(&session);
   CommitConfigurationServiceRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.context.actor = "reject.commit";
 
   const auto result = adapter.CommitConfiguration(request);
@@ -452,7 +508,6 @@ bool TestMalformedRuntimePrefixPathHintIsRejected() {
 
   RuntimeControlAdapter adapter(&session);
   CommitConfigurationServiceRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.changed_ros_parameter_hints = {"component.only_prefix"};
 
   const auto result = adapter.CommitConfiguration(request);
@@ -473,9 +528,7 @@ bool TestInvalidResponseClassificationIsDeterministic() {
 
   RuntimeControlAdapter adapter(&session);
   PullUpdatesActionRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.context.actor = "missing_status";
-  request.source = PullUpdatesSource::kBackend;
 
   const auto result = adapter.PullUpdatesAction(request);
   CHECK_EQ(result.status, configflux::sdk::RuntimeSdkStatus::kInvalidJson);
@@ -493,7 +546,6 @@ bool TestPullUpdatesRejectsNonFiniteDoubles() {
 
   RuntimeControlAdapter adapter(&session);
   PullUpdatesActionRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
   request.writes = {
       PullUpdateWrite{
           .ros_parameter_name = "thermal_control.max_rpm",
@@ -520,28 +572,7 @@ bool TestPullUpdatesRejectsNonFiniteDoubles() {
   return true;
 }
 
-bool TestPullUpdatesRejectsUnknownSource() {
-  ResetFakeState();
-  RuntimeSession session(FakeApi());
-  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
-
-  RuntimeControlAdapter adapter(&session);
-  PullUpdatesActionRequest request;
-  request.runtime_snapshot_json = kRuntimeSnapshot;
-  request.source = static_cast<PullUpdatesSource>(255);
-
-  const auto result = adapter.PullUpdatesAction(request);
-  CHECK_EQ(result.status, configflux::sdk::RuntimeSdkStatus::kInvalidArgument);
-  CHECK_EQ(result.outcome, RuntimeControlOutcome::kTransportError);
-  CHECK_TRUE(!result.successful);
-  CHECK_TRUE(result.reason.find("unknown source") != std::string::npos);
-  CHECK_EQ(g_state.last_operation, static_cast<uint32_t>(0));
-
-  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
-  return true;
-}
-
-bool TestExportAndPushAuditMapOfflineWorkflows() {
+bool TestExportPendingSyncBundleMapsOfflineWorkflow() {
   ResetFakeState();
   RuntimeSession session(FakeApi());
   CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
@@ -549,7 +580,6 @@ bool TestExportAndPushAuditMapOfflineWorkflows() {
   RuntimeControlAdapter adapter(&session);
 
   ExportPendingSyncBundleServiceRequest export_request;
-  export_request.runtime_snapshot_json = kRuntimeSnapshot;
   export_request.max_audit_events = 64;
   const auto export_result = adapter.ExportPendingSyncBundle(export_request);
   CHECK_EQ(export_result.status, configflux::sdk::RuntimeSdkStatus::kOk);
@@ -560,18 +590,138 @@ bool TestExportAndPushAuditMapOfflineWorkflows() {
   CHECK_TRUE(g_state.last_request_json.find(R"("max_audit_events":64)") !=
              std::string::npos);
 
-  PushAuditEventsServiceRequest push_request;
-  push_request.runtime_snapshot_json = kRuntimeSnapshot;
-  push_request.backend_connected = true;
-  push_request.max_events = 12;
-  const auto push_result = adapter.PushAuditEvents(push_request);
-  CHECK_EQ(push_result.status, configflux::sdk::RuntimeSdkStatus::kOk);
-  CHECK_EQ(push_result.outcome, RuntimeControlOutcome::kOk);
-  CHECK_TRUE(push_result.successful);
-  CHECK_EQ(g_state.last_operation,
-           static_cast<uint32_t>(RuntimeOperation::kPushAuditEvents));
-  CHECK_TRUE(g_state.last_request_json.find(R"("max_events":12)") !=
+  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
+  return true;
+}
+
+// ADR-0065 D5 (REQ-SDK-ROS2-005): every request the control adapter builds takes
+// schema_version from configflux/sdk/protocol_version.h, the header rendered
+// from the runtime's own constant. The shipped adapters once carried a copy the
+// release runtime no longer accepted, so it rejected every request they built.
+bool TestSchemaVersionComesFromProtocolHeader() {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
+  RuntimeControlAdapter adapter(&session);
+
+  CommitConfigurationServiceRequest commit_request;
+  commit_request.context.actor = "ros2.commit_service";
+  CHECK_TRUE(adapter.CommitConfiguration(commit_request).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("commit-configuration"));
+
+  SetParametersAtomicallyServiceRequest atomic_request;
+  atomic_request.writes = {AtomicParameterWrite{
+      .ros_parameter_name = "thermal_control.max_rpm", .value = int64_t{4700}}};
+  CHECK_TRUE(adapter.SetParametersAtomically(atomic_request).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("set-parameters-atomically"));
+
+  CHECK_TRUE(adapter.RollbackDirty(RollbackDirtyServiceRequest{}).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("rollback-dirty"));
+
+  CHECK_TRUE(adapter.PullUpdatesAction(PullUpdatesActionRequest{}).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("pull-updates"));
+
+  CHECK_TRUE(adapter.GetSyncStatus(GetSyncStatusServiceRequest{}).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("get-sync-status"));
+
+  CHECK_TRUE(adapter.ExportPendingSyncBundle(ExportPendingSyncBundleServiceRequest{}).successful);
+  CHECK_TRUE(LogAndCheckLastRequest("export-pending-sync-bundle"));
+
+  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
+  return true;
+}
+
+// ADR-0073 D3 (REQ-SDK-ROS2-009): a pull is a direct push and nothing else. The
+// adapter tells the runtime no backend was reached, so the writes apply as a
+// local push and leave the audit upload cursor where it was.
+bool TestPullUpdatesIsDirectPushOnly() {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
+  RuntimeControlAdapter adapter(&session);
+
+  PullUpdatesActionRequest request;
+  request.full_snapshot = true;
+  request.writes = {PullUpdateWrite{.ros_parameter_name = "thermal_control.max_rpm",
+                                    .value = int64_t{4700}}};
+  CHECK_TRUE(adapter.PullUpdatesAction(request).successful);
+  CHECK_EQ(g_state.last_operation, static_cast<uint32_t>(RuntimeOperation::kPullUpdates));
+  const std::string& sent = g_state.last_request_json;
+  CHECK_TRUE(sent.find(R"(,"backend_connected":false,"source":"direct_push",)") !=
              std::string::npos);
+  CHECK_TRUE(sent.find(R"("backend_connected":true)") == std::string::npos);
+  CHECK_TRUE(sent.find(R"("source":"backend")") == std::string::npos);
+  CHECK_TRUE(sent.find("pending_update_summary") == std::string::npos);
+  CHECK_TRUE(sent.find(R"("actor":"ros2.reconcile_offline")") != std::string::npos);
+  CHECK_TRUE(sent.find(R"("full_snapshot":true)") != std::string::npos);
+
+  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
+  return true;
+}
+
+// ADR-0073 D4 (REQ-SDK-ROS2-010): no request carries a runtime_snapshot key, and
+// caller text reaches the runtime only inside an escaped JSON string. The
+// session supplies its own snapshot, so the adapter has none to forward, and
+// text spliced in raw became request fields of the caller's choosing.
+bool TestRequestsCarryNoSnapshotAndOnlyEscapedCallerText() {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
+  RuntimeControlAdapter adapter(&session);
+
+  const std::string hostile = R"(ops","intent":"compensating)";
+  const std::string escaped = R"(ops\",\"intent\":\"compensating)";
+  std::vector<std::string> sent;
+
+  CommitConfigurationServiceRequest commit_request;
+  commit_request.context = ControlOperationContext{.actor = hostile, .reason = hostile};
+  commit_request.expected_base_configuration_id = hostile;
+  CHECK_TRUE(adapter.CommitConfiguration(commit_request).successful);
+  sent.push_back(g_state.last_request_json);
+
+  SetParametersAtomicallyServiceRequest atomic_request;
+  atomic_request.context = ControlOperationContext{.actor = hostile, .reason = hostile};
+  atomic_request.writes = {
+      AtomicParameterWrite{.ros_parameter_name = "thermal_control.mode", .value = hostile}};
+  atomic_request.expected_working_configuration_id = hostile;
+  CHECK_TRUE(adapter.SetParametersAtomically(atomic_request).successful);
+  sent.push_back(g_state.last_request_json);
+
+  RollbackDirtyServiceRequest rollback_request;
+  rollback_request.context = ControlOperationContext{.actor = hostile, .reason = hostile};
+  CHECK_TRUE(adapter.RollbackDirty(rollback_request).successful);
+  sent.push_back(g_state.last_request_json);
+
+  PullUpdatesActionRequest pull_request;
+  pull_request.context = ControlOperationContext{.actor = hostile, .reason = hostile};
+  pull_request.writes = {PullUpdateWrite{.ros_parameter_name = "thermal_control.mode",
+                                         .value = hostile,
+                                         .before_leaf_hash = hostile,
+                                         .after_leaf_hash = hostile}};
+  pull_request.base_configuration_id = hostile;
+  pull_request.target_configuration_id = hostile;
+  CHECK_TRUE(adapter.PullUpdatesAction(pull_request).successful);
+  sent.push_back(g_state.last_request_json);
+
+  CHECK_TRUE(adapter.GetSyncStatus(GetSyncStatusServiceRequest{}).successful);
+  sent.push_back(g_state.last_request_json);
+
+  ExportPendingSyncBundleServiceRequest export_request;
+  export_request.max_audit_events = 8;
+  CHECK_TRUE(adapter.ExportPendingSyncBundle(export_request).successful);
+  sent.push_back(g_state.last_request_json);
+  CHECK_TRUE(sent.back().find(R"("max_audit_events":8)") != std::string::npos);
+
+  for (const std::string& request : sent) {
+    CHECK_TRUE(request.find("runtime_snapshot") == std::string::npos);
+    CHECK_TRUE(request.find(R"(,"intent")") == std::string::npos);
+    CHECK_TRUE(CarriesOnlyTheProtocolSchemaVersion(request));
+  }
+  // Commit, atomic set, rollback and pull take caller text, and carry it escaped.
+  for (size_t i = 0; i < 4; ++i) {
+    CHECK_TRUE(sent[i].find(R"("actor":")" + escaped + R"(")") != std::string::npos);
+    CHECK_TRUE(sent[i].find(R"("reason":")" + escaped + R"(")") != std::string::npos);
+  }
 
   CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
   return true;
@@ -583,16 +733,19 @@ int main() {
   bool ok = true;
   ok = TestCommitConfigurationMapsRuntimeV2Request() && ok;
   ok = TestCommitConfigurationForwardsPresentExpectedBaseIdAsSent() && ok;
+  ok = TestSetParametersAtomicallyForwardsPresentGuardAsSent() && ok;
   ok = TestRollbackDirtySubsetConvertsRosNames() && ok;
-  ok = TestCheckForUpdatesAndGetSyncStatusMapServices() && ok;
+  ok = TestGetSyncStatusMapsService() && ok;
   ok = TestPullUpdatesActionSupportsOfflineReconcileShape() && ok;
   ok = TestControlCharactersAreEscapedInRequestPayloads() && ok;
   ok = TestRuntimeErrorClassificationExtractsRuntimeCode() && ok;
   ok = TestMalformedRuntimePrefixPathHintIsRejected() && ok;
   ok = TestInvalidResponseClassificationIsDeterministic() && ok;
   ok = TestPullUpdatesRejectsNonFiniteDoubles() && ok;
-  ok = TestPullUpdatesRejectsUnknownSource() && ok;
-  ok = TestExportAndPushAuditMapOfflineWorkflows() && ok;
+  ok = TestExportPendingSyncBundleMapsOfflineWorkflow() && ok;
+  ok = TestSchemaVersionComesFromProtocolHeader() && ok;
+  ok = TestPullUpdatesIsDirectPushOnly() && ok;
+  ok = TestRequestsCarryNoSnapshotAndOnlyEscapedCallerText() && ok;
 
   if (!ok) {
     std::cerr << "runtime_control_adapter_test failed" << std::endl;

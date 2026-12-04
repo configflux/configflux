@@ -1,5 +1,7 @@
 # Promotion lineage-link convention
 
+Status: guide
+
 When a value that was first set as a temporary, unit-scoped override is
 promoted to become the new base value for everyone, the promotion is performed
 as an ordinary source change: a developer edits the source configuration and

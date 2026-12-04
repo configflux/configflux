@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Soft product-compile resource budget — configflux-9pjy.2, per
+//! Soft product-compile resource budget, per
 //! ADR-0039 §1–§4.
 //!
 //! A [`ResourceBudget`] is a **soft target** an operator sets to trade
@@ -13,7 +13,7 @@
 //! [`derive_knobs`] is **pure**: it reads no environment, no `/proc`,
 //! and no clock. This is load-bearing (ADR-0039 §2) — the derivation is
 //! deterministic and unit-testable, and live RSS sampling is confined to
-//! the later adaptive hook (ADR-0039 §5, configflux-9pjy.4), never to
+//! the later adaptive hook (ADR-0039 §5), never to
 //! this function.
 
 use serde::{Deserialize, Serialize};

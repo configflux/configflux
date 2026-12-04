@@ -89,7 +89,7 @@
         }
     }
 
-    // NOTE (B-5, ADR-0027 Track B, configflux-73fr): the Rust inheritance/merge
+    // NOTE (B-5, ADR-0027 Track B): the Rust inheritance/merge
     // engine (`apply_inheritance`, the `merge_params`/`merge_components`
     // cross-file conflict logic, `validate_snake_case_ids`, and the
     // target-existence half of `validate_definition_inheritance`) was deleted
@@ -319,7 +319,7 @@
         // carve-out), which rejects an unknown parent while walking the chain.
         // Authored via the CUE-JSON ingest path: `inherits` pointers survive
         // verbatim in the emitted CUE-JSON, whereas authoring `inherits` in TOML
-        // is rejected at ingest (configflux-qofj).
+        // is rejected at ingest.
         let mut compiler = Compiler::new();
 
         let chunk = r#"{
@@ -369,7 +369,7 @@
         // `Compiler::emit_ir` before the write, and the linker's stage 1 over
         // the merged object headers (ADR-0058 §D4). Asserting it there rather
         // than through the index builder is what keeps ONE statement of the
-        // rule: configflux-p0jz.2 made the builder a pure function of what each
+        // rule: the link change made the builder a pure function of what each
         // chunk declares so `compile` and `link` share it.
         let chunks = vec![
             SourceChunk {
@@ -465,7 +465,7 @@
     fn test_link_and_verify_definition_inheritance_cycle() {
         // Cycle detection over the `inherits` string-pointer graph is retained in
         // Rust (ADR-0027 Decision 6 carve-out). Authored via CUE-JSON because
-        // authoring `inherits` in TOML is rejected at ingest (configflux-qofj).
+        // authoring `inherits` in TOML is rejected at ingest.
         let mut compiler = Compiler::new();
 
         let chunk = r#"{
@@ -487,7 +487,7 @@
 
     #[test]
     fn test_link_and_verify_definition_inheritance_depth_ceiling() {
-        // configflux-xowl.5: a deeply nested ACYCLIC `inherits` chain must fail
+        // A deeply nested ACYCLIC `inherits` chain must fail
         // closed with a diagnostic instead of overflowing the stack. 1_100
         // exceeds MAX_CHAIN_DEPTH (1_000) but stays far below any depth that
         // could overflow before the guard fires.
@@ -518,7 +518,7 @@
 
     #[test]
     fn test_link_and_verify_definition_inheritance_chain_at_limit_is_accepted() {
-        // Boundary proof for the configflux-xowl.5 ceiling: a chain of exactly
+        // Boundary proof for the recursion-depth ceiling: a chain of exactly
         // MAX_CHAIN_DEPTH (1_000) definitions is legitimate and must link.
         let mut compiler = Compiler::new();
         let mut defs: Vec<String> = Vec::new();
@@ -545,7 +545,7 @@
 
     #[test]
     fn test_link_and_verify_component_dependency_depth_ceiling() {
-        // configflux-xowl.5: same ceiling on the component `depends_on` DFS.
+        // Same ceiling on the component `depends_on` DFS.
         let mut compiler = Compiler::new();
         let mut comps: Vec<String> = Vec::new();
         for i in 0..1_100 {
@@ -625,7 +625,7 @@
 
         // Authored via CUE-JSON (the `inherits` pointer is carried verbatim into
         // the emitted chunk per ADR-0027); authoring `inherits` directly in TOML
-        // is rejected at ingest (configflux-qofj).
+        // is rejected at ingest.
         let chunk = r#"{
             "package": "p1",
             "version": "1.0",
@@ -869,7 +869,7 @@
         }
     }
 
-    // --- configflux-qofj: authored TOML carrying `inherits` is rejected at
+    // --- Authored TOML carrying `inherits` is rejected at
     // ingest (parse) time, BEFORE resolve, so the post-L2 silent-default path
     // in `resolver.rs` (safety=QM / lifecycle=Runtime / access=Technician) is
     // unreachable via the public TOML surface. Post-ADR-0027, `inherits`

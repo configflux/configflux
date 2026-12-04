@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Grammar-coverage tests for the hand-rolled string evaluator (ADR-0008),
-//! plus the facet-to-facet comparison cases added by configflux-secb.2
+//! plus the facet-to-facet comparison cases
 //! (ADR-0057 §D5).
 //!
 //! Split out of `eval.rs` to keep that file under the repo's per-file line
@@ -143,7 +143,7 @@ mod tests {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5: facet-to-facet comparison in the string
+// ADR-0057 §D5: facet-to-facet comparison in the string
 // evaluator — the path a selector `condition` takes at resolve time. The typed
 // AST parser accepts this form, so this one must too, including on the
 // short-circuited branches it only skips over.

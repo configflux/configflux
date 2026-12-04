@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! ADR-0047 §4/§6 — mixed-arm regression (configflux-5zqr).
+//! ADR-0047 §4/§6 — mixed-arm regression.
 //!
 //! Coverage gap left by `facet_symbol_synthesis.rs`, whose fixtures are
 //! DECLARATION-ONLY (no condition references the declared facet). The AtmosNet
@@ -88,6 +88,7 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -189,7 +190,7 @@ fn multi_guard_closed_facet_has_non_empty_domain() {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

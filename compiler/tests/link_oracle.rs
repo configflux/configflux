@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! The byte-identity oracle for separate compilation (ADR-0058 §D8,
-//! configflux-p0jz.2 acceptance A1/T1).
+//! acceptance A1/T1).
 //!
 //! For every scenario pack and every example in the repository, the package a
 //! one-shot `compile` writes and the package `compile-object` per unit followed
@@ -179,6 +179,14 @@ const CORPUS: &[Pack] = &[
     // Four units, compiled in `--source` order (site_catalogue, vision_service,
     // compute_service, sorter_service) which is again not name order.
     Pack { label: "example-06", chunks: EXAMPLE_06 },
+    // Example 03's model, shipped again as example 07's own copy.
+    Pack {
+        label: "example-07",
+        chunks: &[
+            example!("07-runtime-lifecycle", "00_definitions.json"),
+            example!("07-runtime-lifecycle", "10_components.json"),
+        ],
+    },
 ];
 
 const EXAMPLE_06: &[(&str, &str)] = &[
@@ -453,6 +461,7 @@ fn compile_pack(
             .collect(),
         output_dir: Some(out.to_string_lossy().into_owned()),
         cluster_size,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -525,6 +534,7 @@ fn run_link(
         object_dirs: object_dirs.to_vec(),
         output_dir: out.to_string_lossy().into_owned(),
         cluster_size,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
         lock_path: None,

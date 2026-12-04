@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// OxiddBackend parity integration test — configflux-8dm.1
+// OxiddBackend parity integration test
 //
 // This file re-exercises the public `solver::Session` API against
 // `OxiddBackend`, which wraps oxidd 0.11.0 behind the `SolverBackend`
@@ -18,7 +18,7 @@
 // 3. Prove NullBackend semantics are preserved through the trait
 //    boundary. An empty Session over OxiddBackend must behave
 //    identically to an empty Session over NullBackend on the
-//    round-trip-empty contract (configflux-6tl).
+//    round-trip-empty contract.
 
 use std::path::Path;
 
@@ -55,7 +55,7 @@ fn oxidd_backend_session_round_trip_matches_null_backend() {
         .retract("engine")
         .expect("retract on oxidd-backed empty session must return Ok");
 
-    // configflux-kv5d: real MUS extraction (ADR-0004 §4). On the oxidd-backed
+    // Real MUS extraction (ADR-0004 §4). On the oxidd-backed
     // empty session there is no symbol table, so the candidate is "unknown" —
     // a typed `UnknownOption`, not the old stub `Ok`.
     let explanation = session.explain_rejection("engine", "v6");
@@ -74,7 +74,7 @@ fn oxidd_backend_session_round_trip_matches_null_backend() {
 fn oxidd_backend_advertises_stable_backend_id() {
     // ADR-0005 §2 pins `ccm.manifest.json.algorithm` as the stable
     // backend identifier. Pinning the string here ensures the CCM
-    // manifest writer (landing in configflux-8dm.2+) sees the expected
+    // manifest writer (landing in M1) sees the expected
     // tag; a silent oxidd bump that changed this value would fail
     // here before shipping.
     let session = fresh_empty_oxidd_session();

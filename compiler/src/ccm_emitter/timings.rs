@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Per-stage wall-clock instrumentation for the CCM emitter
-//! (configflux-o89x).
+//! Per-stage wall-clock instrumentation for the CCM emitter.
 //!
 //! Lives next to `ccm_emitter.rs` so the build pipeline's stages and
 //! their timers stay in one logical unit, while keeping the parent
@@ -13,8 +12,8 @@
 //! `stage()` returns straight to the body — no `Instant::now()`
 //! call is issued. This is what keeps `build_ccm_artifact` and
 //! `emit_ccm_dir*` zero-cost when no profiling is requested. The
-//! brief for configflux-o89x and the architect constraint from
-//! configflux-c0vf both require this.
+//! profiling brief and an architect constraint
+//! both require this.
 //!
 //! # Where the data goes
 //!
@@ -74,5 +73,29 @@ where
         Ok(out)
     } else {
         body()
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn total_is_the_exact_sum_of_all_five_stages() {
+        // Distinct powers of ten per stage: any stage dropped, negated
+        // or double-counted changes the sum.
+        let t = StageTimings {
+            clause_parse: Duration::from_nanos(1),
+            var_order: Duration::from_nanos(10),
+            bdd_apply_loop: Duration::from_nanos(100),
+            manifest_serialize: Duration::from_nanos(1_000),
+            disk_write: Duration::from_nanos(10_000),
+        };
+        assert_eq!(t.total(), Duration::from_nanos(11_111));
+    }
+
+    #[test]
+    fn total_of_default_is_zero() {
+        assert_eq!(StageTimings::default().total(), Duration::ZERO);
     }
 }

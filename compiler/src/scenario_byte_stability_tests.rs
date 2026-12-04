@@ -214,6 +214,7 @@ fn run_scenario(spec: &ScenarioSpec) -> Result<(ObservedHashes, TempDirGuard)> {
         source_manifest: manifest,
         output_dir: Some(out_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

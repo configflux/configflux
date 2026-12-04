@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Hand-crafted CCM fixture round-trip — configflux-8dm.2.
+// Hand-crafted CCM fixture round-trip.
 //
 // This integration test builds a three-file CCM directory (per ADR-0005
 // §§1-5) byte-for-byte in a tempdir, then exercises `Session::load_ccm`
@@ -246,11 +246,11 @@ fn load_ccm_reconstructs_two_variable_bdd_into_oxidd() {
         [0x11u8; 32],
         "bound_model_hash must round-trip through the manifest"
     );
-    // After configflux-mwyp / ADR-0012 the v2 multi-part loader is the
-    // only accepted shape; the top-level manifest reports
-    // schema_version = 2. `CCM_SCHEMA_VERSION_V1 == 1` is kept as the
-    // empty-Ccm sentinel for the round-trip-empty contract.
-    assert_eq!(ccm.schema_version(), 2);
+    // After ADR-0012 the v2 multi-part loader is the
+    // only accepted shape; since ADR-0077 D3 the top-level manifest
+    // reports schema_version = 3. `CCM_SCHEMA_VERSION_V1 == 1` is kept as
+    // the empty-Ccm sentinel for the round-trip-empty contract.
+    assert_eq!(ccm.schema_version(), 3);
 
     // Symbols must be populated and queryable.
     let symbols = ccm.symbols().expect("symbols must be populated");

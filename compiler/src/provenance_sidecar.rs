@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Tool-identity provenance sidecar — ADR-0044 D1 (amended 2026-07-02;
-//! `configflux-pq2w.1` / OBS-1).
+//! OBS-1).
 //!
 //! Every FILE-writing artifact operation (compile → the CMP directory and
 //! its sibling CCM directory) additionally writes a deterministic,

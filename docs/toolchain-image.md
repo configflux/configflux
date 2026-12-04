@@ -1,5 +1,7 @@
 # ConfigFlux toolchain container image
 
+Status: guide
+
 The official toolchain image packages the four ConfigFlux command-line tools —
 `cfx`, `compiler`, `interpreter`, and `runtime` — together with the exact pinned `cue`
 evaluator the project builds against. It lets you run the toolchain **anywhere a
@@ -25,7 +27,10 @@ ghcr.io/configflux/toolchain@sha256:<digest>
 ```
 
 A `vX.Y.Z` tag is conventionally stable; `@sha256:<digest>` is the guarantee.
-Prefer the digest form for reproducible runs.
+Prefer the digest form for reproducible runs. A beta is published under its
+pre-release tag, `vX.Y.Z-beta.N`, and is signed like a final, but it carries no
+compatibility promise: a later beta or the final release may change anything in
+it.
 
 ## Invocation contract
 
@@ -91,7 +96,7 @@ pass paths relative to it.
 |-----------|-------|
 | `cfx`, `compiler`, `interpreter`, `runtime` | The four release binaries, identical to the bytes shipped in the release tarballs for the same version. |
 | `cue` | The exact pinned CUE evaluator the project builds against. Because the CUE version is load-bearing for model semantics, bundling the pinned evaluator means a compile/resolve run inside the image reproduces the same `model_hash` as the host build. |
-| `LICENSE`, `NOTICE` | Bundled under `/usr/local/share/configflux/`. |
+| `LICENSE`, `NOTICE`, `LICENSING.md` | Bundled under `/usr/local/share/configflux/`, the same three files the release tarballs carry. |
 
 There is no shell and no package manager — the image is intentionally minimal.
 It is built on a `distroless`-class base that carries CA certificates and a
@@ -105,26 +110,6 @@ is **byte-identical** to the same run performed with the native binaries. The
 packaging boundary does not change the result. This is what makes the image
 safe for reproducible, deploy-time configuration generation: pin the image by
 digest and the toolchain — binaries and evaluator alike — is fixed.
-
-### Refreshing the pinned base image
-
-*Maintainers.* The image is built on a `distroless` base pinned by **index
-digest** rather than by a floating tag. A pinned digest is reproducible, but it
-never picks up upstream fixes on its own, so it is re-resolved and re-recorded
-**at every release cut**.
-
-Re-resolve the current index digest:
-
-```bash
-docker buildx imagetools inspect gcr.io/distroless/static-debian12:latest
-```
-
-Use the value on the `Digest:` line. That is the multi-platform *index* digest,
-which is what keeps `docker build` selecting `linux/amd64` reproducibly — not
-one of the per-platform manifest digests listed beneath it.
-
-Then update **both** the digest and the `Resolved <date>` line in
-`docker/toolchain.Dockerfile`.
 
 ## Verifying authenticity
 

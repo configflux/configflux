@@ -4,7 +4,7 @@
 // Generic over `B: SolverBackend` so tests can swap NullBackend ↔ real
 // backends without object-safety churn.
 //
-// State as of configflux-0r62: the session is the multi-partition
+// Current state: the session is the multi-partition
 // boolean composition per ADR-0012 §1. It holds `Vec<PartitionSession<B>>`
 // — one entry per cluster partition plus an optional bridge — and the
 // public API methods (`valid_options`, `apply`, `retract`, `state_hash`)
@@ -32,13 +32,13 @@ impl StateHash {
 }
 
 /// Options still valid under the current selection for a facet.
-/// ADR-0003 §4 pins this as a structured `Serialize` type. configflux-8dm.3
+/// ADR-0003 §4 pins this as a structured `Serialize` type. M1
 /// added `options: Vec<String>` (the canonical sub-facet option suffixes
 /// under ADR-0005 §3 `tag.value` naming) and kept `count` for the
 /// round-trip-empty and smoke callers that assert `count == 0`.
 /// `count == options.len()` is an invariant established at construction.
 /// Order is symbol-table order (BDD variable-index order); the
-/// multi-partition path (configflux-0r62) preserves this by walking
+/// multi-partition path preserves this by walking
 /// the first partition that contains the facet in ascending order and
 /// intersecting subsequent partitions' results without re-sorting.
 #[derive(Debug, Clone, Default, PartialEq, Eq)]
@@ -52,7 +52,7 @@ pub struct ValidOptions {
 
 /// Structured explanation for a `(facet, option)` rejection per ADR-0003 §4.
 ///
-/// configflux-kv5d (M4) lit up the `core` field: when `would_reject` is
+/// M4 lit up the `core` field: when `would_reject` is
 /// `true` for a genuine constraint conflict, `core` carries the labeled
 /// minimal unsatisfiable subset (MUS) extracted per ADR-0004 §4. When the
 /// option is genuinely valid, `would_reject` is `false` and `core` is
@@ -140,13 +140,16 @@ pub struct LabeledConstraint {
     /// set as [`Self::atoms`], but carrying the sign each atom had on the BDD
     /// falsifying path — see [`LabeledLiteral`].
     pub forbidden: Vec<LabeledLiteral>,
+    /// Position of the constraint in the artifact's roster when the engine knows it
+    /// (ADR-0077 D7); `None` for cores produced from the diagram.
+    pub roster_index: Option<u32>,
 }
 
 /// The labeled minimal unsatisfiable subset (MUS) attached to a genuine
 /// `(facet, option)` rejection per ADR-0004 §4. **Solver-owned**: carries
 /// labeled `{facet}.{value}` strings only and is defined under `solver/`
 /// so no compiler type crosses the ADR-0003 §2 boundary. The
-/// interpreter/runtime wrappers (configflux-whyt / configflux-3b5y)
+/// interpreter/runtime wrappers
 /// convert this into the compiler-side `UnsatCore` envelope (ADR-0031 D3).
 ///
 /// Every atom in [`Self::rejected`] and in every
@@ -169,7 +172,7 @@ pub struct LabeledCore {
 }
 
 /// Stable error enum for `Session` methods. ADR-0003 flags the variant
-/// list as an implementation concern; configflux-0r62 keeps the
+/// list as an implementation concern; the per-partition composition keeps the
 /// existing variants and adds `Invariant` for the cross-partition
 /// apply guard (a symbol that lives in two cluster partitions is a
 /// partitioner bug per ADR-0012 §1 "apply semantics").
@@ -216,6 +219,9 @@ pub enum Error {
     /// partitioner bug, not a legitimate runtime case. Carries a
     /// short identifier for debug only.
     Invariant(&'static str),
+    /// A SAT solve reached its learnt-clause budget before a verdict
+    /// (ADR-0077 D6); the session state is left unchanged.
+    SolverBudgetExhausted,
 }
 
 impl From<CcmError> for Error {
@@ -245,6 +251,9 @@ impl fmt::Display for Error {
             Error::Invariant(msg) => {
                 write!(f, "session invariant violated: {msg}")
             }
+            Error::SolverBudgetExhausted => {
+                write!(f, "solver budget exhausted before a verdict")
+            }
         }
     }
 }
@@ -256,7 +265,7 @@ impl std::error::Error for Error {}
 /// See ADR-0003 §4 for the method contract and §5 for the v0.3.0
 /// resident execution model.
 ///
-/// Internal layout (configflux-0r62 / ADR-0012 §1): the session owns
+/// Internal layout (ADR-0012 §1): the session owns
 /// one `PartitionSession<B>` per partition (cluster + optional
 /// bridge). Each `PartitionSession` carries its own backend instance,
 /// its own current handle, and its own variable-order — so the CUDD /
@@ -266,7 +275,7 @@ impl std::error::Error for Error {}
 /// `retract` restores only the partition that was modified.
 #[derive(Debug)]
 pub struct Session<B: SolverBackend> {
-    /// Bound CCM handle. `pub(crate)` for the `resolve.rs` walk (i0ne).
+    /// Bound CCM handle. `pub(crate)` for the `resolve.rs` walk.
     pub(crate) ccm: Ccm,
     /// One entry per partition. For an empty `Ccm`, contains exactly
     /// one trivial partition holding the constant ⊤ — the M0
@@ -275,7 +284,7 @@ pub struct Session<B: SolverBackend> {
     /// followed by an optional bridge entry in partition-index
     /// ascending order. The bridge, when present, uses the sentinel
     /// `BRIDGE_PARTITION_INDEX` (`u32::MAX`) per ADR-0012 §8.
-    /// `pub(crate)` for the `resolve.rs` walk (configflux-i0ne).
+    /// `pub(crate)` for the `resolve.rs` walk.
     pub(crate) parts: Vec<PartitionSession<B>>,
     /// Shared undo stack: one entry per partition that was modified
     /// in the most recent atomic apply. Multi-partition applies push
@@ -287,7 +296,7 @@ pub struct Session<B: SolverBackend> {
     /// per successful `apply` (NOT per touched partition), carrying the
     /// number of undo entries that apply pushed so `retract` can pop the
     /// selection only after its last partition has been restored. Consumed
-    /// by `explain_rejection` (configflux-kv5d) to classify a MUS clause as
+    /// by `explain_rejection` to classify a MUS clause as
     /// a prior `Selection` versus a `ModelRule`, and to reconstruct the
     /// committed feasible formula as `original ∧ pinned-selections`. Private
     /// session state — it does not affect `state_hash` (whose pre-image is
@@ -491,7 +500,7 @@ impl<B: SolverBackend> Session<B> {
         // Record the committed selection once per `apply` (not per
         // partition), carrying the count of undo entries this apply pushed
         // so `retract` can drop it only after its last partition has been
-        // restored. Consumed by `explain_rejection` (configflux-kv5d).
+        // restored. Consumed by `explain_rejection`.
         self.committed.push(CommittedSelection {
             compound,
             undo_entries: touched.len(),
@@ -526,7 +535,7 @@ impl<B: SolverBackend> Session<B> {
             self.parts[part_idx].restore(entry.prior);
             // Decrement the most recent committed selection's undo counter,
             // dropping it once its last partition has been restored. Keeps
-            // the `explain_rejection` pin set (configflux-kv5d) in lockstep
+            // the `explain_rejection` pin set in lockstep
             // with the LIFO undo stack across multi-partition applies.
             if let Some(top) = self.committed.last_mut() {
                 top.undo_entries = top.undo_entries.saturating_sub(1);
@@ -538,13 +547,13 @@ impl<B: SolverBackend> Session<B> {
         Ok(())
     }
 
-    // `explain_rejection()` lives in `explain.rs` (configflux-kv5d) — a
+    // `explain_rejection()` lives in `explain.rs` — a
     // split-out `impl Session<B>` block holding the ADR-0004 §4 MUS
     // extraction so neither file exceeds the repository line cap (the same
     // shape `resolve.rs` follows). It calls through the `SatBackend` trait
     // only; no `batsat::*` import lives outside `sat_backend_batsat.rs`.
 
-    // `resolve()` lives in `resolve.rs` (configflux-i0ne) — a split-out
+    // `resolve()` lives in `resolve.rs` — a split-out
     // `impl Session<B>` block; see it for the ADR-0017 §3 adapter rationale.
 
     /// Content-addressed hash of the full current session state per
@@ -596,7 +605,7 @@ impl<B: SolverBackend> Session<B> {
     /// that verify backend-side state after a `Session` call. The
     /// multi-partition session has N+1 backends internally; this
     /// accessor returns the first one (which is partition 0, or the
-    /// single trivial empty-Ccm partition). The bd-0r62 ADR-0003
+    /// single trivial empty-Ccm partition). The ADR-0003
     /// hard constraint forbids leaking per-partition fan-out through
     /// the public API; downstream consumers needing multi-partition
     /// introspection use `Session::valid_options` / `state_hash` etc.
@@ -606,7 +615,7 @@ impl<B: SolverBackend> Session<B> {
 
     /// Handle to partition 0's active BDD formula. Only meaningful
     /// when passed back into the partition 0 backend (which is what
-    /// `backend()` returns). The bd-0r62 ADR-0003 hard constraint
+    /// `backend()` returns). The ADR-0003 hard constraint
     /// keeps this surface unchanged from v1 by serving partition 0's
     /// current; multi-partition consumers query through the
     /// public `Session` API instead of touching raw handles.
@@ -614,7 +623,7 @@ impl<B: SolverBackend> Session<B> {
         self.parts[0].current
     }
 
-    // --- Crate-internal accessors for `explain.rs` (configflux-kv5d) ---
+    // --- Crate-internal accessors for `explain.rs` ---------------------
     //
     // These give the MUS-extraction walk in `explain.rs` read-only access
     // to the data it serializes into CNF, without widening the public
@@ -718,7 +727,7 @@ mod tests {
         let s = fresh_session();
         let opts = s.valid_options("any-facet").expect("stub returns Ok");
         assert_eq!(opts.count, 0);
-        // configflux-kv5d: `explain_rejection` is now real MUS extraction
+        // `explain_rejection` is now real MUS extraction
         // (ADR-0004 §4). On the empty-Ccm session a symbol is "unknown", so
         // the call surfaces the same typed `UnknownOption` error `apply`
         // raises — not a panic and not a stub `Ok`. (A conflict-bearing run
@@ -786,7 +795,7 @@ mod tests {
             format!("{conflict}"),
             "apply conflict: engine.v8 is inconsistent"
         );
-        // configflux-0r62 adds Invariant for the cluster+cluster
+        // The per-partition composition adds Invariant for the cluster+cluster
         // overlap guard. Pin the wire string for daemon envelopes.
         let invariant = Error::Invariant("apply symbol lives in two cluster partitions");
         assert_eq!(
@@ -806,7 +815,7 @@ mod tests {
     #[test]
     fn state_hash_is_zero_for_empty_ccm_and_session() {
         // Empty-Ccm path: state_hash MUST short-circuit to zero so the
-        // round-trip-empty smoke test stays green after the 0r62
+        // round-trip-empty smoke test stays green after the
         // pre-image gained the per-partition contribution field.
         assert_eq!(fresh_session().state_hash(), StateHash::zero());
     }

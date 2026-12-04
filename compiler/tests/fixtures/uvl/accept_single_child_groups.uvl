@@ -1,0 +1,9 @@
+features
+    r
+        alternative
+            a
+        or
+            b
+        or
+        mandatory
+            c

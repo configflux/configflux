@@ -1,6 +1,6 @@
-string runtime_snapshot_json
 string actor
 string reason
+bool has_expected_base_configuration_id
 string expected_base_configuration_id
 string[] changed_ros_parameter_hints
 ---

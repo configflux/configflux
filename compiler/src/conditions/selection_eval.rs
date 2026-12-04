@@ -2,7 +2,7 @@
 
 //! Typed-AST helpers for the loader_api selection-constraint heuristics.
 //!
-//! configflux-ccs.7 migrates the option-validity / facet-domain resolution in
+//! This module migrates the option-validity / facet-domain resolution in
 //! `compiler/src/loader_api/shared_ops.rs` off the string-scanning
 //! `parse_conjunction_atoms` / `scan_condition_predicates` path and onto the
 //! typed [`ConditionExpr`] produced by [`super::parse_condition_expr`]. These
@@ -20,7 +20,7 @@
 //! old `group_compatible` partial evaluation (an unassigned tag is skipped;
 //! the condition is contradicted only when an *assigned* atom is false).
 //!
-//! configflux-vfh5 widened WHAT a caller may know without changing that rule.
+//! The unsat-core fix widened WHAT a caller may know without changing that rule.
 //! A caller reading an unsat core knows a facet's still-possible VALUES rather
 //! than its one value, so the evaluator takes a [`FacetWorld`] and the two
 //! shapes share one walk. The single-value shape behaves exactly as it always
@@ -35,7 +35,7 @@ use super::{ConditionExpr, ConditionPredicate, ConditionPredicateOp};
 /// Two shapes, because two callers hold two different kinds of fact and both
 /// evaluate the SAME grammar. Splitting the walk in two instead would put the
 /// exhaustive-match discipline this module depends on in two places, free to
-/// drift; splitting only the atom lookup keeps one walk (configflux-vfh5).
+/// drift; splitting only the atom lookup keeps one walk.
 ///
 /// [`Bound`](Self::Bound) is the original: every fact is "this facet is this
 /// value". [`Restricted`](Self::Restricted) is the strictly more general one:
@@ -184,7 +184,7 @@ fn eval_partial(expr: &ConditionExpr, world: &FacetWorld<'_>) -> Ternary {
             .map(|child| eval_partial(child, world))
             .fold(Ternary::True, Ternary::and),
         ConditionExpr::ExactlyOneOf(children) => eval_exactly_one_of(children, world),
-        // configflux-secb.2 / ADR-0057 §D5. `Unknown` while either side may
+        // ADR-0057 §D5. `Unknown` while either side may
         // still take a value the other can match, because "Unknown is not a
         // violation" (ADR-0054 §2) — a selection that has bound one of the two
         // facets has not yet violated an agreement rule about both.
@@ -234,7 +234,7 @@ fn eval_exactly_one_of(children: &[ConditionExpr], world: &FacetWorld<'_>) -> Te
 /// `Unknown` are both compatible, exactly as the old walk skipped unassigned
 /// tags and accepted any group with no failing assigned atom.
 ///
-/// A thin adapter over [`is_contradicted`] since configflux-vfh5. A bound value
+/// A thin adapter over [`is_contradicted`]. A bound value
 /// is a one-element restriction, and [`FacetWorld`]'s two shapes agree on every
 /// such input, so the option-validity and resolve callers see byte-identical
 /// verdicts to the ones they saw before the generalisation.
@@ -268,7 +268,7 @@ pub(crate) fn is_contradicted(expr: &ConditionExpr, world: &FacetWorld<'_>) -> b
 /// arm: this predicate decides whether a selector condition forms an
 /// option-validity compatibility group, and a new grammar node classified by
 /// accident would change that silently, with no compile error and no failing
-/// test (configflux-secb.2). A facet-to-facet comparison is not a
+/// test. A facet-to-facet comparison is not a
 /// `(facet, option)` atom — it constrains a *pair* of facets — so it is not a
 /// group, exactly like the disjunctive and cardinality forms.
 pub(crate) fn is_pure_conjunction(expr: &ConditionExpr) -> bool {
@@ -325,7 +325,7 @@ pub(crate) fn for_each_eq_predicate<F: FnMut(&str, &str)>(expr: &ConditionExpr, 
 /// reported here is exactly the set of symbols the `var_order` traversal
 /// collects from the same expression.
 ///
-/// configflux-9xxq / ADR-0054 §5.1 uses this to land a branch selector's
+/// ADR-0054 §5.1 uses this to land a branch selector's
 /// symbols without asserting the selector on the BDD root.
 pub(crate) fn for_each_predicate_symbol<F: FnMut(&str, &str)>(expr: &ConditionExpr, mut sink: F) {
     visit_predicates(expr, &mut |predicate| {
@@ -350,7 +350,7 @@ fn visit_predicates<F: FnMut(&ConditionPredicate)>(expr: &ConditionExpr, sink: &
             }
         }
         // A facet-to-facet comparison names no VALUE, so it contributes no
-        // `(tag, value)` symbol here (configflux-secb.2 / ADR-0057 §D5). Its
+        // `(tag, value)` symbol here (ADR-0057 §D5). Its
         // symbols are the declared values of both operands, which the
         // declared-facet symbol pass already contributes in full
         // (`compiler_core::synthesize_facet_clauses`, ADR-0047 §4 Amendment 1),

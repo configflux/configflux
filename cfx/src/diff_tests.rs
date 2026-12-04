@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// `cfx diff` end-to-end tests (configflux-dkmm.5, ADR-0059 D4/M5/M6).
+// `cfx diff` end-to-end tests (ADR-0059 D4/M5/M6).
 //
 // The pure change-list rules are pinned in `diff.rs`'s own test module against
 // hand-built JSON. These are the other half: they drive the REAL CLI over REAL
@@ -32,8 +32,8 @@ const POLY_SORTER: &str =
 const POLY_MANIFEST: &str =
     include_str!("../../examples/06-catalogue-polyrepo/environments.json");
 
-/// The three service scopes these tests sweep — every unit the example ships
-/// (configflux-gmla). The sorter is not padding: it reads the SAME `containers`
+/// The three service scopes these tests sweep — every unit the example ships.
+/// The sorter is not padding: it reads the SAME `containers`
 /// catalogue as the other two, but through `sorter_container`, a free per-site
 /// decision the manifest pins to `c3`. An edit to `c2` therefore MUST leave its
 /// cells alone while the site that resolves to `c2` reports the change — the
@@ -480,7 +480,7 @@ fn polyrepo_diff(base: &ModelFixture, head: &ModelFixture, manifest: &str) -> (u
 
 #[test]
 fn polyrepo_model_declares_every_facet_the_shipped_manifest_binds() {
-    // configflux-gmla. The enforcement the comments in `polyrepo` and in
+    // The enforcement the comments in `polyrepo` and in
     // CFX_TEST_COMPILE_DATA could only ask for. These tests feed the SHIPPED
     // manifest to a model compiled from a HAND-LISTED chunk set, so the two are
     // coupled: every facet the manifest pins must be one the model declares, or
@@ -590,7 +590,7 @@ fn diff_follows_a_shared_catalogue_edit_into_every_site_that_selects_it() {
     // that was edited — and it is the same path the runtime read API uses, so a
     // line can be taken out of the report and read back off a device.
     //
-    // The sorter is what makes that statement sharp (configflux-gmla). It reads
+    // The sorter is what makes that statement sharp. It reads
     // the SAME `containers` catalogue as the other two services, so a report
     // keyed on the file that changed would flag it; it reaches that table
     // through `sorter_container`, which the manifest pins to `c3` at BOTH sites,

@@ -58,12 +58,12 @@ pub enum ExplainOutcome {
     /// condition references a tag that no choice or context tag binds. This is
     /// the exact verdict `cfx resolve` reaches (the E_RESOLVE_CONTEXT_UNSATISFIED
     /// family); explain must AGREE and explain it — name the unbound tag(s) —
-    /// rather than report "satisfiable; nothing to explain" (configflux-sc69).
+    /// rather than report "satisfiable; nothing to explain".
     ResolveContextUnsatisfied(ResolveContextConflict),
 }
 
 /// Why a selection the solver apply gate accepts is still unsatisfiable at
-/// resolve time (configflux-sc69). Carries the resolve failure envelope verbatim
+/// resolve time. Carries the resolve failure envelope verbatim
 /// — emitted UNMODIFIED for `--format json` (an existing schema, ADR-0042 §3) —
 /// plus the tag names parsed out of the failing condition for the human text.
 pub struct ResolveContextConflict {
@@ -141,7 +141,7 @@ pub fn run(
     // that references an unbound tag makes the selection unsatisfiable. Run that
     // SAME check now — the exact `session_compose::resolve` call the resolve
     // pipeline composes — so explain reaches resolve's verdict instead of
-    // falsely reporting the selection satisfiable (configflux-2awb.6 / sc69).
+    // falsely reporting the selection satisfiable.
     //
     // It MUST be the `session_compose` seam and not `compiler::loader_api::
     // resolve_from_selection`: inference lives behind that seam (ADR-0057 §D6),

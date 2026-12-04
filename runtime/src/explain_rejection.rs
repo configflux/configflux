@@ -1,12 +1,12 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Runtime-side `explain-rejection` solver wrapper (configflux-3b5y, ADR-0031
+// Runtime-side `explain-rejection` solver wrapper (ADR-0031
 // D1–D4). Answers "why would setting this parameter to this value be rejected?"
 // by driving `solver::Session::explain_rejection` over the open session's `.ccm`
 // and converting the solver-owned labeled MUS into the compiler-side
 // `UnsatCore` envelope.
 //
-// # Where the conversion lives and why (ADR-0003 §2, configflux-ykae)
+// # Where the conversion lives and why (ADR-0003 §2)
 //
 // The MUS extraction lives in the `solver` crate (it owns the BDD/SAT machinery
 // and returns a SOLVER-OWNED `LabeledCore` carrying labeled `{facet}.{value}`
@@ -87,7 +87,7 @@ use compiler::runtime_api::{
 };
 use compiler::schema::Value;
 // The ONE path-to-declared-facet lookup and the ONE symbol-table facet
-// predicate. Both were duplicated verbatim here until configflux-jraj lifted
+// predicate. Both were duplicated verbatim here until the write-path change lifted
 // them, so the `explain-rejection` and write surfaces cannot drift on what a
 // facet write is.
 use crate::solver_validation::{bound_facet, facet_present};
@@ -142,6 +142,19 @@ pub(crate) fn explain_rejection_via_solver(
         Ok(ccm) => ccm,
         Err(_) => return engine_divergence(&request, candidate_facet, value_str),
     };
+    // ADR-0077 D9: a SAT-served artifact has no decision diagram to explain from.
+    if let Some(diagnostic) = crate::sat_engine_refusal::sat_engine_refusal(&ccm) {
+        return error_result(
+            &request,
+            RejectionReason {
+                code: diagnostic.code,
+                message: diagnostic.message,
+                blocking_choices: std::collections::BTreeMap::new(),
+                hint: diagnostic.hint,
+                unsat_core: None,
+            },
+        );
+    }
     let mut session = match Session::<CuddBackend>::new(ccm) {
         Ok(session) => session,
         Err(_) => return engine_divergence(&request, candidate_facet, value_str),
@@ -192,7 +205,7 @@ pub(crate) fn explain_rejection_via_solver(
     // §5.4). Read from the loaded `.ccm`, not from the model sources, so the ids
     // named in a core are the ids of the artifact that produced it. This is what
     // the retired local converter never had, and why it could not name a
-    // `constraints:` entry (configflux-ykae).
+    // `constraints:` entry.
     let roster = session.ccm().constraint_roster();
 
     // Ask the solver to explain the candidate. The solver decides; this wrapper
@@ -214,8 +227,8 @@ pub(crate) fn explain_rejection_via_solver(
             // `ModelHandle` and still cannot open model sources — the resolver
             // computed this table and the open payload forwarded it, which is
             // what lets a core mentioning a closed facet ONLY negatively be
-            // completed by entailment and name the constraint it breaks
-            // (configflux-pt6v, configflux-tkwt). Empty when the opener supplied
+            // completed by entailment and name the constraint it breaks.
+            // Empty when the opener supplied
             // none: byte-for-byte the asserted-only attribution this surface had
             // before (D7).
             session_compose::labeled_core_to_unsat_core(
@@ -476,7 +489,7 @@ mod tests {
     //! Unit coverage for the core this command puts on the wire. The
     //! `LabeledCore` -> `UnsatCore` conversion itself is no longer owned here —
     //! it is `session_compose::labeled_core_to_unsat_core`, the one both this
-    //! surface and `cfx` call (configflux-ykae) — so these tests pin the
+    //! surface and `cfx` call — so these tests pin the
     //! properties the RUNTIME depends on across that call: the
     //! {facet, value} -> {facet, option} mapping, the kind translation, the
     //! labeled-name invariant, the advisory note, the ADR-0054 §5.4 rule that an
@@ -528,6 +541,7 @@ mod tests {
                     kind: CoreConstraintKind::Selection,
                     atoms: vec![atom("storage", "local")],
                     forbidden: vec![literal("storage", "local", true)],
+                    roster_index: None,
                 },
                 LabeledConstraint {
                     kind: CoreConstraintKind::ModelRule,
@@ -536,6 +550,7 @@ mod tests {
                         literal("database", "postgres", true),
                         literal("storage", "remote", false),
                     ],
+                    roster_index: None,
                 },
             ],
             minimal: true,
@@ -572,7 +587,7 @@ mod tests {
     }
 
     /// Every emitted atom is a labeled `{facet}.{option}` name — never a bare
-    /// integer. Guards the configflux-osp labeled-MUS invariant at the
+    /// integer. Guards the M4 labeled-MUS invariant at the
     /// conversion boundary (the solver type already carries labels; the
     /// converter must not lose them).
     #[test]
@@ -586,6 +601,7 @@ mod tests {
                     literal("engine", "v6", true),
                     literal("engine", "v8", true),
                 ],
+                roster_index: None,
             }],
             minimal: true,
         };

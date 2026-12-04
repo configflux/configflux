@@ -1,7 +1,10 @@
 # ConfigFlux Software BOM Schema (V1 RC Freeze)
 
+Status: frozen
+
 This document freezes the implemented `SoftwareBomV1` payload and validation rules.
-It is verified against `compiler/src/loader_api/` on 2026-03-14.
+The literals it freezes are checked against the interpreter's
+`export-software-bom` output by `//examples:sbom_export_test`.
 
 ## 1) Scope
 

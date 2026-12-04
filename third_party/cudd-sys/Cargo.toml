@@ -3,7 +3,7 @@
 # In-tree fork of upstream cudd-sys 1.1.2-alpha.2
 # (https://crates.io/crates/cudd-sys, CC0-1.0).
 #
-# Per ADR-0004 §3 second-pass amendment (2026-05-09, configflux-7hn2):
+# Per ADR-0004 §3 second-pass amendment (2026-05-09):
 #   - Relicensed MIT (CC0-1.0 is a public-domain dedication and
 #     explicitly permits relicensing). The MIT licence clears
 #     `cargo deny check` via the existing `[licenses] allow` entry
@@ -18,7 +18,7 @@
 #   - Under *cargo* (release binary cross-builds per ADR-0009 §2 and
 #     public source builds without Bazel), `build.rs` compiles the same
 #     vendored C sources via the `cc` crate, mirroring the Bazel recipe
-#     1:1. Restored 2026-06-11 (configflux-eged, ADR-0009 amendment):
+#     1:1. Restored 2026-06-11 (ADR-0009 amendment):
 #     once the solver became the engine (ADR-0017/ADR-0030) every
 #     shipped binary links cudd-sys, and the cargo graph previously had
 #     no provider for the C symbols.

@@ -10,12 +10,11 @@
 #include <utility>
 
 #include "configflux/ros2/runtime_parameter_path.h"
+#include "configflux/sdk/protocol_version.h"
 
 namespace configflux::ros2 {
 
 namespace {
-
-constexpr uint32_t kSchemaVersion = 1;
 
 void SkipJsonWhitespace(std::string_view json, size_t* cursor) {
   while (*cursor < json.size() &&
@@ -466,7 +465,7 @@ sdk::RuntimeCallResult RuntimeParameterAdapter::ListRuntimeParameterNames(
   }
 
   std::string request = R"({"schema_version":)";
-  request.append(std::to_string(kSchemaVersion));
+  request.append(std::to_string(sdk::kProtocolSchemaVersion));
   request.append(R"(,"scope_root":")");
   request.append(EscapeJsonString(scope_root));
   request.append(R"("})");
@@ -557,7 +556,7 @@ AdapterResult RuntimeParameterAdapter::SetParameter(
   }
 
   std::string request = R"({"schema_version":)";
-  request.append(std::to_string(kSchemaVersion));
+  request.append(std::to_string(sdk::kProtocolSchemaVersion));
   request.append(R"(,"path":")");
   request.append(EscapeJsonString(runtime_path));
   request.append(R"(","value":)");
@@ -602,7 +601,7 @@ AtomicSetResult RuntimeParameterAdapter::SetParametersAtomically(
   }
 
   std::string request = R"({"schema_version":)";
-  request.append(std::to_string(kSchemaVersion));
+  request.append(std::to_string(sdk::kProtocolSchemaVersion));
   request.append(R"(,"writes":[)");
   for (size_t idx = 0; idx < writes.size(); ++idx) {
     std::string runtime_path;
@@ -682,7 +681,7 @@ AdapterResult RuntimeParameterAdapter::FetchParameterByRuntimePath(
   }
 
   std::string request = R"({"schema_version":)";
-  request.append(std::to_string(kSchemaVersion));
+  request.append(std::to_string(sdk::kProtocolSchemaVersion));
   request.append(R"(,"path":")");
   request.append(EscapeJsonString(runtime_path));
   request.append(R"("})");

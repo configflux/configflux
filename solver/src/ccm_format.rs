@@ -16,12 +16,12 @@
 // parsed identity (hash + schema + handles) and is what the public API
 // returns; `ccm_format` is the private parser plumbing that fills it
 // in. This separation keeps the public `Ccm` API small and lets M1's
-// downstream tasks (configflux-8dm.3 `valid_options`) grow their own
+// downstream tasks (`valid_options`) grow their own
 // module without bloating the format reader.
 //
-// # Scope of configflux-8dm.2
+// # Scope
 //
-// This task reads:
+// This module reads:
 //   - `ccm.manifest.json` — all required v1 fields, with strict
 //     schema_version rejection (§7) and strict algorithm whitelist
 //     rejection (§2).
@@ -37,13 +37,13 @@
 // It does NOT yet:
 //   - Enforce canonical-JSON round-trip byte equality (§6 "re-serialize
 //     the struct and compare bytes"). That is a later hardening task;
-//     for 8dm.2 we use serde_json's default parser which accepts
+//     for now we use serde_json's default parser which accepts
 //     whitespace the canonical format forbids. A later task bumps this
 //     to the strict variant.
 //   - Locate a sibling `cmp/` directory and cross-check CMP `model_hash`
 //     against `bound_model_hash` (§9 Load B-D). That is the integration
-//     path owned by configflux-8dm.5 (the compiler emitter) plus a
-//     follow-up solver task; for 8dm.2 the caller hands us the
+//     path owned by the compiler emitter plus a
+//     follow-up solver task; for now the caller hands us the
 //     bound_model_hash and we store it without CMP cross-check.
 //
 // Every public item here is `pub(crate)` unless its type shows up in a
@@ -70,7 +70,14 @@ use sha2::{Digest, Sha256};
 /// pre-image cannot collide with a v2 pre-image because the domain tag
 /// differs in the first 18 bytes of the SHA-256 input. Under the
 /// v0.3.0 no-backcompat policy the solver only recognizes the v2 tag.
-pub(crate) const CCM_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v2\n";
+///
+/// ADR-0077 D3: the top-level artifact hash moves to the v3 tag with the
+/// clause section; [`CCM_PARTITION_HASH_DOMAIN_TAG`] keeps the former value
+/// for the per-partition hashes, so no partition directory's bytes move.
+pub(crate) const CCM_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v3\n";
+
+/// Domain tag of the per-partition `ccm_hash` ([`compute_ccm_hash`]).
+pub(crate) const CCM_PARTITION_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v2\n";
 
 /// Maximum manifest schema version this build accepts. ADR-0005 §7
 /// "solver built against schema versions (manifest_max: M, symbols_max: S)
@@ -82,11 +89,20 @@ pub(crate) const CCM_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v2\n";
 /// ADR-0005 Amendment 1 §15: v2 ratchet. Solver-side accept range under
 /// v0.3.0 is **strictly v2** (the no-backcompat policy drops v1
 /// acceptance entirely; a v1 CCM cannot load against a v2 solver).
-pub(crate) const CCM_MANIFEST_SCHEMA_MAX: u32 = 2;
+///
+/// ADR-0077 D3: the top-level manifest moves to 3 with the clause section and
+/// accepts 3 only; the per-partition pair below keeps the former value.
+pub(crate) const CCM_MANIFEST_SCHEMA_MAX: u32 = 3;
 
-/// Minimum manifest schema version this build accepts. ADR-0005
-/// Amendment 1 §15 v0.3.0 no-backcompat: only v2 loads, v1 is dropped.
-pub(crate) const CCM_MANIFEST_SCHEMA_MIN: u32 = 2;
+/// Minimum top-level manifest schema version this build accepts. ADR-0005
+/// Amendment 1 §15 v0.3.0 no-backcompat: an older artifact is refused.
+pub(crate) const CCM_MANIFEST_SCHEMA_MIN: u32 = 3;
+
+/// Maximum per-partition manifest schema version this build accepts.
+pub(crate) const CCM_PARTITION_SCHEMA_MAX: u32 = 2;
+
+/// Minimum per-partition manifest schema version this build accepts.
+pub(crate) const CCM_PARTITION_SCHEMA_MIN: u32 = 2;
 
 /// Maximum symbols schema version this build accepts. Independent u32
 /// from the manifest version per ADR-0005 §7. Bumping is a deliberate
@@ -138,11 +154,11 @@ pub(crate) const BDD_BIN_HEADER_BYTES: usize = 20;
 /// adding a tag here is a deliberate review event that ships in the
 /// same PR as the corresponding backend implementation.
 pub(crate) const RECOGNIZED_ALGORITHMS: &[&str] = &[
-    // ADR-0011 Amendment 1 §A1.1 (configflux-ew24): in-crate path,
+    // ADR-0011 Amendment 1 §A1.1: in-crate path,
     // replaces historical "robdd-oxidd-v1" (§A1.5 rotation; ADR-0001
     // §7 v0.3.0 no-stability-commitment).
     "robdd-handrolled-v1",
-    // ADR-0011 + Amendment 1 §A1.1 (configflux-wbzw): CUDD-side
+    // ADR-0011 + Amendment 1 §A1.1: CUDD-side
     // compiler build path. The actual emission lands with the new
     // single-importer module under compiler/src/cudd_build/.
     "robdd-cudd-v1",
@@ -243,6 +259,48 @@ pub(crate) struct Manifest {
     pub constraints: Vec<ConstraintRosterEntry>,
 }
 
+/// The engine an artifact names for serving its model (ADR-0077 D1), from the
+/// top-level manifest's `serving_engine` member.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum ServingEngine {
+    /// The decision diagram of the artifact's single partition.
+    Bdd,
+    /// The clause section.
+    Sat,
+}
+
+/// The ADR-0077 D3 members of the top-level manifest, all required and all in
+/// the hashed preimage. Parsed apart from [`Manifest`], which per-partition
+/// manifests share and which never carries them.
+#[derive(Debug, Clone, Deserialize)]
+pub(crate) struct TopLevelMembers {
+    /// Lower-case hex SHA-256 of `ccm.cnf.bin`.
+    pub clause_sha256: String,
+    /// `"bdd"` or `"sat"`; see [`TopLevelMembers::engine`].
+    pub serving_engine: String,
+    /// Lower-case hex SHA-256 of the top-level `ccm.symbols.json`.
+    pub symbols_sha256: String,
+}
+
+impl TopLevelMembers {
+    /// The named engine. Any string but `"bdd"` or `"sat"` is malformed.
+    pub(crate) fn engine(&self) -> Result<ServingEngine, ParseError> {
+        match self.serving_engine.as_str() {
+            "bdd" => Ok(ServingEngine::Bdd),
+            "sat" => Ok(ServingEngine::Sat),
+            other => Err(ParseError::ManifestParse(format!(
+                "ccm.manifest.json: serving_engine must be \"bdd\" or \"sat\", got {other:?}"
+            ))),
+        }
+    }
+}
+
+/// Parse the ADR-0077 D3 members of a top-level `ccm.manifest.json`.
+pub(crate) fn parse_top_level_members(bytes: &[u8]) -> Result<TopLevelMembers, ParseError> {
+    serde_json::from_slice::<TopLevelMembers>(bytes)
+        .map_err(|e| ParseError::ManifestParse(format!("ccm.manifest.json: {e}")))
+}
+
 /// One entry of the ADR-0054 §5.4 constraint roster, as written by
 /// `compiler/src/ccm_emitter/multi_part.rs`. Field order is lexicographic
 /// because these bytes re-enter the top-level `ccm_hash` pre-image.
@@ -332,7 +390,7 @@ pub(crate) struct ParsedCcm {
 /// manifest file; the caller treats `None` as "no CCM to load" and
 /// falls back to the empty-Ccm stub (this path is how
 /// `round_trip_empty.rs`'s `UNUSED_CCM_PATH` sentinel keeps working
-/// post-8dm.2).
+/// now that `Session::load_ccm` reads `ccm.bdd.bin`).
 pub(crate) fn resolve_ccm_dir(path: &Path) -> Option<PathBuf> {
     if !path.exists() {
         return None;
@@ -360,7 +418,7 @@ pub(crate) fn resolve_ccm_dir(path: &Path) -> Option<PathBuf> {
 /// The model directory a runtime-open request names (`ccm_ref`, carried
 /// inside the request payload) is untrusted input, so the reads below
 /// are disciplined the same way the two CLI transports discipline a
-/// `--request-file` (configflux-mtmi): settle the file TYPE before
+/// `--request-file`: settle the file TYPE before
 /// opening the path, then read through a capped reader.
 ///
 /// The file-type check is what closes the unbounded-stream vector — a
@@ -433,7 +491,7 @@ pub(crate) fn read_ccm_file(path: &Path) -> Result<Vec<u8>, ParseError> {
 ///
 /// Steps:
 ///   1. Read manifest JSON bytes; parse `schema_version` only.
-///   2. Reject if `schema_version > CCM_MANIFEST_SCHEMA_MAX` (§7).
+///   2. Reject if `schema_version > CCM_PARTITION_SCHEMA_MAX` (§7).
 ///   3. Parse the rest of the manifest.
 ///   4. Reject if `algorithm` not in `RECOGNIZED_ALGORITHMS` (§2).
 ///   5. Read symbols JSON bytes; parse and verify internal
@@ -454,8 +512,8 @@ pub(crate) fn load_ccm_from_dir(dir: &Path) -> Result<ParsedCcm, ParseError> {
     // Step 1-4: parse and validate manifest.
     let manifest = parse_manifest(&manifest_bytes)?;
     // ADR-0005 Amendment 1 §15: v0.3.0 no-backcompat — strictly v2.
-    if manifest.schema_version < CCM_MANIFEST_SCHEMA_MIN
-        || manifest.schema_version > CCM_MANIFEST_SCHEMA_MAX
+    if manifest.schema_version < CCM_PARTITION_SCHEMA_MIN
+        || manifest.schema_version > CCM_PARTITION_SCHEMA_MAX
     {
         return Err(ParseError::UnsupportedSchemaVersion);
     }
@@ -464,7 +522,7 @@ pub(crate) fn load_ccm_from_dir(dir: &Path) -> Result<ParsedCcm, ParseError> {
     }
     // ADR-0005 Amendment 1 §12: per-partition manifests do NOT carry the
     // `partition_manifest` field. Its presence here is a hard error
-    // because mwyp's per-partition load path is called with the
+    // because the multi-part loader's per-partition load path is called with the
     // partition subdirectory, never the top-level directory.
     if manifest.partition_manifest.is_some() {
         return Err(ParseError::ManifestParse(
@@ -534,7 +592,7 @@ pub(crate) fn parse_symbols(bytes: &[u8]) -> Result<Symbols, ParseError> {
 /// Cross-check that `symbols.facet_to_var` is the inverse of
 /// `symbols.variable_order` and that both have length equal to the
 /// manifest's advertised `var_count`.
-fn verify_symbols_consistency(symbols: &Symbols, manifest_var_count: u32) -> Result<(), ParseError> {
+pub(crate) fn verify_symbols_consistency(symbols: &Symbols, manifest_var_count: u32) -> Result<(), ParseError> {
     if symbols.variable_order.len() != manifest_var_count as usize {
         return Err(ParseError::ManifestParse(
             "ccm.symbols.json: variable_order length does not match manifest.var_count".into(),
@@ -719,7 +777,7 @@ pub(crate) fn parse_bdd_bin(
     // Reducedness invariant #2: no two distinct non-terminals share the
     // same (var_index, low_id, high_id, flags) tuple. Quadratic in the
     // worst case; for the scale target (100k vars, millions of nodes) a
-    // later task replaces this with a hashmap lookup, but at 8dm.2 the
+    // later task replaces this with a hashmap lookup, but at this stage the
     // fixtures are tiny and clarity beats cleverness.
     for (i, a) in nodes.iter().enumerate() {
         if a.var_index == TERMINAL_VAR_INDEX {
@@ -811,7 +869,7 @@ fn compute_ccm_hash(
     let symbols_digest = sha256(symbols_bytes);
 
     let mut hasher = Sha256::new();
-    hasher.update(CCM_HASH_DOMAIN_TAG);
+    hasher.update(CCM_PARTITION_HASH_DOMAIN_TAG);
     hasher.update(&manifest_canon);
     hasher.update(b"\n");
     hasher.update(&bdd_digest);
@@ -840,7 +898,7 @@ pub(crate) fn sha256(bytes: &[u8]) -> [u8; 32] {
 /// behavior.
 ///
 /// Currently unused in non-test code — kept `pub(crate)` so the
-/// downstream `valid_options` task (configflux-8dm.3) can reuse it
+/// downstream `valid_options` task can reuse it
 /// when formatting BDD variable labels in `explain_rejection` output.
 #[allow(dead_code)]
 pub(crate) fn encode_hex32(bytes: &[u8; 32]) -> String {
@@ -901,7 +959,7 @@ fn read_u32_le(b: &[u8]) -> u32 {
 /// multi-part artifact as a whole:
 ///
 /// ```text
-///   "configflux.ccm.v2\n"                (v2 domain tag)
+///   "configflux.ccm.v3\n"                (v3 domain tag)
 ///     || top_level_manifest_canon        (canonical bytes of the
 ///                                         top-level manifest WITH
 ///                                         `partition_manifest` field
@@ -921,7 +979,8 @@ fn read_u32_le(b: &[u8]) -> u32 {
 /// ```
 ///
 /// The caller must:
-///   - supply the top-level [`Manifest`] (with `partition_manifest = Some(...)`),
+///   - supply the top-level [`Manifest`] (with `partition_manifest = Some(...)`)
+///     and its ADR-0077 D3 [`TopLevelMembers`],
 ///   - supply the partition-manifest fields (schema_version, partitions,
 ///     has_bridge) so the canonical pre-image matches what the compiler
 ///     emitted, byte-for-byte,
@@ -929,6 +988,7 @@ fn read_u32_le(b: &[u8]) -> u32 {
 ///     the partition manifest lists them.
 pub(crate) fn compute_top_level_ccm_hash(
     manifest: &Manifest,
+    members: &TopLevelMembers,
     pm_schema_version: u32,
     partitions: &[String],
     has_bridge: bool,
@@ -950,26 +1010,34 @@ pub(crate) fn compute_top_level_ccm_hash(
     // entirely when empty. Both halves matter here: omitting it keeps every
     // constraint-free artifact's ccm_hash exactly where it was, and including
     // it when present is what makes a roster tamper detectable on load.
+    // ADR-0077 D3: the clause digest, the engine and the top-level symbols
+    // digest are in the pre-image too, in the same lexicographic order.
     #[derive(Serialize)]
     struct TopLevelPreImage<'a> {
         algorithm: &'a str,
         algorithm_params: &'a BTreeMap<String, String>,
         bound_model_hash: &'a str,
+        clause_sha256: &'a str,
         #[serde(skip_serializing_if = "<[ConstraintRosterEntry]>::is_empty")]
         constraints: &'a [ConstraintRosterEntry],
         node_count: u64,
         partition_manifest: &'a str,
         schema_version: u32,
+        serving_engine: &'a str,
+        symbols_sha256: &'a str,
         var_count: u32,
     }
     let top_pre = TopLevelPreImage {
         algorithm: &manifest.algorithm,
         algorithm_params: &manifest.algorithm_params,
         bound_model_hash: &manifest.bound_model_hash,
+        clause_sha256: &members.clause_sha256,
         constraints: &manifest.constraints,
         node_count: manifest.node_count,
         partition_manifest: partition_manifest_path,
         schema_version: manifest.schema_version,
+        serving_engine: &members.serving_engine,
+        symbols_sha256: &members.symbols_sha256,
         var_count: manifest.var_count,
     };
     let top_canon = serde_json::to_vec(&top_pre)
@@ -1202,8 +1270,8 @@ mod tests {
     }
 
     /// Per-process monotonic discriminator for temp-dir names, mirroring
-    /// the sibling helper in `ccm_multi_part`'s test module
-    /// (configflux-rvpb): `fetch_add` hands out a value at most once per
+    /// the sibling helper in `ccm_multi_part`'s test module:
+    /// `fetch_add` hands out a value at most once per
     /// process, so two names built from it can never be equal; `nanos`
     /// is a triage aid only. The leaf is created with `create_dir`, not
     /// `create_dir_all`, so a residual collision fails loudly instead of
@@ -1217,7 +1285,7 @@ mod tests {
             .map(|since_epoch| since_epoch.as_nanos())
             .unwrap_or(0);
         let base = std::env::temp_dir().join(format!(
-            "configflux-21g0-unit-{label}-{}-{seq}-{nanos}",
+            "configflux-solver-ccm-format-unit-{label}-{}-{seq}-{nanos}",
             std::process::id()
         ));
         fs::create_dir(&base).expect("mkdir tempdir");
@@ -1287,7 +1355,7 @@ mod tests {
         let link = tempdir_for("symlink_dev").join("ccm.symbols.json");
         std::os::unix::fs::symlink("/dev/zero", &link).expect("symlink /dev/zero");
         // Reaching the assertion at all is half the point: before
-        // configflux-21g0 this read the device until the process ran out
+        // the size bound, this read the device until the process ran out
         // of address space.
         match read_ccm_file(&link).unwrap_err() {
             ParseError::Io(msg) => assert!(msg.contains("not a regular file"), "got {msg}"),
@@ -1318,6 +1386,29 @@ mod tests {
                 );
             }
             other => panic!("expected Io, got {other:?}"),
+        }
+    }
+
+    #[test]
+    fn load_ccm_from_dir_refuses_a_partition_manifest_of_another_schema_version() {
+        // The partition schema is pinned to a single version: the version
+        // above it and the version below it are both refused, before the
+        // symbols or the diagram are looked at.
+        for version in [CCM_PARTITION_SCHEMA_MIN - 1, CCM_PARTITION_SCHEMA_MAX + 1] {
+            let dir = tempdir_for("partition_schema_version");
+            let manifest = format!(
+                "{{\"schema_version\":{version},\"ccm_hash\":\"\",\"bound_model_hash\":\"\",\
+                 \"algorithm\":\"\",\"algorithm_params\":{{}},\"var_count\":0,\"node_count\":0,\
+                 \"construction_wall_time_us\":0,\"emitted_at\":\"\"}}"
+            );
+            fs::write(dir.join("ccm.manifest.json"), manifest).expect("write manifest");
+            fs::write(dir.join("ccm.symbols.json"), b"{}").expect("write placeholder");
+            fs::write(dir.join("ccm.bdd.bin"), b"").expect("write placeholder");
+            let err = load_ccm_from_dir(&dir).unwrap_err();
+            assert!(
+                matches!(err, ParseError::UnsupportedSchemaVersion),
+                "schema_version {version}: {err:?}"
+            );
         }
     }
 

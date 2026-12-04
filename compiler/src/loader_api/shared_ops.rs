@@ -94,13 +94,13 @@ fn validate_selection_state(
 
 /// Screen every assignment a `SelectionState` already carries against the
 /// MODEL, returning one diagnostic per offending entry (ADR-0030 Amendment 2
-/// Rule 1, configflux-eclx).
+/// Rule 1).
 ///
 /// # Why this is separate from `validate_selection_state`
 ///
 /// That function is integrity-only: schema version, scope, the model and scope
 /// the state is sealed against, its canonical hash, and tags that do not
-/// contradict choices (configflux-q50t). Not one of the six is a MODEL check,
+/// contradict choices. Not one of the six is a MODEL check,
 /// so a state naming a facet the model does not have — or a value outside a
 /// facet's domain — passes all six. The whole state is caller-supplied at the
 /// SDK seam, the hash is keyless, and a key would protect nothing (the party
@@ -122,7 +122,7 @@ fn validate_selection_state(
 ///
 /// Every offending entry is reported, choices first and then tags, each walk in
 /// `BTreeMap` order — the convention `screen_implied_choices` set for the
-/// sibling caller-supplied map (configflux-v93p), so a caller with two bad
+/// sibling caller-supplied map, so a caller with two bad
 /// entries is not made to discover the second only after fixing the first. The
 /// two existing codes are reused; this introduces none.
 fn screen_selection_assignments(
@@ -219,7 +219,7 @@ fn sorted_options(values: &BTreeSet<String>) -> String {
 /// second, differently worded one for no gain.
 ///
 /// Reading the package is the common case of that overlap (a missing index, a
-/// modified chunk) and it is no longer reached from here: since configflux-8nhr
+/// modified chunk) and it is no longer reached from here:
 /// the caller reads the package ONCE, through [`load_package`], and hands the
 /// result to this screen — so a package that will not read never gets this far,
 /// and the caller renders its own refusal for it exactly as before. What is
@@ -330,8 +330,7 @@ const SELECTION_FUNNEL: &str = "Selection";
 const RESOLVE_FUNNEL: &str = "Resolve";
 
 /// One package, read once: its index and every chunk that index names, parsed
-/// and integrity-checked, alongside the handle they were read through
-/// (configflux-8nhr).
+/// and integrity-checked, alongside the handle they were read through.
 ///
 /// The three model builders below used to take a `ModelHandle` each and each
 /// begin by reading the index and walking every chunk — so `resolve_from_
@@ -533,7 +532,7 @@ fn load_selection_constraint_model_from(
     // symbol rule (`link_verify::validate_symbol_charset` and the per-chunk
     // `check_facet_symbols` above, Amendment 1) — not from data some earlier
     // `link_verify` run is assumed to have accepted, which is what the comment
-    // used to claim and what configflux-h3rm measured to be false: that run
+    // used to claim and what was measured to be false: that run
     // happened in whichever compiler PRODUCED the package, possibly one
     // predating the rule, and every package hash is self-consistent and
     // unkeyed. So failing closed here reports the corruption instead of
@@ -602,7 +601,7 @@ fn seed_facet_domains_from_declarations(
 }
 
 /// The declared value domains of the model's CLOSED facets, for unsat-core
-/// attribution (configflux-pt6v, ADR-0054 §5.4).
+/// attribution (ADR-0054 §5.4).
 ///
 /// `cfx explain` names the constraint a rejection broke by reconstructing the
 /// partial assignment each core clause forbids. A facet that appears in a
@@ -663,7 +662,7 @@ fn load_resolve_model_from(package: &LoadedPackage) -> Result<ResolveModel> {
     let mut constraints: HashMap<String, crate::schema::Constraint> = HashMap::new();
     let mut catalogues: HashMap<String, crate::schema::Catalogue> = HashMap::new();
     let mut bindings: HashMap<String, crate::schema::Binding> = HashMap::new();
-    // ADR-0054 §6 / configflux-emmg: the declaring chunk, captured here because
+    // ADR-0054 §6: the declaring chunk, captured here because
     // this walk is the only place that knows it. `Config` is the authored shape
     // and must not learn about chunks, so it rides alongside in `ResolveModel`.
     // ADR-0057 §D4 extends the same map to the lowered conjuncts, keyed by
@@ -702,7 +701,7 @@ fn load_resolve_model_from(package: &LoadedPackage) -> Result<ResolveModel> {
         // exactly as facets do — pack-global, no inheritance, gap-fill, or
         // merge. Carried rather than dropped so the resolve-time `Config` is a
         // faithful view of the authored model; enforcement against a resolved
-        // assignment is ADR-0054 §6 (configflux-4sjk), not this walk.
+        // assignment is ADR-0054 §6, not this walk.
         for (constraint_id, constraint) in chunk.constraints {
             if constraints.insert(constraint_id.clone(), constraint).is_some() {
                 anyhow::bail!(
@@ -761,7 +760,7 @@ fn load_resolve_model_from(package: &LoadedPackage) -> Result<ResolveModel> {
     // one more declared closed facet, so it is merged into `facets` here rather
     // than special-cased at the two places that read them (the declared-default
     // auto-bind and the unbound-facet diagnostic). The authored `bindings` map
-    // rides alongside untouched — configflux-secb.6 reads it to place each
+    // rides alongside untouched — the resolver reads it to place each
     // requirement's entry inside the resolved snapshot.
     facets.extend(crate::interface_summary::binding_facets(
         &catalogues,
@@ -782,9 +781,9 @@ fn load_resolve_model_from(package: &LoadedPackage) -> Result<ResolveModel> {
     // root conjuncts the `.ccm` carries, and record each one's declaring chunk
     // alongside the authored constraints'. They ride BESIDE `config` rather
     // than inside `config.constraints`: `Config` is the AUTHORED shape and a
-    // faithful view of what the user wrote, and secb.6 reads `config.bindings`
-    // and `config.components` back out of it to place each requirement's entry
-    // in the snapshot.
+    // faithful view of what the user wrote, and the resolver reads
+    // `config.bindings` and `config.components` back out of it to place each
+    // requirement's entry in the snapshot.
     let lowered_conjuncts: Vec<(String, String)> =
         crate::lowering::lowered_root_conjuncts(&bindings, &components)
             .into_iter()
@@ -956,7 +955,7 @@ fn compute_resolve_hash(
 /// goldens for nothing: `resolve_hash` already covers these bytes through
 /// `resolved_output`.
 ///
-/// configflux-y2ai note: this comment used to warn that the runtime carried its
+/// Note: this comment used to warn that the runtime carried its
 /// own copy of the resolve-hash recipe. It no longer does — there is one recipe
 /// in `crate::resolve_hash` and both paths call it.
 ///
@@ -2056,11 +2055,11 @@ fn register_parameter_conditions(
 }
 
 fn register_condition(condition: &str, model: &mut SelectionConstraintModel) {
-    // configflux-ccs.7: parse into the typed AST and store the node. A
+    // Parse into the typed AST and store the node. A
     // condition that does not parse under grammar v2 widens no facet domain
     // and forms no group, matching the legacy fall-through where both
     // string-scanning helpers (the former `parse_condition_conjunction` /
-    // `scan_condition_predicates`, removed in configflux-uiyo) declined.
+    // `scan_condition_predicates`, since removed) declined.
     let Ok(expr) = parse_condition_expr(condition) else {
         return;
     };
@@ -2136,7 +2135,7 @@ fn option_is_valid(
     //
     // Doing it HERE — in the one predicate `get_selection_options`,
     // `apply_selection` and `explain_rejection` all share — is what makes the
-    // loader agree with the solver on all three at once (configflux-narb).
+    // loader agree with the solver on all three at once.
     // Both engines are then answering the same question about the same
     // assignment: the solver existentially, over the `.ccm` root whose
     // synthesized intra-facet cardinality (ADR-0054 §5.2) makes a selection
@@ -2146,7 +2145,7 @@ fn option_is_valid(
         return false;
     }
 
-    // configflux-ccs.7: walk the stored typed conditions. As in the legacy
+    // Walk the stored typed conditions. As in the legacy
     // path, only pure conjunctions of atoms (the conditions the former
     // `parse_condition_conjunction` accepted as groups) participate, and a
     // condition is consulted only when it mentions `facet == option`. The

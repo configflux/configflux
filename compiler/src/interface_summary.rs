@@ -5,8 +5,8 @@
 //! **Why this type exists** (ADR-0057 §D9, and the one design rule the
 //! operator attached to "model before objects"). Every link/verify check
 //! ADR-0057 introduces — a binding's catalogue existing, a `derive` source
-//! being declared, duplicate catalogue and binding ids, and in
-//! configflux-secb.5 requirement resolution, `accepts` validation and the
+//! being declared, duplicate catalogue and binding ids, and
+//! requirement resolution, `accepts` validation and the
 //! empty-intersection check — is written as a function over an in-memory
 //! [`InterfaceSummary`], merged across the compile set into a
 //! [`MergedSummary`].
@@ -81,7 +81,7 @@ pub struct Imports {
 ///
 /// Today this is exactly the `constraints` namespace — the model's only
 /// authored root conjuncts (ADR-0054 §5.1). The `derive` and `accepts`
-/// lowerings join it in configflux-secb.5, which is why the type is a list of
+/// lowerings join it, which is why the type is a list of
 /// `(id, condition)` rather than a borrowed view of `Config::constraints`.
 #[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
 pub struct Clause {

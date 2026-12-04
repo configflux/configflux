@@ -152,8 +152,8 @@ shopt -u nullglob
 # The name must be a well-formed resolve_result.<root>.<selection>.json token
 # and must NOT end in "_.json" — the artifact the old `echo "${label}" | tr`
 # sanitization produced by folding echo's trailing newline into the safe
-# character set. `cfx resolve --out` writes the same name for the same target
-# (configflux-dkmm.1), so the two paths only agree once this holds.
+# character set. `cfx resolve --out` writes the same name for the same target,
+# so the two paths only agree once this holds.
 SNAP_NAME="$(basename "${SNAP_A[0]}")"
 [[ "${SNAP_NAME}" =~ ^resolve_result\.[A-Za-z0-9._-]+\.[A-Za-z0-9._-]+\.json$ ]] \
   || fail "snapshot name is not a well-formed resolve_result.<root>.<selection>.json token: ${SNAP_NAME}"

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # Differential + determinism + exit-code + golden validation for `cfx resolve`
-# (configflux-2awb.2 / CFX-1, ADR-0042 §5).
+# (CFX-1, ADR-0042 §5).
 #
 # The ANCHOR (ADR-0042 §5): for scenario fixtures S1 and S5, resolving via the
 # real `interpreter` envelope path (open -> init-selection-state -> resolve ->
@@ -11,7 +11,7 @@
 # `cfx` composes the same compiler loader-API calls the interpreter routes to; a
 # satisfiable selection makes the two paths byte-identical by construction.
 #
-# Extended for configflux-dkmm.1 (ADR-0042 amendment): `cfx resolve --out` also
+# Extended for the ADR-0042 amendment: `cfx resolve --out` also
 # writes the resolved snapshot itself as
 # `<out>/resolve_result.<root>.<selection>.json`. That file must be byte-equal
 # to the interpreter `resolve` response captured with `--response-file` for the
@@ -218,7 +218,7 @@ def sanitize_component(raw):
 
 def expected_snapshot_name(scope, choices):
     """Independent restatement of the resolve_result.<root>.<selection>.json
-    naming rule (configflux-dkmm.1), so this oracle checks the contract rather
+    naming rule, so this oracle checks the contract rather
     than echoing the implementation."""
     if scope == "all":
         root = "all"
@@ -283,7 +283,7 @@ def differential(cfx, interpreter, compiler, label, chunks, scope, context, work
     interp_tree = snapshot_tree(interp_snapshot)
     cfx_tree = snapshot_tree(cfx_snapshot)
 
-    # --- the resolved snapshot file (configflux-dkmm.1) --------------------
+    # --- the resolved snapshot file ----------------------------------------
     # `--out` carries one resolve_result.*.json alongside the export profile's
     # files. Split it out, check its NAME against the naming rule, and check its
     # BYTES against the interpreter's own `resolve` response — then the rest of
@@ -431,7 +431,7 @@ def golden_unsat(cfx, manifest, scope, context, workroot, golden_dir):
     if proc.returncode != 3:
         fail(f"unsatisfiable selection must exit 3, got {proc.returncode} (stderr: {proc.stderr})")
     # The guidance line echoes the selection file so it reproduces the refused
-    # selection (configflux-0qk2); its tempdir path is normalized like the model.
+    # selection; its tempdir path is normalized like the model.
     got = proc.stderr.replace(manifest, "__MODEL__").replace(sel_path, "__SELECTION_FILE__")
     with open(os.path.join(golden_dir, "resolve_unsat.stderr")) as handle:
         want = handle.read()

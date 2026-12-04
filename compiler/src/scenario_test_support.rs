@@ -24,7 +24,7 @@ static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Build a temp-dir path that cannot collide with any other path this process
 /// hands out. Does not create the directory — see [`unique_temp_dir`].
 ///
-/// Determinism (configflux-q5rr): the old name was
+/// Determinism: the old name was
 /// `<prefix>-<label>-<pid>-<nanos>`. `<pid>` is constant inside one test binary
 /// and the Rust harness runs `#[test]` functions on parallel threads, so the
 /// name was unique only when the caller happened to pass a distinct `<label>`
@@ -37,7 +37,7 @@ static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 /// readability rather than correctness.
 ///
 /// This mirrors the fix already landed for the same flake class in
-/// `runtime/src/tests.rs` (configflux-6gzn).
+/// `runtime/src/tests.rs`.
 pub(crate) fn unique_temp_path(prefix: &str, label: &str) -> PathBuf {
     let seq = TEMP_DIR_SEQ.fetch_add(1, Ordering::Relaxed);
     let nanos = SystemTime::now()
@@ -79,15 +79,15 @@ mod tests {
     /// Two calls with an identical prefix *and* label must not share a
     /// directory. Deterministic: the assertion holds off the atomic counter, so
     /// it does not depend on the wall clock ticking between the two calls —
-    /// which is exactly the assumption that made configflux-q5rr flaky.
+    /// which is exactly the assumption that made the baseline tests flaky.
     #[test]
     fn unique_temp_path_differs_for_identical_prefix_and_label() {
-        let first = unique_temp_path("cfx-q5rr", "same-label");
-        let second = unique_temp_path("cfx-q5rr", "same-label");
+        let first = unique_temp_path("cfx-same-prefix", "same-label");
+        let second = unique_temp_path("cfx-same-prefix", "same-label");
         assert_ne!(first, second, "temp paths collided: {}", first.display());
     }
 
-    /// The configflux-q5rr shape: several harness threads asking for the same
+    /// The baseline-tests race shape: several harness threads asking for the same
     /// prefix and label concurrently must each get their own directory.
     #[test]
     fn unique_temp_dir_differs_across_concurrent_threads() {
@@ -96,7 +96,8 @@ mod tests {
         let handles: Vec<_> = (0..THREADS)
             .map(|_| {
                 std::thread::spawn(|| {
-                    unique_temp_dir("cfx-q5rr-parallel", "same-label").expect("create temp dir")
+                    unique_temp_dir("cfx-same-prefix-parallel", "same-label")
+                        .expect("create temp dir")
                 })
             })
             .collect();

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-dw9i: a deeply nested authored `overrides` chain must fail closed
+//! A deeply nested authored `overrides` chain must fail closed
 //! with a diagnostic, and must never take the process down.
 //!
 //! MEASURED, not reasoned. `configflux-compiler verify --source` was driven
@@ -136,7 +136,7 @@ struct VerifyOutcome {
 }
 
 fn verify(label: &str, extension: &str, source: &str) -> VerifyOutcome {
-    let dir = temp_dirs::unique_temp_dir("dw9i-override-depth", label);
+    let dir = temp_dirs::unique_temp_dir("override-chain-depth", label);
     let chunk = dir.join(format!("chunk.{extension}"));
     fs::write(&chunk, source).expect("write the generated chunk");
 

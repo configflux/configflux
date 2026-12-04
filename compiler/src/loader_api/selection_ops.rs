@@ -113,7 +113,7 @@ pub fn compute_selection_state_hash(state: &SelectionState) -> Result<String> {
 /// and resolve operations require of it, over this handle and scope.
 ///
 /// This is the SAME `validate_selection_state` every operation in this module
-/// already runs first, exposed for one purpose (configflux-q50t): a composition
+/// already runs first, exposed for one purpose: a composition
 /// wrapper that adjudicates a request itself must be able to ask whether the
 /// state is coherent BEFORE it starts, so it can hand an incoherent one back to
 /// the operation that owns the canonical `E_SELECTION_STATE_INVALID` envelope.
@@ -135,8 +135,7 @@ pub fn selection_state_is_valid(
 
 /// Whether every assignment `selection_state` already carries is one the MODEL
 /// admits — the companion to [`selection_state_is_valid`], for the check that
-/// one deliberately does not make (ADR-0030 Amendment 2 Rule 1,
-/// configflux-eclx).
+/// one deliberately does not make (ADR-0030 Amendment 2 Rule 1).
 ///
 /// `selection_state_is_valid` answers "is this state internally coherent and
 /// sealed against this model"; six integrity bindings, none of them a model
@@ -557,7 +556,7 @@ pub fn apply_selection(request: ApplySelectionRequest) -> ApplySelectionResult {
         );
     }
 
-    // ADR-0054 §2 / configflux-narb: the policy screen, ahead of the generic
+    // ADR-0054 §2: the policy screen, ahead of the generic
     // option-validity screen below purely so the REJECTION READS WELL — the
     // shared `option_is_valid` predicate would already refuse this choice, but
     // it would refuse it as an anonymous "unsatisfiable under current

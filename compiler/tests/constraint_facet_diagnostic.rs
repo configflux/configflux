@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-6j91: the declared-facet constraint rule must reach the caller
+//! The declared-facet constraint rule must reach the caller
 //! as `E_FACET_VALUE_UNDECLARED`, not the generic ingest bucket.
 //!
 //! The rule itself (a constraint may name only DECLARED facets, ADR-0054 §5.2)
@@ -10,7 +10,7 @@
 //! only, so a change that leaves the message intact and the code wrong passes
 //! every one of them — which is exactly how this defect arose. These tests fail
 //! loudly in that case. (When they were written the code was recovered FROM the
-//! message, so a reword alone could demote the violation; configflux-py7w moved
+//! message, so a reword alone could demote the violation; a later fix moved
 //! the code onto the refusal, and what is left to guard is the rule reporting
 //! the code and remedy it is specified to carry.)
 //!
@@ -100,6 +100,7 @@ fn compile_chunk(chunk: &str, output_dir: &Path) -> compiler::product_api::Compi
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     })
@@ -244,7 +245,7 @@ fn declaring_the_facet_makes_the_same_model_compile() {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5: facet-to-facet comparison operands.
+// ADR-0057 §D5: facet-to-facet comparison operands.
 //
 // Both sides of `a == b` must be DECLARED, by the same ADR-0054 §5.2 rule that
 // governs a predicate tag. The two sides carry different messages on purpose,
@@ -351,7 +352,7 @@ fn a_comparison_between_two_declared_facets_compiles() {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-xcrb: a facet `default` outside its own declared `values`.
+// A facet `default` outside its own declared `values`.
 //
 // The third rule to reach a caller as `E_FACET_VALUE_UNDECLARED`, and the one
 // that was landing in the generic bucket. The code's registry line already
@@ -473,7 +474,7 @@ fn a_facet_default_outside_its_declared_values_is_coded_facet_value_undeclared()
 }
 
 // Collision-proof temp-dir naming shared with the other `compiler/tests/`
-// crates; see `temp_dirs.rs` (configflux-rvpb).
+// crates; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

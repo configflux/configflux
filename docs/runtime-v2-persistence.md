@@ -1,141 +1,232 @@
-# Runtime v2 Persistence Format and Crash-Recovery Journal
+# Snapshot durability guide for integrators
 
-Status: frozen
-Date: 2026-02-14
-Depends on: `docs/runtime-v2-state-machine.md`
+Status: guide
+Date: 2026-09-25
+Depends on: [docs/runtime-cli-contract.md](runtime-cli-contract.md), [docs/runtime-v2-contract.md](runtime-v2-contract.md)
 
 ## 1. Scope
 
-This specification defines on-disk persistence schemas, write-ahead ordering, crash recovery, and bounded storage behavior for Runtime v2.
+The runtime persists nothing ([runtime CLI contract](runtime-cli-contract.md)
+§3a). Session state lives in the `runtime_snapshot` object that responses
+carry, and it outlives the process only if the caller stores it. This guide
+covers storing that snapshot, and the two resolve maps a re-open also needs,
+so that a committed configuration survives a crash or a restart.
 
-## 2. Persistence Files
+This is a guide. Where it disagrees with the runtime CLI contract or the
+[runtime v2 contract](runtime-v2-contract.md), those documents win.
 
-Runtime persistence root contains:
+## 2. What to Store
 
-1. `baseline.snapshot.json`
-2. `committed.overlay.json`
-3. `dirty.overlay.journal`
-4. `runtime.meta.json`
+Store the whole `runtime_snapshot` object from the last response that carried
+one. `runtime-open` returns one, and so does every command that can change
+session state on success (CLI contract §3a lists them, and the one refusal that
+also returns a snapshot). Whenever a response carries a `runtime_snapshot`, that
+snapshot replaces the stored one. A response without one leaves the stored
+snapshot as it is.
 
-Each file has:
+Store the object itself, not the response file that carried it: a response is
+an envelope around the snapshot, not a snapshot.
+[Interface contracts](interface-contracts.md) §5.6 lists the snapshot's
+members. Store the object whole and pass it back unchanged.
 
-1. `schema_version`
-2. `format_version`
-3. `created_at_utc` and `updated_at_utc`
-4. `checksum` over canonical payload
+Next to the snapshot, store the `defaulted_choices` and `implied_choices` maps
+from the resolve result the session was opened from. The snapshot does not
+carry them, and a re-open needs them (section 7). A resolve result carries
+`defaulted_choices` when the resolve auto-bound a facet default, and
+`implied_choices` when it recorded an implied choice. A resolve result with
+neither map needs nothing extra. The two maps stay the same for the whole
+session, so store them once.
 
-## 3. File Schemas
+The snapshot's `ccm_ref` names the compiled model directory the session was
+opened with. Keep that directory at the same path and unmodified. A re-open
+whose `ccm_ref` no longer resolves to a usable compiled model fails with
+`E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE`.
 
-### 3.1 `baseline.snapshot.json`
+## 3. Write-Ahead Ordering
 
-Required fields:
+For every command that returns a snapshot:
 
-1. `model_hash`
-2. `resolve_hash`
-3. `scope`
-4. `parameters[]` canonical resolved values
+1. Run the command with the stored snapshot as its `runtime_snapshot`.
+2. Store the returned snapshot durably, as sections 4 and 5 describe.
+3. Only then act on the change: apply it to the system the parameters control,
+   or acknowledge it to whoever asked for it.
 
-Rules:
+A crash between the response and the durable write loses that change, and a
+new process continues from the previous stored snapshot. Because the change was
+neither acted on nor acknowledged, nothing outside the integration depends on
+it.
 
-1. Immutable after successful `runtime_open` for a session.
-2. Replaced only by explicit re-open/bootstrap flow.
+Run commands against one stored snapshot one at a time. Two commands started
+from the same snapshot fork it: each returns a successor that lacks the other's
+change, and both successors reuse the same next event, audit and commit ids.
 
-### 3.2 `committed.overlay.json`
+## 4. Atomic Replace
 
-Required fields:
+Replace the stored snapshot so that a reader sees either the old file or the
+new one, never a partial write:
 
-1. `committed_configuration_id`
-2. `entries[]`: `{ path, value, value_type, leaf_hash }`
-3. `last_commit_id`
-4. `last_commit_at_utc`
+1. Write the new snapshot to a temporary file in the same directory as the
+   stored file.
+2. fsync the temporary file.
+3. Rename the temporary file over the stored file.
+4. fsync the directory, so that the rename itself is durable.
 
-### 3.3 `dirty.overlay.journal`
+Never point `--response-file` at the stored snapshot. The runtime truncates and
+rewrites that path in place, with no temporary file, rename or fsync. A command
+refused with exit status `2` overwrites it too, leaving an error response where
+the snapshot was. Read the response from stdout or from a separate response
+file, and store the snapshot it carries as above.
 
-Append-only records:
+## 5. fsync Boundaries
 
-1. `record_id`
-2. `sequence`
-3. `op` (`set_dirty|clear_dirty|rollback|commit|sync_apply`)
-4. `payload`
-5. `checksum`
+A change is durable only after the file fsync, the rename and the directory
+fsync have all completed. Before that, a crash or power loss can leave the
+previous snapshot in place.
 
-Rules:
+Batching the writes, for example storing only every tenth snapshot or skipping
+the fsyncs, trades durability for throughput: a crash loses every change since
+the last durable write. Keep the write-ahead rule inside a batch, and act on a
+change only after the write that holds it is durable. The runtime has no
+durability setting, so this trade is the integrator's to make.
 
-1. Records are canonical JSON lines (one record per line).
-2. Record checksum is validated during replay.
-3. Corrupt records terminate replay at last valid prefix.
+## 6. Corruption and Tampering
 
-### 3.4 `runtime.meta.json`
+The runtime refuses a snapshot that is damaged in form, whether it arrives as a
+command's `runtime_snapshot` or as a re-open body:
 
-Required fields:
+| What is wrong | Exit status | Code |
+|---|---|---|
+| Malformed or truncated JSON, a missing required member, or a member of the wrong JSON type | `1` | `E_RUNTIME_CLI_REQUEST_INVALID` |
+| A `schema_version` other than the one this runtime speaks | `2` | `E_RUNTIME_UNSUPPORTED_SCHEMA_VERSION` |
+| A malformed value, such as a `model_hash` that is not a 64-character lowercase hex digest, or a `persistence_format_version` of `0` | `2` | `E_RUNTIME_OPEN_INVALID` |
+| An overlay entry naming a scope or parameter path the resolved output does not have, or holding a value of the wrong type | `2` | `E_RUNTIME_UNKNOWN_SCOPE`, `E_RUNTIME_UNKNOWN_PATH` or `E_RUNTIME_TYPE_MISMATCH` |
+| An overlay value outside the limits its parameter declares | `2` | `E_RUNTIME_LIMIT_VIOLATION` |
+| An artifact-typed overlay entry naming an artifact that is not in the snapshot's `resolved_artifacts` | `2` | `E_RUNTIME_ARTIFACT_UNKNOWN` |
 
-1. `event_sequence`
-2. `dirty_generation_counters` (per path)
-3. `auto_reset_policy_revision`
-4. `sync_cursor`
-5. `durability_profile`
+`explain-rejection` is the exception. It refuses only the damage in the first
+row and answers from the snapshot as given.
 
-## 4. Write-Ahead Ordering
+Two more values are refused by some commands and reset by the others. Six
+commands refuse an `event_bus` whose `buffer_capacity` is `0` with
+`E_RUNTIME_EVENT_INVALID`, and an `audit_next_sequence` of `0` with
+`E_RUNTIME_AUDIT_INVALID` (exit status `2`): `get-scope-metadata`,
+`list-parameters`, `get-parameter`, `get-configuration-identity`,
+`get-auto-reset-policy` and `get-sync-status`. Every other command except
+`explain-rejection`, and a re-open, accepts both values and resets them:
+`buffer_capacity` to its default of 512, and `audit_next_sequence` to one past
+the last audit record, or to 1 when there is none. A snapshot such a command
+returns carries the reset values.
 
-For each mutating operation:
+A re-open also checks what the snapshot claims:
 
-1. Build intent record(s) in memory.
-2. Append intent to `dirty.overlay.journal`.
-3. Fsync journal according to durability profile.
-4. Apply mutation in memory.
-5. Update `runtime.meta.json` with sequence/generation changes.
-6. Periodically checkpoint `committed.overlay.json` and compact journal.
+1. the `resolve_hash` against the resolved output and the selection it was
+   resolved from: the snapshot's `context_tags` and `choices`, and the
+   resolve result's `defaulted_choices` and `implied_choices`, which the
+   re-open body adds (section 7). An edited resolved value, selection, map or
+   hash is refused with `E_RUNTIME_HASH_MISMATCH`. So is an unmodified
+   snapshot re-opened without a map its resolve result carries;
+2. the compiled model `ccm_ref` names, refused with
+   `E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE`.
 
-Durability profiles:
+Other commands do not repeat these two checks.
 
-1. `strict`: fsync journal on every mutation
-2. `balanced`: fsync every batch or timeout
-3. `relaxed`: fsync on checkpoint or graceful shutdown
+The runtime accepts any other edit that leaves the snapshot well formed. A
+changed overlay value of the right type and within its parameter's limits, or
+an edited audit record, goes through, and reads return the edited value. A
+state member that is missing altogether is treated as empty: a snapshot that
+lost its `committed_overlay` is accepted, and reads return the resolved values.
+The runtime therefore cannot tell you that a stored snapshot was damaged or
+altered in a way that stays well formed. Protect the stored file yourself:
 
-## 5. Startup Recovery
+1. Keep a checksum, such as a SHA-256 digest, stored beside the file, and
+   verify it before every use. A plain checksum catches accidental damage.
+   Against deliberate edits, keep the file where only the integration can write
+   it, or use a keyed MAC.
+2. Keep the previous generation of the file, and fall back to it when the
+   current one fails its check. Falling back loses the changes stored after
+   that generation.
+3. As a last resort, open a new session from the resolve output with no state.
+   This loses every committed change.
 
-Recovery order:
+## 7. Recovery
 
-1. Load and validate `baseline.snapshot.json`.
-2. Load and validate `committed.overlay.json`.
-3. Load `runtime.meta.json` if present.
-4. Replay `dirty.overlay.journal` in record order.
-5. Reconstruct dirty timers and generation counters.
-6. Recompute configuration IDs and verify consistency.
+To resume after a crash or a restart, read the stored snapshot and verify its
+checksum. Then either pass it as the `runtime_snapshot` of the next command, or
+re-open: send it, unchanged, as the `runtime-open` request body, with the
+stored `defaulted_choices` and `implied_choices` maps (section 2) added as
+top-level members. A resolve result with neither map needs nothing extra. A
+re-open that leaves out a map the resolve result carries is refused with
+`E_RUNTIME_HASH_MISMATCH` (exit status `2`), even when the snapshot is
+unmodified.
 
-## 6. Corruption Handling
+A re-open keeps the committed and dirty values, the configuration identity,
+the auto-reset policy and deadlines, and the event, audit and commit id
+sequences. It also applies any auto-reset whose deadline passed while no
+process ran: the reverted write is listed in the response's `applied_resets`
+with cause `timeout`, and its dirty value is gone. A read command handed the
+same snapshot applies no reset. Runtime v2 contract §6.7 says which commands
+apply one.
 
-Failure modes and behavior:
+A re-open can instead start from the original open request and add only some
+of the stored members:
 
-1. Invalid baseline checksum: fail closed, runtime open rejected.
-2. Invalid committed overlay checksum: fail closed, recovery halted.
-3. Dirty journal partial corruption: replay valid prefix, emit deterministic warning.
-4. Invalid metadata checksum: regenerate metadata from overlays and replay state.
+1. `committed_overlay` restores the committed values and the configuration
+   identity.
+2. `dirty_overlay` restores the uncommitted writes as dirty. Each one gets a
+   new auto-reset deadline counted from the re-open, under the
+   `auto_reset_policy` the request carries, or under the shipped default when
+   it carries none. A write whose deadline had already passed comes back dirty
+   with a new deadline instead of being reset.
 
-Diagnostics:
+A re-open that leaves out the other state members restarts the event, audit
+and commit id sequences, so ids the earlier session issued can repeat.
 
-1. `E_RUNTIME_PERSIST_CHECKSUM_MISMATCH`
-2. `E_RUNTIME_PERSIST_RECORD_CORRUPT`
-3. `E_RUNTIME_PERSIST_RECOVERY_ABORTED`
-4. `E_RUNTIME_PERSIST_RECOVERY_PARTIAL`
+## 8. Upgrades
 
-## 7. Migration and Versioning
+A stored snapshot is tied to its `schema_version`. A runtime that speaks a
+different protocol version refuses it with
+`E_RUNTIME_UNSUPPORTED_SCHEMA_VERSION` (exit status `2`), in a command and in a
+re-open alike. The runtime has no migration for stored snapshots.
+`configflux-runtime --version` prints the protocol `schema_version` a runtime
+speaks, so check it before you replace the binary.
 
-1. `format_version` controls on-disk migration path.
-2. Runtime supports explicit one-step migration from `format_version = 1` to `2`.
-3. Unsupported versions fail with deterministic diagnostics and no partial writes.
+`runtime-open` also refuses a snapshot member it does not declare, with
+`E_RUNTIME_CLI_REQUEST_INVALID` (exit status `1`), although other commands
+accept one. A snapshot written by a newer runtime release can therefore fail to
+re-open on an older one even when the `schema_version` matches.
 
-## 8. Bounded Storage Policy
+## 9. C ABI
 
-1. Journal compaction runs when record count or byte threshold is exceeded.
-2. Compaction writes new overlay snapshot, fsyncs, then atomically swaps files.
-3. Retain at most `N` archived journals with deterministic pruning (oldest first).
-4. Optional compression is allowed for archived journals only.
+A [C ABI](runtime-c-abi.md) session keeps its snapshot in the calling
+process's memory and persists nothing.
+`configflux_runtime_session_snapshot_json` exports the current snapshot as a
+JSON string. Export and store it by the rules above after every call that
+changes the session, and keep the two resolve maps section 2 describes next to
+it.
 
-## 9. fsync Boundaries and Atomicity
+A new process restores the session by passing the stored string to
+`configflux_runtime_session_open`, with the stored `defaulted_choices` and
+`implied_choices` maps added as top-level members, as for a re-open through
+the CLI (section 7). Without a map the resolve result carries, the open
+reports `E_RUNTIME_HASH_MISMATCH` in its response and returns no session
+handle. There is no separate restore call. Snapshots move between the C ABI
+and the CLI in both directions, with the same two maps added.
+`configflux_runtime_session_open` refuses a snapshot member it does not declare
+with `InvalidJson` and returns no response.
 
-Atomicity guarantees:
+## 10. Snapshot Size
 
-1. Commit is visible only after journal append and metadata update complete.
-2. Checkpoint publish uses atomic rename for snapshot replacement.
-3. Readers always see last completed checkpoint plus replayed in-memory delta.
+A snapshot grows with the session's history:
+
+1. `event_bus` holds at most `buffer_capacity` events, 512 by default. A new
+   event beyond that drops the oldest one and counts it in `dropped_events`.
+2. `audit_events` keeps every audit record, including one for each write,
+   rollback and commit. `push-audit-events` advances `audit_uploaded_sequence`
+   but removes nothing.
+3. Every CLI request is bounded to 8 MiB (CLI contract §3). A snapshot that
+   outgrows the bound makes every command that carries it fail with
+   `E_RUNTIME_CLI_REQUEST_TOO_LARGE` (exit status `1`).
+
+Watch the stored file's size. After the audit log has been pushed, a re-open
+from the original open request with the stored overlays (section 7) starts a
+new history, with the id restart that section describes.

@@ -2,13 +2,12 @@
 #
 # Export authored CUE scenario chunks to their sibling .json fixtures using the
 # pinned cue binary, or (--check) verify the committed .json still matches a
-# fresh export. Part of the CUE authoring front-end (ADR 0021 phase 6,
-# configflux-et7t; inheritance-resolved emission added under ADR 0027 Track B,
-# configflux-fsql).
+# fresh export. Part of the CUE authoring front-end (ADR 0021 phase 6;
+# inheritance-resolved emission added under ADR 0027 Track B).
 #
-# Coverage (configflux-a3cb): in addition to the scenario corpus this script
-# also drift-checks the worked examples under examples/* (ADR 0027 E-5,
-# configflux-bmgy), which were migrated from TOML+inherits to CUE authoring.
+# Coverage: in addition to the scenario corpus this script
+# also drift-checks the worked examples under examples/* (ADR 0027 E-5),
+# which were migrated from TOML+inherits to CUE authoring.
 # See the "examples/* coverage" block near the bottom for the layout contract
 # and why the example comparison is canonicalized rather than byte-exact.
 #
@@ -237,10 +236,10 @@ while IFS= read -r defs_cue; do
 done < <(find "$SCENARIOS" -path '*/cue/00_definitions.cue' | sort)
 
 # ---------------------------------------------------------------------------
-# examples/* coverage (configflux-a3cb)
+# examples/* coverage
 # ---------------------------------------------------------------------------
 # The worked examples under examples/* were migrated to CUE authoring in E-5
-# (ADR 0027, configflux-bmgy). Each example dir holds hand-authored CUE under
+# (ADR 0027). Each example dir holds hand-authored CUE under
 # cue/ and the committed resolved JSON that the compiler ingests, but the JSON
 # lands in the EXAMPLE ROOT (one level up from cue/), not beside the .cue:
 #
@@ -263,7 +262,7 @@ done < <(find "$SCENARIOS" -path '*/cue/00_definitions.cue' | sort)
 # force-fitted into one. Without the depth limit it would be read as SINGLE and
 # demand a repos/<repo>/config.json that does not and should not exist. Its
 # drift guard is //examples:export_pack_test, which compares BYTE-for-byte
-# against a fresh export_pack.sh run (configflux-dkmm.6).
+# against a fresh export_pack.sh run.
 #
 # Comparison is "canon" (not byte-exact): the committed example JSON was emitted
 # by a different pipeline than raw `cue export` (2-space indent, serde struct

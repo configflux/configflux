@@ -1,0 +1,7 @@
+string actor
+string reason
+configflux_ros2_sdk/PullUpdateWrite[] writes
+bool has_expected_working_configuration_id
+string expected_working_configuration_id
+---
+configflux_ros2_sdk/RuntimeControlResult result

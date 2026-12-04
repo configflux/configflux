@@ -1,4 +1,4 @@
-// 03-motor-controller — definitions chunk (ADR-0027 E-5, configflux-bmgy).
+// 03-motor-controller — definitions chunk (ADR-0027 E-5).
 // CUE authoring front-end; exported to 00_definitions.json. Valueless roots.
 package configflux
 

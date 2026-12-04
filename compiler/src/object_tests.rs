@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Unit tests for the object header's merge and identity rules
-//! (configflux-p0jz.1 / ADR-0058 §D2 + §A1).
+//! (ADR-0058 §D2 + §A1).
 //!
 //! These assert the properties that are hard to see from the outside: which
 //! chunk order the merge commits to, that the hash preimage excludes the hash,

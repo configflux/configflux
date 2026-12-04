@@ -417,8 +417,8 @@ fn resolve_parameter(
     // chunk; we keep validating it resolves to a known definition (cycle and
     // unknown-target detection at link-verify is `detect_definition_cycle`).
     // The matching defence-in-depth check that the parent's *declared* metadata
-    // was actually baked in (fail-closed against the silent safety-default sink,
-    // configflux-ok46) is applied at step E once overrides have been merged.
+    // was actually baked in (fail-closed against the silent safety-default sink)
+    // is applied at step E once overrides have been merged.
     if let Some(parent_id) = &param.inherits {
         if !definitions.contains_key(parent_id) {
             bail!("Parameter inherits from unknown definition: {}", parent_id);
@@ -476,7 +476,7 @@ fn resolve_parameter(
     // definition chain (if any) is the source of truth for which metadata CUE
     // should have baked in (see `resolve_safety_metadata`). The FULL definition
     // -> definition `inherits` chain is passed, not just the immediate parent,
-    // so a transitively-declared field is also caught (configflux-y11i).
+    // so a transitively-declared field is also caught.
     let (safety, lifecycle, access) = resolve_safety_metadata(
         param_path,
         param.inherits.as_deref(),
@@ -504,8 +504,8 @@ fn resolve_parameter(
 /// Resolve the safety/lifecycle/access triple, applying the
 /// QM/Runtime/Technician defaults — but FAILING CLOSED when a parameter that
 /// carries `inherits` drops a metadata field any definition in its inheritance
-/// chain declared (configflux-ok46 for the immediate parent; configflux-y11i
-/// for the transitive case; defence-in-depth for ADR-0027 Decision 8).
+/// chain declared (the immediate parent and
+/// the transitive case alike; defence-in-depth for ADR-0027 Decision 8).
 ///
 /// Post-Track-B, `inherits` gap-fill happens only in CUE whole-pack export,
 /// which copies the parent definition's declared safety/lifecycle/access into
@@ -517,14 +517,14 @@ fn resolve_parameter(
 /// changes no `resolved_output` for any real chunk and keeps the byte-stability
 /// / cross-path equivalence corpora green. It trips only on a HAND-crafted
 /// (non-CUE) chunk inheriting from a `safety: sil2` definition yet omitting
-/// that field — the same silent safety-level downgrade configflux-qofj closed
+/// that field — the same silent safety-level downgrade already closed
 /// for TOML, here closed format-agnostically at the resolve sink. A
 /// standalone/root parameter (no `inherits`) keeps the defaults. Evaluated at
 /// the sink, i.e. AFTER `apply_overrides_recursive` merges override payloads.
 ///
-/// configflux-y11i: definitions may themselves carry `inherits`
+/// Definitions may themselves carry `inherits`
 /// (definition→definition chains are structurally valid — CUE accepts even a
-/// cyclic `a -> b -> a`, see configflux-0zql). The one-level check ok46
+/// cyclic `a -> b -> a`). The one-level check first
 /// installed missed a transitive drop: grandparent def declares `safety=sil3`;
 /// intermediate def `{inherits: grandparent}` omits it; child param
 /// `{inherits: intermediate}` omits it — the intermediate's `safety` is `None`,
@@ -604,10 +604,10 @@ struct ChainDeclared {
 /// Walk the definition→definition `inherits` chain starting at `start_id`,
 /// recording which of safety/lifecycle/access ANY visited definition declares.
 ///
-/// CYCLE SAFETY (configflux-y11i): definition cycles are structurally possible
+/// CYCLE SAFETY: definition cycles are structurally possible
 /// and are NOT pre-screened on the resolve path — `detect_definition_cycle`
 /// lives in `link_verify` and is not guaranteed to have run before `resolve`
-/// (CUE itself accepts `a -> b -> a`; see configflux-0zql). This walk MUST
+/// (CUE itself accepts `a -> b -> a`). This walk MUST
 /// terminate. We use a visited-set and bounded iteration: a node already seen
 /// stops the walk (bounded-stop). This is safe — field-presence accumulation is
 /// monotonic, so revisiting a node can declare nothing new; a dropped declared
@@ -659,7 +659,7 @@ fn collect_chain_declared_metadata(
 ///
 /// `depth` carries the same ceiling the verify-side walks over this chain
 /// enforce — one shared [`ensure_override_depth`], so the two sides cannot
-/// disagree about which models link (configflux-dw9i). It is checked here and
+/// disagree about which models link. It is checked here and
 /// not only at verify: `resolve_scoped` runs against a package read back from
 /// disk, so the chain reaching this function was validated by whichever
 /// compiler wrote the package, not by this process.

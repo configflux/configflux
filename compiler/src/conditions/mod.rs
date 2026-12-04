@@ -12,7 +12,7 @@
 //! Component-dependency activation subsumption (`link_verify`) is decided by
 //! [`condition_implies`], which parses both conditions into the typed
 //! [`ConditionExpr`] AST and delegates to the exhaustive truth-table evaluator
-//! in `selection_eval` (configflux-uiyo). It replaced the earlier
+//! in `selection_eval`. It replaced the earlier
 //! string-scanning matrix engine.
 //!
 //! See ADR-0008 for the decision to retire the previous `evalexpr`
@@ -29,29 +29,29 @@ mod rewrite;
 mod selection_eval;
 
 pub(crate) use ast::{parse_condition_expr, ConditionExpr};
-// configflux-p2sz.4 / ADR-0034 D3: public AST-based condition identifier
+// ADR-0034 D3: public AST-based condition identifier
 // rewrite + enumeration for the model scrubber (`tools/model_scrubber`). These
 // are the ONLY public entry points into the condition AST; the scrubber must
 // parse-substitute-re-serialize (a regex rename is prohibited), and these reuse
 // only the in-crate grammar — no compiler→solver coupling (ADR-0003 §2).
 pub use rewrite::{condition_identifiers, rewrite_condition_identifiers, ConditionIdentifiers};
-// configflux-uiyo: typed exhaustive-implication evaluator over `ConditionExpr`,
+// Typed exhaustive-implication evaluator over `ConditionExpr`,
 // backing `condition_implies_typed` below (the link_verify dependency-
 // subsumption check). Replaced the string-scanning matrix engine.
 pub(crate) use implication::condition_expr_implies;
-// configflux-secb.2 / ADR-0057 §D5: the facet-to-facet comparison expansion.
+// ADR-0057 §D5: the facet-to-facet comparison expansion.
 // `ccm_emitter::parse_condition_model` is its only caller — the two BDD
 // backends cannot see facet domains, so the node is rewritten into the core
 // grammar once, before either of them folds it.
 pub(crate) use facet_compare::{
     expand_facet_comparisons, for_each_condition_operand, ConditionOperand, FacetDomains,
 };
-// configflux-ccs.7: typed-AST selection-constraint evaluator. Replaces the
+// The typed-AST selection-constraint evaluator. Replaces the
 // string-scanning option-validity path in loader_api/shared_ops.rs.
-// configflux-9xxq / ADR-0054 §5.1: `for_each_predicate_symbol` is the
+// ADR-0054 §5.1: `for_each_predicate_symbol` is the
 // symbol-universe walk (both operators), used to land a branch selector's
 // `(facet, value)` symbols without asserting the selector on the BDD root.
-// configflux-vfh5: `is_contradicted` + `FacetWorld` are the same evaluator asked
+// `is_contradicted` + `FacetWorld` are the same evaluator asked
 // the same question by a caller holding wider facts — a core clause restricts a
 // facet to a SET of still-possible values rather than binding it to one.
 // ADR-0054 §5.4 attribution reads a clause through them.
@@ -98,7 +98,7 @@ pub fn eval_condition(condition: &str, tags: &HashMap<String, String>) -> Result
 /// is implied by anything; a missing antecedent (`a == None`) is the
 /// always-true precondition.
 ///
-/// configflux-uiyo: this typed entry replaced the string-scanning matrix
+/// This typed entry replaced the string-scanning matrix
 /// engine (the former `condition_implies` / `eval_implication_by_matrix`
 /// cluster). It parses both sides into the typed [`ConditionExpr`] AST and
 /// delegates to the exhaustive truth-table evaluator
@@ -253,7 +253,7 @@ mod tests {
         // The typed entry parses both sides through the validated grammar, so a
         // malformed condition surfaces a descriptive parse error instead of a
         // silent verdict. `variant == heavy` is no longer malformed — it is a
-        // facet-to-facet comparison (configflux-secb.2 / ADR-0057 §D5) — so the
+        // facet-to-facet comparison (ADR-0057 §D5) — so the
         // fixture is a right-hand side that is neither a literal nor an
         // identifier.
         let err = condition_implies_typed(Some("variant == 3"), Some("variant == 'heavy'"))

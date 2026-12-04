@@ -2,9 +2,76 @@
 
 Status: frozen
 Date: 2026-02-14
-Supersedes: `docs/runtime-cli-contract.md` for v2 operations
+Supersedes: [`docs/runtime-cli-contract.md`](runtime-cli-contract.md) for v2 operations
 
 Revisions:
+
+- 2026-10-15 — A pull is checked against the model's declared constraints
+  (ADR-0074 D1, D2). `pull_updates` checked each write's path, type and
+  limits but not the constraints, so a pull could commit a configuration that
+  `set_parameters_atomically` refuses. It is now the fourth operation section
+  6.12 checks, through the CLI and the C ABI and whichever `source` it names,
+  against the committed configuration it leaves as well as the live one, and
+  a refused pull carries `unsat_core` and returns no `runtime_snapshot`.
+  Sections 6.8 and 6.12 state the rule. The schema version does not move: the
+  field is additive and omitted from every other result.
+- 2026-10-14 — A sync request says whether the backend is connected (ADR-0073
+  D1). The runtime filled a missing `backend_connected` with `true`, so a
+  caller that never said it reached the backend could still advance the upload
+  cursor. `check_for_updates`, `pull_updates` and `push_audit_events` now
+  require the field and refuse a request without it with
+  `E_RUNTIME_CLI_REQUEST_INVALID` and a message naming the field, through the
+  CLI and the C ABI alike. An explicit value keeps its meaning, and only an
+  explicit `true` advances the upload cursor. Sections 6.8 and 6.10 state the
+  rule. The schema version does not move: a request that states the field is
+  read as before.
+- 2026-09-25 — Section 6.12 shows a constraint rejection, and every section 6
+  heading carries an explicit anchor (ADR-0067 D3). Section 6.12 stated how the
+  write operations are checked against the model's declared constraints but
+  showed no payload, so the refusal that names the violated constraint and its
+  core had no example anywhere. It now shows a real `set_parameters_atomically`
+  request and the rejection the runtime returned for it, pinned by the section 6
+  guard like every other example. The runtime CLI contract's command table now
+  links each command to its subsection here, and an anchor a renderer derives
+  from heading text drops the section number's dot and moves when a heading is
+  retitled, so each heading names its own.
+
+- 2026-09-25 — Every request envelope is strict (ADR-0066 D4). Five request
+  and write-entry shapes used to refuse a field they did not declare, and every
+  other request accepted one and ignored it, so a `persistence_root` sent to
+  `runtime_open` succeeded and did nothing. Every request now refuses a
+  top-level field its operation does not declare, and the refusal lists the
+  fields the operation declares without repeating the caller's. Section 4
+  states the rule, its one exception, `runtime_snapshot`, and how each
+  transport reports the refusal.
+
+- 2026-09-25 — A rollback says what it did, and the event names match the
+  runtime (ADR-0066 D3, D7). `rollback_dirty` applies due resets before it
+  selects paths, so a write whose deadline had passed was reverted with cause
+  `timeout` inside the rollback, and the response then read exactly like one
+  for a session with nothing dirty. It now carries `outcome`, `rolled_back` or
+  `nothing_dirty`, and section 6.4 states the three cases its top-level fields
+  tell apart. `mode: subset` naming a path the call had just reset used to fail
+  with `E_RUNTIME_DIRTY_INVALID` and return no snapshot, which dropped the
+  reset from the response. It now succeeds and reports the path in
+  `applied_resets`, and a refusal after a reset returns the snapshot with it
+  (sections 4 and 6.4). Section 6.4's `rollback_event_id` example used an `rb-`
+  form the runtime never emits and now shows the `evt-` form every event id
+  takes, and section 6.9 documents the `cause` a `reset_applied` event carries.
+
+- 2026-09-24 — Resets are reported where they happen, and reads no longer apply
+  them (ADR-0066 D1, D2, D5). Every operation that applies due auto-resets and
+  returns a snapshot now lists each reset it applied in a top-level
+  `applied_resets`, empty when nothing was due; section 4 names the eight
+  envelopes that carry it, and every affected section 6 example shows it.
+  `list_dirty_parameters` and `get_dirty_metadata` used to revert a due write
+  without returning the snapshot they changed, so their answer described a
+  session the caller did not hold. They now apply no reset and report the write
+  as expired, in `expired_paths` and `expired`, while still listing it as dirty
+  (sections 6.2 and 6.3). Section 6.7 now states the shipped default policy,
+  which `runtime_open` echoes, and the lazy-evaluation rule that decides when a
+  reset takes effect. Before this revision the document stated neither, and its
+  policy examples used another timeout.
 
 - 2026-09-12 — The `explain-rejection` operation is documented. The runtime has
   shipped the command since M4, and this document described it nowhere: section 5
@@ -43,6 +110,11 @@ Revisions:
   supplied value is never normalized on ingest, because rewriting a caller's
   digest would make the recorded hash one the caller did not send.
 
+- 2026-09-11 — Section 6.5 renders `manifest_id` as the digest the runtime
+  computes. The example showed a short counter-like id; it now shows the
+  64-character lowercase sha256 the runtime derives, and a sentence under the
+  example states the derivation.
+
 - 2026-09-10 — Sections 2 and 8 brought to the shipped surface. Section 2 stated
   that `schema_version = 2` identifies a v2 envelope and that
   `schema_version = 1` remains valid for v1 commands, and section 8 said a v1
@@ -68,6 +140,11 @@ Revisions:
   envelope version, and the v1 and v2 response envelopes must still share one
   field set — the last derived from the shipped structs, since the v1/v2 split
   exists only in this document and nowhere in the code.
+
+- 2026-09-10 — The examples show the digests the runtime emits, not abbreviated
+  ones. Short hash and configuration-id placeholders in sections 6.1, 6.5, 6.6,
+  6.9 and 6.11 were replaced with full 64-character values, and convention
+  item 5 was rewritten to say that is the only form the runtime accepts.
 
 - 2026-09-07 — Section 6.8 corrected to the preconditions the shipped
   `pull_updates` actually enforces. The section documented one — a stale
@@ -202,6 +279,19 @@ but it is not universal across the shipped envelopes:
 `RuntimeExplainRejectionResult`, the envelope of the `explain-rejection`
 operation section 6.13 documents, omits it.
 
+`applied_resets` is carried by the response of every operation that applies
+due auto-resets and returns a snapshot (ADR-0066 D1): `RuntimeOpenResult`,
+`SetParameterResult`, `SetParametersAtomicallyResult`,
+`SetAutoResetPolicyResult`, `RollbackDirtyResult`,
+`CommitConfigurationResult`, `CheckForUpdatesResult` and `PullUpdatesResult`.
+It lists every dirty write the call reverted because its auto-reset deadline
+had passed, and it is always present: an empty list means the call applied no
+reset. A refused call returns no snapshot, so it applied no reset the caller
+holds and its list is empty. The one exception is a `rollback_dirty` refused
+after its reset pass applied a reset: it returns the snapshot that pass left,
+with the reset listed, so the refusal does not lose it (section 6.4). Section
+6.7 documents the elements and when a reset is applied.
+
 Three names that are *not* envelope fields. `committed_configuration_id` and
 `working_configuration_id` belong to `RuntimeConfigurationIdentity` (reached
 through `get_configuration_identity`), to `OfflineReconciliationBundle` (through
@@ -211,6 +301,16 @@ No field named `event_sequence` exists anywhere in the contracts: an event's
 sequence number is `sequence` on a `RuntimeEvent`, and `from_sequence` /
 `next_sequence` bound the range a `subscribe_events` response returns
 (section 6.9).
+
+Requests are strict (ADR-0066 D4). Every request envelope refuses a
+top-level field its operation does not declare, before the operation runs,
+instead of ignoring it. The runtime CLI reports `E_RUNTIME_CLI_REQUEST_INVALID`
+with exit code `1`, and the C ABI's `configflux_runtime_session_execute_json`
+returns `InvalidJson` with the same code and message in its response. The
+message lists the fields the operation declares and never repeats the caller's
+field name or value. `runtime_snapshot` is the exception: a caller hands it
+back from a previous response, so a field inside it that this runtime does not
+declare is accepted, and a snapshot from a newer runtime still round-trips.
 
 Determinism rules:
 
@@ -277,13 +377,14 @@ Added after the v2 set was frozen:
 
 ## 6. Operation Contracts (v2 Additions)
 
-Shapes below are the shipped ones. Sections 6.1-6.11 and 6.13 carry a fenced JSON
-example of every payload they describe, and `//compiler:runtime_v2_contract_doc_section6_test`
+Shapes below are the shipped ones. Every subsection carries a fenced JSON example
+of the payloads it describes, and `//compiler:runtime_v2_contract_doc_section6_test`
 extracts each one and round-trips it through the struct the runtime actually
 deserializes, so no subsection here can drift from the binary in either
-direction. Section 6.12 has no example of its own because it introduces no
-payload type: it states enforcement semantics over payloads that 6.1 and 6.5
-already pin.
+direction. Section 6.12 introduces no payload type of its own: its example is a
+6.1 request that a declared constraint refuses. Each subsection heading carries
+an explicit anchor, such as `#rollback-dirty`, that the runtime CLI contract's
+command table links, so a link survives a retitled heading.
 
 Conventions used throughout this section:
 
@@ -325,7 +426,7 @@ path verbatim so a rejection can be matched against the request that caused it.
 A caller comparing a rejected path against a dirty path must therefore normalize
 one of the two.
 
-### 6.1 `set_parameters_atomically`
+### 6.1 `set_parameters_atomically` <a id="set-parameters-atomically"></a>
 
 `actor` and `reason` are properties of the batch and live on the request. A
 `writes[]` entry carries only the path and the value.
@@ -384,6 +485,7 @@ Response (`SetParametersAtomicallyResult`), a rejection:
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "applied_resets": [],
   "applied_count": 0,
   "rejected_paths": [
     "component.pump_drive.param.control_mode"
@@ -409,8 +511,9 @@ Response (`SetParametersAtomicallyResult`), a rejection:
 
 On success `status` is `ok`, `applied_count` is the number of writes,
 `rejected_paths` is empty, `dirty_generation_max` is the highest generation the
-batch produced, and `runtime_snapshot` carries the updated session state. A
-constraint rejection additionally carries `unsat_core` (section 6.12).
+batch produced, `runtime_snapshot` carries the updated session state, and
+`applied_resets` lists any auto-reset the call applied before writing (section
+6.7). A constraint rejection additionally carries `unsat_core` (section 6.12).
 
 Semantics:
 
@@ -423,7 +526,7 @@ Semantics:
    is `0`, no snapshot is returned, and `rejected_paths` lists the writes that
    participate in the violation.
 
-### 6.2 `list_dirty_parameters`
+### 6.2 `list_dirty_parameters` <a id="list-dirty-parameters"></a>
 
 The scope selector on this request is `scope_root`, and it is required.
 
@@ -450,6 +553,9 @@ Response (`ListDirtyParametersResult`):
     "thermal_control/component.heat_exchanger.param.setpoint_trim"
   ],
   "dirty_count": 1,
+  "expired_paths": [
+    "thermal_control/component.heat_exchanger.param.setpoint_trim"
+  ],
   "error_count": 0,
   "warning_count": 0,
   "diagnostics": {
@@ -464,7 +570,13 @@ Response (`ListDirtyParametersResult`):
 `dirty_paths` is sorted, deduplicated, and restricted to the requested scope
 root. The response echoes `scope_root` alongside the envelope's `scope`.
 
-### 6.3 `get_dirty_metadata`
+`expired_paths` lists, in the same form, the dirty paths whose auto-reset
+deadline has passed. This read applies no reset (section 6.7), so an expired
+path stays in `dirty_paths` until the next call that applies resets reverts it
+and reports it in `applied_resets`. The example shows a write read after its
+deadline; a write inside its deadline appears in `dirty_paths` alone.
+
+### 6.3 `get_dirty_metadata` <a id="get-dirty-metadata"></a>
 
 This request takes no scope selector: the path identifies the parameter, and the
 runtime resolves its scope root and returns it.
@@ -489,6 +601,7 @@ Response (`GetDirtyMetadataResult`):
   "scope": "all",
   "path": "component.heat_exchanger.param.setpoint_trim",
   "dirty": true,
+  "expired": false,
   "scope_root": "thermal_control",
   "metadata": {
     "actor": "operator-a",
@@ -513,6 +626,14 @@ Response (`GetDirtyMetadataResult`):
 `dirty` is the top-level answer. The override's attributes are nested under
 `metadata` and are absent when the path is not dirty.
 
+`expired` is `true` when the dirty write's auto-reset deadline has passed, and
+`false` otherwise, including when the path is not dirty. Like
+`list_dirty_parameters`, this read applies no reset (section 6.7): an expired
+write stays dirty, with its metadata, until the next call that applies resets
+reverts it. Either deadline counts, the `reset_deadline_unix_ms` shown
+below or a `hard_cap_deadline_unix_ms` when one is scheduled, because the reset
+pass reverts on either.
+
 Nested (`DirtyEntryMetadata`):
 
 ```json
@@ -533,7 +654,7 @@ the short session-lease bound, absent when auto-reset is disabled for the path;
 `hard_cap_deadline_unix_ms` is the long bound, absent when no hard cap is
 scheduled. `reason` is omitted when the write carried none.
 
-### 6.4 `rollback_dirty`
+### 6.4 `rollback_dirty` <a id="rollback-dirty"></a>
 
 Request (`RollbackDirtyRequest`), `runtime_snapshot` elided:
 
@@ -561,11 +682,13 @@ Response (`RollbackDirtyResult`):
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "outcome": "rolled_back",
+  "applied_resets": [],
   "rolled_back_paths": [
     "thermal_control/component.heat_exchanger.param.setpoint_trim"
   ],
   "remaining_dirty_paths": [],
-  "rollback_event_id": "rb-0000000000000042",
+  "rollback_event_id": "evt-0000000000000042",
   "error_count": 0,
   "warning_count": 0,
   "diagnostics": {
@@ -577,10 +700,35 @@ Response (`RollbackDirtyResult`):
 }
 ```
 
-`rollback_event_id` is omitted when the request rolled nothing back. Both path
-lists are scope-qualified even though the request named a bare path.
+A rollback runs the call's reset pass (section 6.7) before it selects paths,
+so its response reports the two apart, and three cases differ in top-level
+fields alone:
 
-### 6.5 `commit_configuration`
+1. Rolled back now: `outcome` is `rolled_back`, `rolled_back_paths` lists
+   every path this call reverted, `rollback_event_id` names the
+   `rollback_applied` event it recorded, and `applied_resets` is empty, as
+   above.
+2. Nothing was dirty: `outcome` is `nothing_dirty`, `rolled_back_paths` and
+   `applied_resets` are both empty, and `rollback_event_id` is omitted.
+3. Expired in this call: `outcome` is `nothing_dirty` and `rolled_back_paths`
+   is empty because the reset pass had already reverted the write, which
+   `applied_resets` lists with cause `timeout`.
+
+`mode: subset` naming a path the reset pass reverted in this call is not an
+error: the path appears in `applied_resets`, not in `rolled_back_paths`, and
+the call returns its snapshot. A path that is not dirty and was not reset in
+the call is refused with `E_RUNTIME_DIRTY_INVALID`. A refusal after the reset
+pass applied a reset still returns the snapshot the pass left, with the reset
+in `applied_resets`, so the caller does not lose it; a refusal with no reset
+applied returns no snapshot. A refused call rolls nothing back, so its
+`outcome` is `nothing_dirty`.
+
+Every path the rollback reverts records a `reset_applied` event with cause
+`rollback` (section 6.9). Both path lists are scope-qualified even though the
+request named a bare path, and `rollback_event_id` takes the `evt-` form of
+every event id.
+
+### 6.5 `commit_configuration` <a id="commit-configuration"></a>
 
 Request (`CommitConfigurationRequest`), `runtime_snapshot` elided:
 
@@ -624,6 +772,7 @@ Response (`CommitConfigurationResult`):
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "applied_resets": [],
   "commit_id": "commit-0000000000000007",
   "base_configuration_id": "70a8b15a84768a8f922387e61866ab183a2c368516c6b457e73295ec6245354a",
   "target_configuration_id": "6acff53c25aff43c1448708d76e2fa712fb2a1b9a9f2c151f95fd2de68b38b0e",
@@ -711,17 +860,17 @@ Nested (`RuntimeDeltaManifest`):
 ```
 
 `manifest_id` is not a counter: the runtime derives it as a sha256 over the
-canonical JSON of the schema version, the journal sequence, both configuration
-ids, the change set, the actor and the reason, so it is a content address over
-the delta this manifest describes rather than the journal sequence `commit_id`
-renders.
+canonical JSON of the schema version, the snapshot's
+`persistence_journal_sequence` counter, both configuration ids, the change set,
+the actor and the reason, so it is a content address over the delta this
+manifest describes rather than the counter value `commit_id` renders.
 
 Semantics:
 
 1. Commit remains full-state semantic at API level.
 2. Persistence and sync artifacts are delta-first and include path-granular change manifests.
 
-### 6.6 `get_configuration_identity`
+### 6.6 `get_configuration_identity` <a id="get-configuration-identity"></a>
 
 Request (`GetConfigurationIdentityRequest`), `runtime_snapshot` elided:
 
@@ -790,7 +939,7 @@ entries were edited never opens. An attestation consumer must therefore treat
 the configuration ids as evidence about parameters, and `resolve_hash` as the
 evidence about everything the resolve delivered.
 
-### 6.7 `set_auto_reset_policy` and `get_auto_reset_policy`
+### 6.7 `set_auto_reset_policy` and `get_auto_reset_policy` <a id="auto-reset-policy"></a>
 
 Both operations carry the policy as a nested `auto_reset_policy` object rather
 than as loose fields on the envelope.
@@ -822,6 +971,7 @@ Response (`SetAutoResetPolicyResult`):
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "applied_resets": [],
   "auto_reset_policy": {
     "enabled": true,
     "default_timeout_ms": 60000,
@@ -916,7 +1066,60 @@ Both fields are optional. An omitted field falls back to the corresponding
 global policy field, so `{ "timeout_ms": 30000 }` shortens one path's timeout
 without changing whether auto-reset is enabled for it.
 
-### 6.8 Sync Operations
+Auto-reset is evaluated lazily (ADR-0037, ADR-0066). A dirty write records its
+deadline in the snapshot when it is made, as an absolute wall-clock time,
+`reset_deadline_unix_ms`. Nothing runs between calls: the CLI exits after each
+request and the C ABI has no timer. A due reset is applied at the start of the
+next call that applies resets, which is any operation section 4 lists as
+carrying `applied_resets`, against that call's clock, and that call reports it
+in its `applied_resets`. The reads
+`list_dirty_parameters` and `get_dirty_metadata` apply no reset: they report a
+write whose deadline has passed as expired while still listing it as dirty
+(sections 6.2 and 6.3). A write whose deadline passed while no such call was
+made therefore stays in effect until the next one reverts it, and a caller that
+needs a reset to take effect at its deadline must make a call at or after it.
+The shipped default policy enables auto-reset with a thirty-second default
+timeout (ADR-0066 D5), so a trial write nobody commits does not outlive its
+author's attention. `runtime_open` accepts an `auto_reset_policy` for an
+integrator who wants another lifecycle, and its response echoes the policy the
+session runs under in a top-level `auto_reset_policy`: the one the request
+supplied, or this default when it supplied none. A refused open echoes the
+policy it was asked to use.
+
+Nested (`AutoResetPolicy`), the shipped default:
+
+```json
+{
+  "enabled": true,
+  "default_timeout_ms": 30000,
+  "per_path_overrides": {},
+  "policy_revision": 0
+}
+```
+
+Nested (`AppliedReset`), one element of `applied_resets`:
+
+```json
+{
+  "scope_root": "thermal_control",
+  "path": "component.heat_exchanger.param.setpoint_trim",
+  "cause": "timeout",
+  "event_id": "evt-000000000000002a",
+  "generation": 1,
+  "deadline_unix_ms": 1700000030000
+}
+```
+
+`scope_root`, `path` and `generation` identify the dirty write that was
+reverted, and `deadline_unix_ms` is the deadline that passed. `event_id` names
+the `reset_applied` event the reset recorded in the returned snapshot's event
+stream (section 6.9). `cause` is that event's `payload.cause`, which takes one
+of two values: `timeout` when a deadline passed, and `rollback` when
+`rollback_dirty` reverted the path on request. `applied_resets` carries only
+`timeout`, because a rollback reports the paths it reverted in
+`rolled_back_paths` (section 6.4).
+
+### 6.8 Sync Operations <a id="sync-operations"></a>
 
 `check_for_updates`, `pull_updates` and `get_sync_status` each return an
 optional `sync_status` object of type `RuntimeSyncStatus`, omitted entirely when
@@ -933,7 +1136,10 @@ Request (`CheckForUpdatesRequest`), `runtime_snapshot` elided:
 }
 ```
 
-`backend_connected` defaults to `true` and is always serialized.
+`backend_connected` is required, here and on `PullUpdatesRequest` and
+`PushAuditEventsRequest`: a request without it is refused with
+`E_RUNTIME_CLI_REQUEST_INVALID` and a message naming the field. `true` is the
+transport owner's own statement that it reached the backend.
 `pending_update_summary` is optional and carries the caller's own description of
 what it believes is waiting upstream.
 
@@ -946,6 +1152,7 @@ Response (`CheckForUpdatesResult`):
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "applied_resets": [],
   "sync_status": {
     "sync_state": "idle",
     "last_successful_sync_unix_ms": 1700000030000,
@@ -987,10 +1194,10 @@ Request (`PullUpdatesRequest`), `runtime_snapshot` elided:
 }
 ```
 
-`actor` is required. `source` is `backend` or `direct_push`, and `full_snapshot`
-separates a bootstrap payload from an incremental one: an incremental update
-must carry both `base_configuration_id` and `target_configuration_id`, or it is
-rejected with `E_RUNTIME_SYNC_FULL_SNAPSHOT_REQUIRED`. `source`, `writes` and
+`actor` and `backend_connected` are required. `source` is `backend` or
+`direct_push`, and `full_snapshot` separates a bootstrap payload from an
+incremental one: an incremental update must carry both `base_configuration_id`
+and `target_configuration_id`, or it is rejected with `E_RUNTIME_SYNC_FULL_SNAPSHOT_REQUIRED`. `source`, `writes` and
 `full_snapshot` all have defaults but are always serialized.
 
 Four fields on this request are sha-256 digests, and the runtime checks their
@@ -1042,6 +1249,16 @@ stops, and a rejected `pull_updates` returns no `runtime_snapshot`: a caller
 that threads the snapshot forward from one call to the next therefore applies
 none of the batch.
 
+A pull that passes these checks is then checked against the model's declared
+constraints, as section 6.12 states for every write, in the live
+configuration and in the committed configuration it leaves. A pull whose
+result breaks one in either is refused with `status = error`,
+`E_SELECTION_CONFLICT` naming the constraint as `constraints/<id>` in
+`entity_path`, and an `unsat_core`. Like every rejected pull it returns no
+`runtime_snapshot`, and it names no
+applied or conflicting path, no configuration id, no `sync_status` and no
+`audit_event_id`: the caller's sync status and audit trail stay as they were.
+
 Response (`PullUpdatesResult`):
 
 ```json
@@ -1051,6 +1268,7 @@ Response (`PullUpdatesResult`):
   "model_hash": "256e19d9c42eb7eace43a05232d78d8c41ea4a2a38e2c5c8a58a347a0bf556a8",
   "resolve_hash": "b76eb0ca2e135c25c251f7ef58efdd45a63272120bb9b3c391f7c261b621679c",
   "scope": "all",
+  "applied_resets": [],
   "applied_paths": [
     "thermal_control/component.heat_exchanger.param.setpoint_trim"
   ],
@@ -1156,7 +1374,7 @@ milliseconds, not a formatted UTC string, and is omitted until a sync has
 succeeded. `pending_update_summary` is optional. `sync_diagnostics` is always
 present, empty when there is nothing to report.
 
-### 6.9 Event Subscription
+### 6.9 Event Subscription <a id="subscribe-events"></a>
 
 Request (`SubscribeEventsRequest`), `runtime_snapshot` elided:
 
@@ -1278,10 +1496,28 @@ kind. The variants are `runtime_opened`, `parameter_changed`,
 `dirty_state_changed`, `reset_applied`, `rollback_applied`, `commit_applied`,
 `sync_state_changed`, `sync_conflict_detected`, `sync_conflict_resolved`,
 `sync_apply_completed` and `override_escalated`, matching the event kinds of the
-same names. One variant is shown here; a consumer must switch on `payload_kind`
-rather than assume the fields above.
+same names. Two variants are shown, this one and `reset_applied` below; a
+consumer must switch on `payload_kind` rather than assume the fields of either.
 
-### 6.10 `push_audit_events`
+Nested (`RuntimeEventPayload`), the `reset_applied` variant:
+
+```json
+{
+  "payload_kind": "reset_applied",
+  "scope_root": "thermal_control",
+  "path": "component.heat_exchanger.param.setpoint_trim",
+  "cause": "rollback",
+  "generation": 4
+}
+```
+
+A `reset_applied` event records one dirty write reverted to its committed or
+baseline value, and `cause` says why. It takes one of two values: `timeout`
+when the write's auto-reset deadline had passed and a call's reset pass
+reverted it (section 6.7), and `rollback` when `rollback_dirty` reverted it on
+request (section 6.4).
+
+### 6.10 `push_audit_events` <a id="push-audit-events"></a>
 
 Request (`PushAuditEventsRequest`), `runtime_snapshot` elided:
 
@@ -1294,6 +1530,11 @@ Request (`PushAuditEventsRequest`), `runtime_snapshot` elided:
 ```
 
 `max_events` caps the batch and defaults to `256`.
+`backend_connected` is required, and a request without it is refused with
+`E_RUNTIME_CLI_REQUEST_INVALID` and a message naming the field. With `true`,
+the push marks the events it returns as uploaded. With `false`,
+`pushed_event_ids` is empty, `pending_count` is the number of pending events,
+and `last_uploaded_sequence` does not move.
 
 Response (`PushAuditEventsResult`):
 
@@ -1329,11 +1570,15 @@ them. The two agree by construction: the ids above end at
 
 Semantics:
 
-1. Audit events are persisted locally before push attempts.
+1. Audit events are recorded in the snapshot's `audit_events` before push
+   attempts, and they outlive the process only if the caller stores the
+   snapshot.
 2. Offline push attempts are non-destructive and deterministic.
-3. Online push advances an idempotent upload cursor (`audit_uploaded_sequence`) only for acknowledged sequence prefix.
+3. Only a push with an explicit `backend_connected: true` advances the
+   idempotent upload cursor (`audit_uploaded_sequence`), and only over the
+   acknowledged sequence prefix.
 
-### 6.11 `export_pending_sync_bundle`
+### 6.11 `export_pending_sync_bundle` <a id="export-pending-sync-bundle"></a>
 
 Request (`ExportPendingSyncBundleRequest`), `runtime_snapshot` elided:
 
@@ -1480,17 +1725,16 @@ Semantics:
 2. Bundle payload is suitable for later manual backend reconciliation.
 3. Direct push and backend sync use the same lineage/audit data model, specified in section 11.
 
-### 6.12 Constraint enforcement on writes
+### 6.12 Constraint enforcement on writes <a id="constraint-enforcement"></a>
 
-This subsection carries no fenced example because it introduces no payload type
-of its own. It states enforcement semantics over payloads already pinned above:
-the write request and its result by 6.1 — including the `unsat_core` object a
-constraint rejection adds to `SetParametersAtomicallyResult` — and the commit by
-6.5.
+This subsection introduces no payload type of its own. It states enforcement
+semantics over the write request and result of 6.1, the commit of 6.5 and the
+pull of 6.8, and its example is a 6.1 request that a declared constraint
+refuses.
 
-`set_parameter`, `set_parameters_atomically` and `commit_configuration`
-enforce the declared constraints of the compiled model. Enforcement is
-identical on the CLI and on the C ABI.
+`set_parameter`, `set_parameters_atomically`, `commit_configuration` and
+`pull_updates` enforce the declared constraints of the compiled model.
+Enforcement is identical on the CLI and on the C ABI.
 
 A write is evaluated against the session's total known assignment: the facet
 selections the session was opened with, updated by every write made during the
@@ -1525,8 +1769,121 @@ Semantics:
    `facet: <name>` on it; the compiler enforces one handle per facet, so two
    parameters can never map to one facet. A write to a parameter without a
    declared binding is never constraint-checked.
+8. A `pull_updates` is checked with its writes as the operation's own,
+   whichever `source` it names: its hashes show that the writes arrived
+   intact, not that the model allows them. Its sync and hash checks (6.8)
+   run first with the validation of item 1, and a failure there reports as
+   itself. A pull writes the committed configuration and clears a dirty
+   value on each path it writes, so a dirty value on a path it does not
+   write still counts. That dirty value also hides the committed value
+   beneath it, which a `rollback_dirty` or an auto-reset makes live again,
+   so when a dirty value remains and the pull writes a facet's handle, the
+   pull is checked a second time against the committed configuration it
+   leaves. A refusal there says that uncommitted values hide the conflict,
+   and its hint is to commit them first or to include their paths in the
+   pull. A pull that carries no writes changes no value and is not checked.
 
-### 6.13 `explain_rejection`
+The example is a real request and response from a session over the model in
+[`examples/07-runtime-lifecycle`](../examples/07-runtime-lifecycle/), resolved
+at scope `all` with `power_rating=high` and `encoder_type=absolute` selected.
+The model declares the constraint `high_power_requires_absolute_encoder`,
+`power_rating != 'high' || encoder_type != 'incremental'`, and `encoder_mode` is
+the declared handle of the `encoder_type` facet, so writing it `incremental`
+selects an option the constraint forbids.
+
+Request (`SetParametersAtomicallyRequest`), `runtime_snapshot` elided:
+
+```json
+{
+  "schema_version": 5,
+  "writes": [
+    {
+      "path": "component.encoder_interface.param.encoder_mode",
+      "value": "incremental"
+    }
+  ],
+  "actor": "field-technician",
+  "reason": "swap to the incremental encoder",
+  "intent": "experimental"
+}
+```
+
+Response (`SetParametersAtomicallyResult`), a constraint rejection:
+
+```json
+{
+  "schema_version": 5,
+  "status": "error",
+  "model_hash": "eedbc0b3567b39d729bdd8c19574f5cbad36788a404b8ca58072ae33fb401047",
+  "resolve_hash": "c63104efa83a8115335f7b828cd807497e4b3af220d89afc90938cdb81bfda1e",
+  "scope": "all",
+  "applied_resets": [],
+  "applied_count": 0,
+  "rejected_paths": [
+    "component.encoder_interface.param.encoder_mode"
+  ],
+  "dirty_generation_max": 0,
+  "unsat_core": {
+    "rejected": {
+      "facet": "encoder_type",
+      "option": "incremental"
+    },
+    "conflicting_constraints": [
+      {
+        "kind": "selection",
+        "facets": [
+          {
+            "facet": "power_rating",
+            "option": "high"
+          }
+        ],
+        "summary": "blocked by your earlier choice: power_rating.high"
+      },
+      {
+        "kind": "model_rule",
+        "facets": [
+          {
+            "facet": "encoder_type",
+            "option": "incremental"
+          },
+          {
+            "facet": "power_rating",
+            "option": "high"
+          }
+        ],
+        "summary": "power_rating != 'high' || encoder_type != 'incremental'",
+        "constraint_id": "high_power_requires_absolute_encoder"
+      }
+    ],
+    "minimal": true,
+    "note": "one minimal explanation; other minimal cores may exist"
+  },
+  "error_count": 1,
+  "warning_count": 0,
+  "diagnostics": {
+    "schema_version": 5,
+    "diagnostics": [
+      {
+        "code": "E_SELECTION_CONFLICT",
+        "severity": "error",
+        "message": "Writing 'component.encoder_interface.param.encoder_mode' selects 'encoder_type=incremental', which violates constraint 'high_power_requires_absolute_encoder': power_rating != 'high' || encoder_type != 'incremental'",
+        "entity_path": "constraints/high_power_requires_absolute_encoder",
+        "hint": "Choose a value for facet 'encoder_type' consistent with the current configuration; to leave a state no single write can leave, use set-parameters-atomically to move the facets together, or rollback-dirty to return to the committed base"
+      }
+    ],
+    "error_count": 1,
+    "warning_count": 0
+  }
+}
+```
+
+`entity_path` names the violated constraint as `constraints/<id>`, and the
+message quotes its condition. `rejected_paths` echoes the write as the request
+named it. `unsat_core` has the shape `explain-rejection` returns (section 6.13):
+here the core is the constraint and the `power_rating` selection it conflicts
+with.
+
+### 6.13 `explain_rejection` <a id="explain-rejection"></a>
 
 `explain-rejection` answers one question: why would setting this parameter to
 this value be refused? It is a read-side query (ADR-0031 D1). It evaluates the
@@ -1764,7 +2121,7 @@ New v2 families are reserved/frozen:
 Runtime v2 contract requires path-granular identity and delta manifests.
 Normative hashing and delta rules are defined in:
 
-`docs/runtime-v2-hash-delta-protocol.md`
+[`docs/runtime-v2-hash-delta-protocol.md`](runtime-v2-hash-delta-protocol.md)
 
 ## 10. Non-Ambiguity Requirements
 
@@ -1772,7 +2129,9 @@ The following behavior is explicitly defined to avoid ambiguous transitions:
 
 1. Single-writer mutation ordering for dirty/commit/rollback transitions.
 2. Timer expiry vs write race resolution by generation number and monotonic sequence.
-3. Reboot recovery applies journal replay before accepting new mutations.
+3. The runtime keeps no journal and persists nothing. State survives a restart
+   only through the `runtime_snapshot` the caller stores and passes back
+   ([runtime CLI contract](runtime-cli-contract.md) §3a).
 4. Sync apply is upstream-authoritative for changed keys only.
 5. Commit always emits explicit base/target configuration identifiers.
 6. Constraint enforcement on a write evaluates the session's total known

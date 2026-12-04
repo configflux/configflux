@@ -2,13 +2,14 @@
 #
 # Official ConfigFlux toolchain image (ADR-0033). ONE image carrying all four
 # release CLIs (compiler, interpreter, runtime, cfx) + the repo-pinned `cue` binary +
-# LICENSE/NOTICE. No shell, no package manager, no interactive userland.
+# LICENSE/NOTICE/LICENSING.md. No shell, no package manager, no interactive
+# userland.
 #
 # Build context: a staging directory assembled by tools/build_image.sh, NOT the
 # repo root. tools/build_image.sh:
 #   * resolves the already-built static-musl payload
 #       dist/configflux-v<VERSION>-x86_64-linux/{compiler,interpreter,runtime,cfx,
-#       LICENSE,NOTICE}
+#       LICENSE,NOTICE,LICENSING.md}
 #     (the exact layout tools/build_release.sh emits — no second compile here,
 #      per ADR-0033 §4), and
 #   * fetches + sha256-verifies the bzl-pinned `cue` (tools/cue_toolchain.bzl,
@@ -58,9 +59,11 @@ COPY --chmod=0755 runtime      /usr/local/bin/runtime
 COPY --chmod=0755 cfx          /usr/local/bin/cfx
 COPY --chmod=0755 cue          /usr/local/bin/cue
 
-# Bundled license + notice (world-readable).
-COPY --chmod=0644 LICENSE  /usr/local/share/configflux/LICENSE
-COPY --chmod=0644 NOTICE   /usr/local/share/configflux/NOTICE
+# Bundled license text (world-readable): LICENSE and NOTICE both send the
+# reader to LICENSING.md, so all three ship.
+COPY --chmod=0644 LICENSE       /usr/local/share/configflux/LICENSE
+COPY --chmod=0644 NOTICE        /usr/local/share/configflux/NOTICE
+COPY --chmod=0644 LICENSING.md  /usr/local/share/configflux/LICENSING.md
 
 # The contract: mount your model at /work and run. All inputs are read from and
 # all outputs written under the bind-mounted /work (ADR-0033 §2).

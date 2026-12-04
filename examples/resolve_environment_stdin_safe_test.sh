@@ -1,6 +1,5 @@
 #!/usr/bin/env bash
-# Stdin-safety regression test for examples/resolve_environment.sh
-# (configflux-f3uf).
+# Stdin-safety regression test for examples/resolve_environment.sh.
 #
 # resolve_environment.sh drives the interpreter verb chain from inside two
 # loops whose input arrives on the script's stdin via `<<<` here-strings: the

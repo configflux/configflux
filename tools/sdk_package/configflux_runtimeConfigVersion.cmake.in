@@ -1,0 +1,43 @@
+# SPDX-License-Identifier: BUSL-1.1
+#
+# Version file for the ConfigFlux runtime SDK package, rendered by
+# tools/stage_sdk_prefix.sh. Compatibility is exact: the static library, its
+# headers and the protocol schema version ship as one matched set, so a
+# find_package() call that names a version accepts only this release, spelled
+# MAJOR.MINOR.PATCH (a fourth component on either side is ignored; a shorter
+# spelling such as MAJOR.MINOR is refused). A call that names no version
+# accepts it too.
+#
+# PACKAGE_VERSION is the release's numeric core, because a CMake version is
+# numeric: a beta X.Y.Z-beta.N is version X.Y.Z here, and an EXACT request for
+# X.Y.Z matches it. The core cannot tell a beta from its final, so the full
+# release is CONFIGFLUX_RUNTIME_RELEASE, set by configflux_runtimeConfig.cmake:
+# CMake discards anything else this file sets.
+
+set(PACKAGE_VERSION "@CONFIGFLUX_RUNTIME_VERSION@")
+
+set(_configflux_runtime_have "${PACKAGE_VERSION}")
+if(_configflux_runtime_have MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
+  set(_configflux_runtime_have "${CMAKE_MATCH_1}")
+endif()
+set(_configflux_runtime_want "${PACKAGE_FIND_VERSION}")
+if(_configflux_runtime_want MATCHES "^([0-9]+\\.[0-9]+\\.[0-9]+)")
+  set(_configflux_runtime_want "${CMAKE_MATCH_1}")
+endif()
+
+if(_configflux_runtime_want STREQUAL _configflux_runtime_have)
+  set(PACKAGE_VERSION_COMPATIBLE TRUE)
+else()
+  set(PACKAGE_VERSION_COMPATIBLE FALSE)
+endif()
+if(PACKAGE_FIND_VERSION STREQUAL PACKAGE_VERSION)
+  set(PACKAGE_VERSION_EXACT TRUE)
+endif()
+unset(_configflux_runtime_have)
+unset(_configflux_runtime_want)
+
+# The archive is built for a 64-bit target; a 32-bit build cannot link it.
+if(NOT "${CMAKE_SIZEOF_VOID_P}" STREQUAL "" AND NOT CMAKE_SIZEOF_VOID_P EQUAL 8)
+  set(PACKAGE_VERSION "${PACKAGE_VERSION} (64bit)")
+  set(PACKAGE_VERSION_UNSUITABLE TRUE)
+endif()

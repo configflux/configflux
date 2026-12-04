@@ -30,9 +30,20 @@ Scope: all first-party C++ code in ConfigFlux (`sdk/cpp`, `sdk/ros2`, and relate
 
 1. Use the ConfigFlux clang wrapper (`tools/clang_wrapper.sh --compiler clang|clang++`) when
    wiring first-party C++ toolchains through scripts.
-2. Optional local clang bundle location is configured via
-   `CONFIGFLUX_CLANG_TOOLCHAIN_DIR` (default: `/tmp/configflux-clang-toolchain`).
-3. Wrapper/runtime library path resolution must stay architecture-aware; do not hardcode
+2. The optional local clang bundle lives in `CONFIGFLUX_CLANG_TOOLCHAIN_DIR` when that is set,
+   else in `$XDG_CACHE_HOME/configflux/clang-toolchain` when `XDG_CACHE_HOME` is an absolute
+   path, else in `$HOME/.cache/configflux/clang-toolchain`. Never point it at a shared
+   directory such as `/tmp`.
+3. The wrapper and `tools/install_clang_toolchain.sh` use a bundle directory only when the
+   current user owns it and neither group nor others can write it, and only through its
+   canonical path, with every symlink resolved. The wrapper ignores any other bundle with a
+   warning and falls back to `PATH` and the system compilers, skipping any `PATH` entry
+   inside that bundle; the installer refuses it.
+4. `--config=clang_cpp` searches only `/usr/local/bin:/usr/bin:/bin` for clang. To build with
+   the bundle, add the three `build:clang_cpp` PATH lines the installer prints to
+   `$HOME/.bazelrc`. Bazel reads that file after the workspace `.bazelrc`, so its search path
+   wins.
+5. Wrapper/runtime library path resolution must stay architecture-aware; do not hardcode
    architecture-specific library directories in multiple scripts.
 
 ## 3. Design and API Expectations

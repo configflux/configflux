@@ -1,0 +1,100 @@
+{
+  "constraints": {
+    "alt_shop_2": {
+      "condition": "!(shop == 'on') || exactly_one_of(credit_card == 'on', invoice == 'on')"
+    },
+    "ctc_1": {
+      "condition": "!(gift == 'on') || (web == 'on' || app == 'on')"
+    },
+    "ctc_2": {
+      "condition": "(!(!(invoice == 'on')) || (web == 'on')) && (!(web == 'on') || (!(invoice == 'on')))"
+    },
+    "mand_payment": {
+      "condition": "!(shop == 'on') || payment == 'on'"
+    },
+    "or_shop_3": {
+      "condition": "!(shop == 'on') || any_of(web == 'on', app == 'on')"
+    },
+    "root_on": {
+      "condition": "shop == 'on'"
+    },
+    "tree_app": {
+      "condition": "!(app == 'on') || shop == 'on'"
+    },
+    "tree_credit_card": {
+      "condition": "!(credit_card == 'on') || shop == 'on'"
+    },
+    "tree_gift": {
+      "condition": "!(gift == 'on') || shop == 'on'"
+    },
+    "tree_invoice": {
+      "condition": "!(invoice == 'on') || shop == 'on'"
+    },
+    "tree_payment": {
+      "condition": "!(payment == 'on') || shop == 'on'"
+    },
+    "tree_web": {
+      "condition": "!(web == 'on') || shop == 'on'"
+    }
+  },
+  "facets": {
+    "app": {
+      "default": "off",
+      "doc": "App",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "credit_card": {
+      "default": "off",
+      "doc": "Credit Card",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "gift": {
+      "default": "off",
+      "doc": "Gift",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "invoice": {
+      "default": "off",
+      "doc": "Invoice",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "payment": {
+      "default": "off",
+      "doc": "Payment",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "shop": {
+      "default": "off",
+      "doc": "Shop",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "web": {
+      "default": "off",
+      "doc": "Web",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "shop",
+  "version": "0.0.0"
+}

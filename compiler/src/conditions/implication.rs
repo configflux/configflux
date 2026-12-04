@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Exhaustive-implication evaluator over the typed [`ConditionExpr`] AST
-//! (configflux-uiyo).
+//! Exhaustive-implication evaluator over the typed [`ConditionExpr`] AST.
 //!
 //! Typed replacement for the legacy string-scanning `eval_implication_by_matrix`
 //! engine (the former `condition_implies` matrix cluster). `link_verify` uses
@@ -42,7 +41,7 @@ pub(crate) fn condition_expr_implies(
     collect_atom_values(antecedent, &mut tag_values);
     collect_atom_values(consequent, &mut tag_values);
 
-    // configflux-secb.2 / ADR-0057 §D5: a facet-to-facet comparison names no
+    // ADR-0057 §D5: a facet-to-facet comparison names no
     // literal, so the walk above learns nothing from it. Left alone, both
     // operands would enumerate a single sentinel value, `a == b` would be a
     // tautology in every row of the table, and this function would accept
@@ -59,7 +58,7 @@ pub(crate) fn condition_expr_implies(
     // pairwise-distinct unnamed values and this construction offers two, so
     // such a condition can still be judged unsatisfiable when it is not, and
     // the engine can still accept an edge it should reject. That general case
-    // is configflux-hd30; do not read the two corrections above as covering
+    // is tracked separately; do not read the two corrections above as covering
     // it.
     let compared = unify_compared_tag_domains(antecedent, consequent, &mut tag_values);
 
@@ -143,7 +142,7 @@ fn eval_total(expr: &ConditionExpr, assignments: &BTreeMap<String, String>) -> b
                 .count()
                 == 1
         }
-        // configflux-secb.2 / ADR-0057 §D5. An operand absent from the total
+        // ADR-0057 §D5. An operand absent from the total
         // assignment makes the comparison false under BOTH operators, matching
         // `eval_total_predicate`'s posture for an unassigned tag. The case does
         // not arise for tags drawn from the expressions themselves, which
@@ -195,7 +194,7 @@ fn collect_atom_values(expr: &ConditionExpr, tag_values: &mut BTreeMap<String, B
 /// sets only grow and are bounded by the literals in the two expressions, so
 /// the loop terminates.
 ///
-/// configflux-secb.2 / ADR-0057 §D5.
+/// ADR-0057 §D5.
 fn unify_compared_tag_domains(
     antecedent: &ConditionExpr,
     consequent: &ConditionExpr,
@@ -299,7 +298,7 @@ fn for_each_predicate<F: FnMut(&ConditionPredicate)>(expr: &ConditionExpr, sink:
             }
         }
         // Names no literal, so it widens no tag domain here. Its operands are
-        // handled by `unify_compared_tag_domains` (configflux-secb.2).
+        // handled by `unify_compared_tag_domains`.
         ConditionExpr::FacetCompare { .. } => {}
     }
 }

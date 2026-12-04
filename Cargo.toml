@@ -1,15 +1,15 @@
 [workspace]
 members = [
-    # Presentation-only one-shot CLI over the resolution pipeline (ADR-0042,
-    # configflux-2awb.2). It has NO direct `//solver` edge; it obtains
+    # Presentation-only one-shot CLI over the resolution pipeline (ADR-0042).
+    # It has NO direct `//solver` edge; it obtains
     # solver-authoritative decision content through the shared `session_compose`
-    # crate (wired in the CFX-2 / CFX-3 follow-ups, configflux-2awb.3/.4), never
+    # crate (wired in the CFX-2 / CFX-3 follow-ups), never
     # by importing `solver` directly.
     "cfx",
     "compiler",
     "interpreter",
     # Shared solver-composition crate (ADR-0003 §2 amendment / ADR-0042 §2
-    # amendment, configflux-szwp / configflux-kkhc). Extracted verbatim from the
+    # amendment). Extracted verbatim from the
     # interpreter's former `solver_session` module so the interpreter and `cfx`
     # share one implementation and produce byte-identical `options` / `select` /
     # `resolve` / `explain` envelopes. It is the sole composition seam depending
@@ -18,7 +18,7 @@ members = [
     "runtime",
     "solver",
     # In-tree fork of cudd-sys (MIT) per ADR-0004 §3 second-pass
-    # amendment (configflux-7hn2 / configflux-d1cc). The fork strips
+    # amendment. The fork strips
     # the upstream `build.rs`; CUDD itself is vendored at
     # `third_party/cudd/` and built by the Bazel cc_library at
     # `//third_party/cudd:cudd`. Workspace-member status is required so
@@ -40,6 +40,6 @@ resolver = "2"
 # the ADR-0029 Apache-2.0 relicense; the former solver-only carve-out
 # under ADR-0007 stays dissolved).
 [workspace.package]
-version = "0.4.0"
+version = "0.5.0-beta.1"
 edition = "2021"
 license = "BUSL-1.1"

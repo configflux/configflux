@@ -3,7 +3,7 @@
 use crate::coded_error::{coded, coded_bail, coded_bail_hint, coded_with_hint};
 use crate::conditions;
 use crate::interface_summary::{InterfaceSummary, MergedSummary};
-// configflux-py7w: the diagnostic code a rule reports travels ON the refusal,
+// The diagnostic code a rule reports travels ON the refusal,
 // so every rule below that HAS a code names it here rather than leaving the
 // product mapper to guess it from the message text.
 use crate::product_api::{
@@ -54,8 +54,8 @@ impl Scope {
 /// below. Cycles are rejected by the Visiting/Done coloring, but a deeply
 /// nested ACYCLIC chain still recurses once per hop — without a ceiling, a
 /// crafted config with tens of thousands of chained nodes overflows the stack
-/// and ABORTS the process instead of failing closed with a diagnostic
-/// (configflux-xowl.5). Real models sit well under depth 100; 1_000 gives an
+/// and ABORTS the process instead of failing closed with a diagnostic.
+/// Real models sit well under depth 100; 1_000 gives an
 /// order of magnitude of headroom while keeping worst-case recursion inside
 /// even a 2 MiB test-thread stack in unoptimized builds (frames are largest at
 /// opt-level 0, so the ceiling must be sized for debug, not release).
@@ -65,12 +65,11 @@ impl Scope {
 /// is no 8 MiB bound on a compiler chunk, and no bound of any other size either:
 /// `Compiler::add_chunk_auto` takes a `&str` and never measures it. The 8 MiB
 /// figure is `REQUEST_SIZE_LIMIT_BYTES`, the runtime and interpreter CLI stdin
-/// request cap — a different path, a different input, no relation to this guard
-/// (configflux-jz33).
+/// request cap — a different path, a different input, no relation to this guard.
 ///
 /// What DOES bound authored nesting is the two parsers' own recursion limits:
 /// `serde_json` refuses past 128 levels and `toml` past 80, both far below any
-/// depth that could exhaust a stack. Measured on configflux-jz33: the deepest
+/// depth that could exhaust a stack. Measured: the deepest
 /// override chain that parses at all is 62 levels via JSON, 39 via a TOML inline
 /// table and 78 via TOML dotted headers. Every one of those is an order of
 /// magnitude below 1_000, so for NESTED authored shapes this ceiling is never
@@ -78,17 +77,17 @@ impl Scope {
 /// thing holding the line today. The two cargo features that would remove those
 /// limits (`serde_json`'s `unbounded_depth`, `toml`'s `unbounded`) are pinned off
 /// by `//validation:parser_depth_limit_pin_test`, which is what makes the inherited
-/// property ours (configflux-jz33).
+/// property ours.
 ///
 /// The ceiling still does real work on the definition `inherits` chain, which no
 /// parser limit touches: a chain of definitions is a FLAT map of string pointers
 /// (`"d0": {...}, "d1": {"inherits": "d0"}, ...`) whose nesting depth is 3
-/// however long the chain gets. configflux-l4e7 measured ~30_000 such
+/// however long the chain gets. Measurement found ~30_000 such
 /// definitions aborting the process through `inspect parameter`, so the inspect
 /// path's own walk, `product_api::apply_definition_to_parameter`, carries this
 /// ceiling too.
 ///
-/// configflux-dw9i widened the ceiling from those two string-pointer DFSes to
+/// The ceiling was later widened from those two string-pointer DFSes to
 /// the authored `overrides` chain, which recurses through the same shape:
 /// `ConditionalBlock::payload` is a `Box<Parameter>` carrying its own
 /// `overrides`. `pub(crate)` because `resolver::apply_overrides_recursive`
@@ -96,7 +95,7 @@ impl Scope {
 /// one ceiling per shape, or the two sides disagree about which models link.
 ///
 /// Six further walks over that same `overrides` chain are deliberately left
-/// unguarded (configflux-l4e7): `compiler_core::reject_inherits_in_parameter`,
+/// unguarded: `compiler_core::reject_inherits_in_parameter`,
 /// `interface_summary::collect_parameter_links`,
 /// `loader_api/shared_ops::register_parameter_conditions`,
 /// `product_api::collect_override_conditions`,
@@ -109,12 +108,12 @@ impl Scope {
 pub(crate) const MAX_CHAIN_DEPTH: usize = 1_000;
 
 /// The one refusal every walk over an authored `overrides` chain raises, so the
-/// three sites cannot drift apart (configflux-dw9i).
+/// three sites cannot drift apart.
 ///
 /// The refusal carries NO diagnostic code, which is how it reports the same
 /// `E_COMPILE_INPUT_INVALID` the two sibling ceilings above do: a refusal with
-/// no code of its own lands on the product mappers' generic bucket
-/// (configflux-py7w). One shared constructor rather than three hand-written
+/// no code of its own lands on the product mappers' generic bucket.
+/// One shared constructor rather than three hand-written
 /// copies, so the three ceilings cannot drift apart in wording.
 ///
 /// `at` names the entity the chain hangs off — a definition or parameter id, or
@@ -131,12 +130,12 @@ pub(crate) fn ensure_override_depth(depth: usize, at: &str) -> Result<()> {
 }
 
 // Inheritance-cycle detection is RETAINED in Rust (ADR-0027 Decision 6
-// carve-out, configflux-73fr). ConfigFlux carries `inherits` as a string
+// carve-out). ConfigFlux carries `inherits` as a string
 // pointer resolved later, so a cyclic chain (`a -> b -> a`) is not necessarily
 // a CUE structural cycle. The carve-out's deletion condition is now resolved to
 // OUTCOME B and the guard is PERMANENT: the missing evidence was supplied by the
 // fixture in `compiler/cue/validate_fixtures.sh` (the "cyclic inherits a->b->a is
-// structurally valid" case, configflux-0zql), which measured with the pinned cue
+// structurally valid" case), which measured with the pinned cue
 // that `cue vet -d '#Config'` ACCEPTS the cycle (exit 0) and the whole-pack
 // `#ResolvePack` resolution path ALSO accepts it (exit 0) — CUE does NOT reject
 // an inheritance cycle, because `#ResolveParam` dereferences `inherits` by a
@@ -322,7 +321,7 @@ pub(crate) fn validate_component_dependencies_scoped(
 /// re-stated here. ADR-0027 Decision 4 deleted the general Rust mirror on the
 /// principle that CUE owns authored shape; ADR-0063 narrows that decision for
 /// exactly those four, because on the JSON-direct path the alternative to
-/// duplicating one rule is having no rule at all, and what configflux-mrm6
+/// duplicating one rule is having no rule at all, and what the injection audit
 /// MEASURED there was a silently wrong artifact rather than a poor message.
 ///
 /// A HAND-WRITTEN character walk, not a regex: this crate takes no regex
@@ -381,7 +380,7 @@ pub(crate) fn is_snake_id(id: &str) -> bool {
 /// scans to the next matching quote byte and stops), so there is nothing to
 /// escape into and the rule has to be at ingest; and a blacklist has to
 /// anticipate every character the grammar gives meaning to now and later.
-/// configflux-mrm6 case 3 is what a blacklist that guessed wrong looks like —
+/// Grammar-injection case 3 is what a blacklist that guessed wrong looks like —
 /// a value holding BOTH quote characters, the exact class the emitter's old
 /// hint text claimed was refused, which was not refused.
 pub(crate) fn is_symbol_token(value: &str) -> bool {
@@ -398,7 +397,7 @@ pub(crate) fn is_symbol_token(value: &str) -> bool {
 /// its chunk walk builds — so a package refused at load and a model refused at
 /// ingest say the same thing about the same symbol, rather than two spellings
 /// of the rule drifting apart the way `verify_ir_dir` once drifted from the
-/// compile path (configflux-2yiq).
+/// compile path.
 ///
 /// D1 before D2 because the value message interpolates the id, and an id that
 /// cannot be written into a clause has to be refused before it is quoted back
@@ -547,7 +546,7 @@ pub(crate) fn validate_facets(
         // `check_facet_symbols` so the loader's consumption-side pass
         // (Amendment 1) refuses the same symbol with the same words rather than
         // acquiring a second spelling of the rule to keep in step by hand —
-        // which is the parity configflux-2yiq is the record of losing.
+        // which is the parity the non-finite-float rule is the record of losing.
         //
         // A binding arrives here as the closed facet it IS (ADR-0057 §D3),
         // because all three callers hand this function the effective map, so
@@ -564,7 +563,7 @@ pub(crate) fn validate_facets(
         }
         if let Some(default) = &facet.default {
             if !facet.values.iter().any(|v| v == default) {
-                // configflux-xcrb. A default IS a facet value, read off the
+                // A default IS a facet value, read off the
                 // declaration rather than off a condition, so this is the
                 // closed-domain fault the code's registry line already
                 // promises — it simply carried no code and reached the caller
@@ -847,7 +846,7 @@ fn override_sets_value_or_facet(
 ///      would fail OPEN on the surface whose whole job is to say "no". So it is
 ///      a hard ingest ERROR (ADR-0054 §1).
 ///   2. **Every facet it names is DECLARED** (ADR-0047), not merely mentioned
-///      by some selector condition (configflux-6j91). A constraint asserts over
+///      by some selector condition. A constraint asserts over
 ///      a domain; it does not create one, and a condition-inferred domain is an
 ///      artifact of what conditions happened to mention rather than something
 ///      the author wrote down. The rule is not stylistic — it is what keeps the
@@ -876,7 +875,7 @@ fn override_sets_value_or_facet(
 ///
 /// Takes no components or definitions on purpose: the legal name set is exactly
 /// `facets.keys()`, and a function that cannot see the model's conditions cannot
-/// regress into unioning them back in (configflux-6j91).
+/// regress into unioning them back in.
 pub(crate) fn validate_constraints(
     constraints: &HashMap<String, Constraint>,
     facets: &HashMap<String, Facet>,
@@ -934,7 +933,7 @@ pub(crate) fn validate_constraints_scoped(
                         ));
                     }
                 }
-                // configflux-secb.2 / ADR-0057 §D5: BOTH sides of a
+                // ADR-0057 §D5: BOTH sides of a
                 // facet-to-facet comparison must be declared. There is no
                 // value to domain-check — the comparison names none — but the
                 // names themselves are subject to the same §5.2 rule, and the
@@ -978,7 +977,7 @@ pub(crate) fn validate_constraints_scoped(
             // "declare it" is the only fix that keeps the policy.
             //
             // E_FACET_VALUE_UNDECLARED is shared with the closed-domain rule
-            // below — the same code, one authoring step earlier (configflux-6j91)
+            // below — the same code, one authoring step earlier
             // — so this rule carries its own remedy: the message already states
             // the fix verbatim, and the code's default remedy talks about a
             // value's domain rather than the missing declaration.
@@ -1005,7 +1004,7 @@ pub(crate) fn validate_constraints_scoped(
                     facet.values.join(", ")
                 );
             }
-            // configflux-secb.2 / ADR-0057 §D5. This refusal carries NO code,
+            // ADR-0057 §D5. This refusal carries NO code,
             // which is how it reports E_COMPILE_INPUT_INVALID — the code this
             // rule is specified to carry, since an unquoted right-hand side is
             // not a facet-value problem. The remedy names both readings, because
@@ -1031,7 +1030,7 @@ enum ConstraintViolation {
     UndeclaredFacet(String),
     UndeclaredValue(String, String),
     /// The right-hand side of a facet-to-facet comparison names nothing
-    /// declared (configflux-secb.2 / ADR-0057 §D5).
+    /// declared (ADR-0057 §D5).
     UndeclaredComparand(String),
 }
 
@@ -1042,8 +1041,8 @@ enum ConstraintViolation {
 /// chunks; this one walks the merged repository) so the closed-domain check
 /// sees exactly the conditions the selection model will.
 ///
-/// The harvest is deliberately **flat** — no kind tag (configflux-9xxq /
-/// ADR-0054 §5.1) — because the producer it mirrors is flat too:
+/// The harvest is deliberately **flat** — no kind tag
+/// (ADR-0054 §5.1) — because the producer it mirrors is flat too:
 /// `collect_ccm_clauses` gathers definition-override, component-activation and
 /// component-parameter-override conditions into ONE `Vec<String>`, then lowers
 /// every survivor identically via `synthesize_selector_symbols`. Naming a value
@@ -1079,8 +1078,8 @@ fn collect_model_conditions(
 /// Recursively collect the `condition` strings from a parameter's override
 /// chain, in override order then nested-override order.
 ///
-/// `depth` counts hops down the chain and is bounded by [`MAX_CHAIN_DEPTH`]
-/// (configflux-dw9i). `owner` is the definition or parameter id the chain hangs
+/// `depth` counts hops down the chain and is bounded by [`MAX_CHAIN_DEPTH`].
+/// `owner` is the definition or parameter id the chain hangs
 /// off, not a per-level path: naming the entity is what the two sibling
 /// ceilings do, and building a path string per level would make an already
 /// deep walk allocate quadratically on the way to its own refusal.
@@ -1101,7 +1100,7 @@ fn collect_parameter_conditions(
 // DFS over the definition `inherits` string-pointer graph. Permanent per the
 // ADR-0027 Decision 6 carve-out (OUTCOME B): CUE does not reject an inheritance
 // cycle — see the "cyclic inherits a->b->a" fixture in
-// compiler/cue/validate_fixtures.sh (configflux-0zql) and the header comment on
+// compiler/cue/validate_fixtures.sh and the header comment on
 // `validate_definition_inheritance` above. This function is the deterministic
 // rejection; `a -> b -> a` bails with "Definition inheritance cycle detected".
 fn detect_definition_cycle(
@@ -1262,7 +1261,7 @@ pub(crate) fn validate_catalogues(catalogues: &HashMap<String, Catalogue>) -> Re
                         field.r#type.as_str()
                     );
                 }
-                // configflux-2yiq. Checked AFTER the type rule, so a float in a
+                // Checked AFTER the type rule, so a float in a
                 // non-float column is still reported as the type mistake it is;
                 // only a value the column genuinely accepts can reach here.
                 if is_non_finite(value) {
@@ -1317,7 +1316,7 @@ const NON_FINITE_REMEDY: &str = ": NaN and the infinities have no JSON \
      would record `null` and three different authored models would become one. \
      Author a finite number, or express the absent case some other way";
 
-/// Is this an authored float that is not a finite number (configflux-2yiq)?
+/// Is this an authored float that is not a finite number?
 ///
 /// TOML 1.0 admits `nan`, `+nan`, `-nan`, `inf`, `+inf` and `-inf` as float
 /// literals and [`Value::Float`] accepts every one of them. Every hash preimage
@@ -1338,7 +1337,7 @@ fn is_non_finite(value: &Value) -> bool {
 }
 
 /// Reject a non-finite float authored anywhere in the model's PARAMETERS
-/// (configflux-2yiq) — the twin of the catalogue-entry rule in
+/// — the twin of the catalogue-entry rule in
 /// [`validate_catalogues`]. See [`is_non_finite`] for why.
 ///
 /// Ids are walked ascending (definitions, then components, then each
@@ -1382,7 +1381,7 @@ pub(crate) fn validate_parameter_values(
 /// One parameter's floats: its own value, its limits, then its override chain
 /// in override order then nested-override order — the same walk
 /// [`collect_parameter_conditions`] makes over the same structure — including
-/// its [`MAX_CHAIN_DEPTH`] ceiling (configflux-dw9i).
+/// its [`MAX_CHAIN_DEPTH`] ceiling.
 fn validate_parameter_floats(parameter: &Parameter, path: &str, depth: usize) -> Result<()> {
     ensure_override_depth(depth, path)?;
     if let Some(value) = &parameter.value {
@@ -1408,7 +1407,7 @@ fn validate_parameter_floats(parameter: &Parameter, path: &str, depth: usize) ->
 
 /// The parameter-side diagnostic. Carries NO diagnostic code, which is how it
 /// lands on the general invalid-input code the rest of the authored-value rules
-/// report. Before configflux-py7w the code was recovered from this text, so the
+/// report. The code was once recovered from this text, so the
 /// authored `<path>` it interpolates could name another rule's phrase and take
 /// that rule's code — four chunks with one fault, four codes.
 fn reject_non_finite(value: &Value, path: &str, field: &str) -> Result<()> {
@@ -1496,7 +1495,7 @@ fn validate_unique_exports(merged: &MergedSummary) -> Result<()> {
     // duplicate-facet arm the ingest mapper has, and ingest's own merge (or
     // `link::check_duplicate_ids`) claims the fault before this backstop can see
     // it. Preserved rather than changed, since changing it would move a code on
-    // a path nothing is known to reach; configflux-rfkn decides it.
+    // a path nothing is known to reach; whether to move it is decided separately.
     check_unique(
         &merged.exports.facets,
         "Facet",
@@ -1537,7 +1536,7 @@ fn validate_unique_exports(merged: &MergedSummary) -> Result<()> {
 
 /// Which duplicate wording a namespace uses, and what code its duplicate
 /// carries. The wordings are NOT interchangeable — they are what an author
-/// reads, and both are pinned by tests — but since configflux-py7w neither one
+/// reads, and both are pinned by tests — but neither one
 /// selects the code: the namespace states that here instead.
 #[derive(Copy, Clone)]
 enum Phrasing {
@@ -2098,7 +2097,7 @@ mod constraint_tests {
 
     #[test]
     fn constraint_over_an_undeclared_facet_is_rejected() {
-        // configflux-6j91. Undeclared is undeclared: this function cannot see
+        // Undeclared is undeclared: this function cannot see
         // the model's conditions, so a facet some selector mentions and a facet
         // nothing mentions are the same input here and take the same diagnostic
         // — which is the point of dropping the union. The two shapes are told

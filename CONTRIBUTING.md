@@ -42,8 +42,8 @@ what it is in the issue. The reasoning travels even when the patch cannot.
   which page and what you expected to find instead.
 
 The [issue tracker](https://github.com/configflux/configflux/issues) is the
-place for all of it. There are templates for bug reports, feature requests, and
-questions.
+place for all of it. There are templates for bug reports, feature requests,
+questions, and feedback on beta builds.
 
 ### What makes a good bug report
 

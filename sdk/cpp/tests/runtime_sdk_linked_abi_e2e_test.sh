@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# The C++ SDK against the REAL runtime (ADR-0061 D3, configflux-x5gb.8).
+# The C++ SDK against the REAL runtime (ADR-0061 D3).
 #
 # sdk/cpp/README.md's "Integration Example" — a RuntimeSession over
 # MakeLinkedRuntimeCAbiApi(), opened on a real resolved snapshot, then read and
@@ -7,17 +7,17 @@
 # open, and every happy-path SDK test runs against a test double. This closes
 # that gap end to end:
 #
-#   compiler compile            -> CMP package + sibling .ccm
-#   interpreter open            -> ModelHandle (carries ccm_ref)
-#   interpreter init-state      -> SelectionState (encoder_type pinned)
-#   interpreter select (x2)     -> motor_class=brushed_dc, power_rating=high
-#   interpreter resolve         -> the resolved snapshot the SDK will open
+#   make_open_request.sh        -> compile, interpreter open / init-state /
+#                                  select x2 / resolve, and the runtime-open
+#                                  request for that snapshot (the one copy of
+#                                  this pipeline; the colcon link proof in
+#                                  sdk/ros2 runs the same script, ADR-0065 D7)
 #   runtime_session_e2e_driver  -> the linked C ABI, in-process, no subprocess:
 #                                  open -> get -> set -> get -> immutable set
 #                                  -> snapshot export
 #
-# Only the driver crosses the C ABI; the product binaries above are real
-# subprocesses. The driver takes no decisions and asserts nothing — every
+# Only the driver crosses the C ABI; the product binaries the script drives are
+# real subprocesses. The driver takes no decisions and asserts nothing — every
 # assertion lives in assert_roundtrip below.
 set -euo pipefail
 
@@ -45,12 +45,14 @@ require_var INTERPRETER_RLOCATION
 require_var DRIVER_RLOCATION
 require_var DEFS_RLOCATION
 require_var COMPONENTS_RLOCATION
+require_var MAKE_OPEN_REQUEST_RLOCATION
 
 COMPILER="${RUNFILES_ROOT}/${COMPILER_RLOCATION}"
 INTERPRETER="${RUNFILES_ROOT}/${INTERPRETER_RLOCATION}"
 DRIVER="${RUNFILES_ROOT}/${DRIVER_RLOCATION}"
 DEFS="${RUNFILES_ROOT}/${DEFS_RLOCATION}"
 COMPONENTS="${RUNFILES_ROOT}/${COMPONENTS_RLOCATION}"
+MAKE_OPEN_REQUEST="${RUNFILES_ROOT}/${MAKE_OPEN_REQUEST_RLOCATION}"
 
 for bin in "${COMPILER}" "${INTERPRETER}" "${DRIVER}"; do
   if [[ ! -x "${bin}" ]]; then
@@ -58,17 +60,25 @@ for bin in "${COMPILER}" "${INTERPRETER}" "${DRIVER}"; do
     exit 2
   fi
 done
-for f in "${DEFS}" "${COMPONENTS}"; do
+for f in "${DEFS}" "${COMPONENTS}" "${MAKE_OPEN_REQUEST}"; do
   if [[ ! -f "${f}" ]]; then
     echo "ERROR: data file not found at ${f}" >&2
     exit 2
   fi
 done
+# The script reads the two example sources from one directory, which is where
+# the runfiles tree places both data files.
+EXAMPLE_DIR="$(dirname "${DEFS}")"
+if [[ "$(dirname "${COMPONENTS}")" != "${EXAMPLE_DIR}" ]]; then
+  echo "ERROR: ${DEFS} and ${COMPONENTS} are not in one example directory" >&2
+  exit 2
+fi
 
 OUT="${TEST_TMPDIR:-$(mktemp -d)}/out"
 rm -rf "${OUT}"
 mkdir -p "${OUT}"
 
+# The scope make_open_request.sh resolves.
 SCOPE="all"
 # lifecycle=runtime, type float — the one runtime-writable parameter in this model.
 PARAM_PATH="component.motion_controller.param.pid_gain_trim"
@@ -81,113 +91,14 @@ fail() {
   exit 1
 }
 
-jget() {
-  python3 -c 'import json,sys
-d=json.load(open(sys.argv[1]))
-print(eval(sys.argv[2]))' "$1" "$2"
-}
-
-assert_status_ok() {
-  local file="$1" label="$2" status
-  status="$(jget "${file}" 'd["status"]')"
-  if [[ "${status}" != "ok" ]]; then
-    echo "--- ${label} response ---" >&2
-    cat "${file}" >&2 || true
-    fail "${label}: expected status ok, got '${status}'"
-  fi
-}
-
 step() { printf '\n=== %s ===\n' "$1"; }
 
 # ---------------------------------------------------------------------------
-# 1) compile  (CMP package + sibling .ccm the runtime open requires)
+# 1-6) the runtime-open request, from the product binaries
 # ---------------------------------------------------------------------------
-step "compile"
-"${COMPILER}" compile \
-  --source "${DEFS}" \
-  --source "${COMPONENTS}" \
-  --out "${OUT}" \
-  > "${OUT}/compile.result.json"
-assert_status_ok "${OUT}/compile.result.json" "compile"
-[[ -f "${OUT}/ccm/ccm.symbols.json" ]] || fail "compile: sibling .ccm not emitted"
-
-# ---------------------------------------------------------------------------
-# 2) interpreter open
-# ---------------------------------------------------------------------------
-step "open"
-python3 -c 'import json,sys
-json.dump({"schema_version":5,"cmp_manifest_ref":sys.argv[1]},open(sys.argv[2],"w"))' \
-  "${OUT}/cmp.manifest.json" "${OUT}/open.req.json"
-"${INTERPRETER}" open \
-  --request-file "${OUT}/open.req.json" \
-  --response-file "${OUT}/open.res.json"
-assert_status_ok "${OUT}/open.res.json" "open"
-
-# ---------------------------------------------------------------------------
-# 3) init-selection-state  (encoder_type pinned as a context tag)
-# ---------------------------------------------------------------------------
-step "init-selection-state"
-python3 -c 'import json,sys
-o=json.load(open(sys.argv[1]))
-json.dump({"schema_version":5,"model_handle":o["model_handle"],"scope":sys.argv[3],
-          "context_tags":{"encoder_type":"absolute"}},open(sys.argv[2],"w"))' \
-  "${OUT}/open.res.json" "${OUT}/init.req.json" "${SCOPE}"
-"${INTERPRETER}" init-selection-state \
-  --request-file "${OUT}/init.req.json" \
-  --response-file "${OUT}/init.res.json"
-assert_status_ok "${OUT}/init.res.json" "init-selection-state"
-
-# ---------------------------------------------------------------------------
-# 4) select x2  (motor_class=brushed_dc, then power_rating=high)
-# ---------------------------------------------------------------------------
-select_facet() {
-  local prev="$1" out="$2" facet="$3" option="$4"
-  python3 -c 'import json,sys
-o=json.load(open(sys.argv[1])); s=json.load(open(sys.argv[2]))
-json.dump({"schema_version":5,"model_handle":o["model_handle"],"scope":sys.argv[4],
-          "selection_state":s["selection_state"],
-          "selection_delta":{"facet":sys.argv[5],"option":sys.argv[6]}},
-          open(sys.argv[3],"w"))' \
-    "${OUT}/open.res.json" "${prev}" "${out}.req.json" "${SCOPE}" "${facet}" "${option}"
-  "${INTERPRETER}" select \
-    --request-file "${out}.req.json" \
-    --response-file "${out}.res.json"
-  assert_status_ok "${out}.res.json" "select ${facet}=${option}"
-}
-
-step "select motor_class=brushed_dc"
-select_facet "${OUT}/init.res.json" "${OUT}/sel1" "motor_class" "brushed_dc"
-step "select power_rating=high"
-select_facet "${OUT}/sel1.res.json" "${OUT}/sel2" "power_rating" "high"
-
-# ---------------------------------------------------------------------------
-# 5) resolve  (the snapshot the SDK opens)
-# ---------------------------------------------------------------------------
-step "resolve"
-python3 -c 'import json,sys
-o=json.load(open(sys.argv[1])); s=json.load(open(sys.argv[2]))
-json.dump({"schema_version":5,"model_handle":o["model_handle"],"scope":sys.argv[4],
-          "selection_state":s["selection_state"]},open(sys.argv[3],"w"))' \
-  "${OUT}/open.res.json" "${OUT}/sel2.res.json" "${OUT}/resolve.req.json" "${SCOPE}"
-"${INTERPRETER}" resolve \
-  --request-file "${OUT}/resolve.req.json" \
-  --response-file "${OUT}/resolve.res.json"
-assert_status_ok "${OUT}/resolve.res.json" "resolve"
-
-# ---------------------------------------------------------------------------
-# 6) build the runtime-open request  (same projection as the e2e_03 handoff)
-# ---------------------------------------------------------------------------
-step "build runtime-open request"
-python3 -c 'import json,sys
-d=json.load(open(sys.argv[1])); o=json.load(open(sys.argv[2]))
-req={"schema_version":5,"model_hash":d["model_hash"],
-     "ccm_ref":o["model_handle"]["ccm_ref"],"resolve_hash":d["resolve_hash"],
-     "scope":d["scope"],"resolved_output":d["resolved_output"],
-     "resolved_component_dependencies":d.get("resolved_component_dependencies",{}),
-     "resolved_artifacts":d.get("resolved_artifacts",{}),
-     "context_tags":d.get("context_tags",{}),"choices":d.get("choices",{})}
-json.dump(req,open(sys.argv[3],"w"))' \
-  "${OUT}/resolve.res.json" "${OUT}/open.res.json" "${OUT}/ropen.req.json"
+bash "${MAKE_OPEN_REQUEST}" "${COMPILER}" "${INTERPRETER}" "${EXAMPLE_DIR}" "${OUT}" ||
+  fail "make_open_request.sh could not build the runtime-open request"
+[[ -f "${OUT}/ropen.req.json" ]] || fail "make_open_request.sh wrote no ${OUT}/ropen.req.json"
 
 # ---------------------------------------------------------------------------
 # 7) drive the linked C ABI

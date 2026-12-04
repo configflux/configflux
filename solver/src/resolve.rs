@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // `Session::resolve()` — materialized resolved configuration + a
-// deterministic resolve hash (configflux-i0ne). Split out of
+// deterministic resolve hash. Split out of
 // `session.rs` as a sibling `impl Session<B>` block so neither file
 // exceeds the repository line cap; the resolve walk is cohesive enough
 // to stand alone.
@@ -21,7 +21,7 @@
 // instead materializes the solver's *authoritative* contribution to the
 // contract: `resolved_output` (the resolved configuration, as a canonical
 // `facet -> selected-option` map) and a deterministic `resolve_hash`. The
-// dual-path wiring task (configflux-g3f.2) supplies the
+// dual-path wiring task supplies the
 // component/artifact fields from the compiler API alongside this output.
 // That split is what makes the future byte-identical parity test
 // achievable: the solver owns the selection + hash, the compiler owns the
@@ -57,7 +57,7 @@ pub struct ResolveResult {
 
 impl<B: SolverBackend> Session<B> {
     /// Materialize the current resolved configuration and a deterministic
-    /// resolve hash. Pure query (configflux-i0ne). Adapter approach per
+    /// resolve hash. Pure query. Adapter approach per
     /// ADR-0017 §3 — see this module's header and [`ResolveResult`].
     ///
     /// Walk: (1) unsat iff any partition's `current` is ⊥ (an unsat model

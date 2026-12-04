@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx resolve` / `cfx explain` satisfiability-agreement
-# check (configflux-sc69). Resolves the real compiler / cfx binaries and the
+# check. Resolves the real compiler / cfx binaries and the
 # committed S1 water_pump smoke fixtures from runfiles, then hands them to the
 # Python driver, which asserts the two verbs never contradict each other on
 # satisfiability for identical input. Mirrors the runfiles-resolution pattern of

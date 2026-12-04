@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Core-contract verification + hardening suite for the product-compile
-//! resource budget — configflux-9pjy.5, per ADR-0039 §8.
+//! resource budget, per ADR-0039 §8.
 //!
-//! Phases 1-3 (configflux-9pjy.2/.3/.4) landed the budget type, the pure
+//! Phases 1-3 landed the budget type, the pure
 //! [`derive_knobs`] derivation, the compile-time progress signal, and the
 //! live adaptive memo-cap shrink. This module is the *verification* layer:
 //! it pins the load-bearing contracts so a future regression fails loudly.
@@ -243,6 +243,7 @@ fn budget_none_reproduces_unbudgeted_artifact_byte_for_byte() -> Result<()> {
         usize::MAX,
         None,
         None,
+        None,
     )?;
     let none_hash = combined_ccm_hash(&none_dir.path)?;
 
@@ -310,6 +311,7 @@ fn memory_only_budget_is_byte_identical_and_derives_no_cluster_size() -> Result<
         usize::MAX,
         Some(derived.memo_cap),
         None,
+        None,
     )?;
     let memonly_hash = combined_ccm_hash(&memonly_dir.path)?;
 
@@ -353,6 +355,7 @@ fn progress_is_monotonic_and_terminates_at_100() -> Result<()> {
             source_manifest: budget_test_manifest(),
             output_dir: Some(output_dir.path.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         },
@@ -424,6 +427,7 @@ fn compile_request_omits_budget_key_when_none() -> Result<()> {
         source_manifest: budget_test_manifest(),
         output_dir: None,
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     };
@@ -516,6 +520,7 @@ fn unbudgeted_compile_carries_no_budget_report() -> Result<()> {
         source_manifest: budget_test_manifest(),
         output_dir: Some(output_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

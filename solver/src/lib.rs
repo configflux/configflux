@@ -32,13 +32,13 @@
 //
 // # Scaffolding vs. M1
 //
-// This is the M0 scaffolding crate produced by `configflux-8vb`. The
+// This is the M0 scaffolding crate. The
 // public API shape is pinned by ADR-0003 §4 and is the same shape the
-// M1 task (`configflux-8dm`) will fill in. In M0 every `Session` method
+// M1 task will fill in. In M0 every `Session` method
 // is a stub that returns an `Ok` with a placeholder value so that a
 // round-trip smoke test can call each method without panicking. No
 // BDD operations, no `.ccm` parsing, no `oxidd` dependency. Adding
-// those is explicitly M1's job per the task brief for `configflux-8vb`.
+// those is explicitly M1's job per the M0 task brief.
 
 #![deny(missing_debug_implementations)]
 
@@ -46,36 +46,38 @@ pub mod backend;
 // `backend_oxidd` is the single module permitted to `use oxidd::*` per
 // ADR-0003 §3 and `docs/security/oxidd-audit.md` §5–§6. Every other
 // file in this crate — including `session` and the Null backend —
-// calls through the `SolverBackend` trait in `backend`. Wired in by
-// configflux-8dm.1.
+// calls through the `SolverBackend` trait in `backend`.
 pub mod backend_oxidd;
 // `backend_cudd` is the parallel single module permitted to
 // `use cudd_sys::*` per ADR-0003 §3 and the ADR-0004 second-pass
-// amendment 2026-05-09 (configflux-dwwv). Lives alongside
+// amendment 2026-05-09. Lives alongside
 // `backend_oxidd` — the oxidd backend remains the reference for the
 // existing 10k+0/0 fixture; the CUDD backend is the M1 mitigation
 // rung 2 path. Both implement the same `SolverBackend` trait and
 // must be semantically interchangeable on the ADR-0005 §4 canonical
-// node table. Wired in by configflux-jxk6.
+// node table.
 pub mod backend_cudd;
 pub mod ccm;
 // `explain` carries `Session::explain_rejection()` and the solver-owned
 // labeled-MUS types (ADR-0004 §4) — split out of `session.rs` as a sibling
 // `impl Session<B>` block to keep that file under the line cap (the same
 // shape `resolve` follows). It calls through the `SatBackend` trait only;
-// no `batsat::*` import lives outside `sat_backend_batsat.rs`. Wired in by
-// configflux-kv5d.
+// no `batsat::*` import lives outside `sat_backend_batsat.rs`.
 pub mod explain;
 // `ccm_format` is private to the crate per ADR-0005 §1 — the on-disk
 // layout is an implementation detail; public consumers (interpreter,
-// runtime) go through `Ccm` and `Session`. Wired in by configflux-8dm.2.
+// runtime) go through `Ccm` and `Session`.
 pub(crate) mod ccm_format;
 // `ccm_multi_part` is the v2 multi-part loader per ADR-0005 Amendment 1
 // §11–§16 and ADR-0012 §4–§5. Crate-private: the multi-partition fan-out
 // (PartitionCcm, MultiPartCcm) is implementation detail behind the
-// existing public `Ccm` and `Session` surfaces, per the bd-configflux-mwyp
-// hard constraint and ADR-0003 §1. Wired in by configflux-mwyp.
+// existing public `Ccm` and `Session` surfaces, per the multi-part loader's
+// hard constraint and ADR-0003 §1.
 pub(crate) mod ccm_multi_part;
+// `ccm_clauses` reads the clause section `ccm.cnf.bin` (ADR-0077 D3). Its
+// two types are public through the `Ccm::clause_section` accessor; the
+// parser is crate-private like the other on-disk readers.
+mod ccm_clauses;
 // `partition_manifest` reads the v2 `partition-manifest.json` file per
 // ADR-0005 Amendment 1 §13. Crate-private for the same ADR-0003 §1
 // reason as `ccm_multi_part`.
@@ -84,11 +86,11 @@ pub(crate) mod partition_manifest;
 // public `Session<B>` API per ADR-0012 §1, §6, §7. Crate-private:
 // `PartitionSession<B>`, `PartitionFormulaHandle`, and `UndoEntry` are
 // implementation detail behind the unchanged `Session::valid_options`
-// / `apply` / `retract` / `state_hash` signatures (the bd-0r62 hard
-// ADR-0003 constraint). Wired in by configflux-0r62.
+// / `apply` / `retract` / `state_hash` signatures (the per-partition
+// composition's hard ADR-0003 constraint).
 pub(crate) mod partition_session;
 // `cudd_translate` is the internal CCM-bytestream <-> CUDD translation
-// pass per ADR-0005 §4 (configflux-fvew). Crate-private: the byte
+// pass per ADR-0005 §4. Crate-private: the byte
 // layout is implementation detail per ADR-0005 §1, and the CUDD-side
 // pointers are the same `*mut DdNode` types `backend_cudd.rs` is the
 // sole authorized importer of (ADR-0003 §3 / ADR-0004 amendment).
@@ -96,21 +98,30 @@ pub(crate) mod partition_session;
 // surfaces; never re-exported.
 pub(crate) mod cudd_translate;
 // `resolve` carries `Session::resolve()` and `ResolveResult` — split out
-// of `session.rs` to keep that file under the line cap (configflux-i0ne).
+// of `session.rs` to keep that file under the line cap.
 // It is an `impl Session<B>` block plus the public `ResolveResult` type.
 pub mod resolve;
 // `sat_backend` is the narrow CDCL boundary trait for deletion-based MUS
 // extraction per ADR-0004 §4 — the SAT analogue of `SolverBackend`. It
 // does NOT import `batsat`; the one file that does is
-// `solver/src/sat_backend_batsat.rs`. Wired in by configflux-tcjw. No
-// caller exists yet — `Session::explain_rejection` is configflux-kv5d.
+// `solver/src/sat_backend_batsat.rs`. No caller exists yet —
+// `Session::explain_rejection` is a separate issue.
 pub mod sat_backend;
 // `sat_backend_batsat` is the single module permitted to `use batsat::*`
 // per ADR-0004 §4 (the AC-5 mitigation leg from
 // docs/security/dep-audit-v0.4.0.md §2). Every other file in this crate
-// calls through the `SatBackend` trait in `sat_backend`. Wired in by
-// configflux-tcjw.
+// calls through the `SatBackend` trait in `sat_backend`.
 pub mod sat_backend_batsat;
+// `sat_explain` explains a rejection from the clause section: a minimal core
+// of selections and roster-indexed clause groups (ADR-0077 D7).
+mod sat_explain;
+// `sat_infer` infers the bindings the constraints force on a SAT session, in
+// the rounds of the diagram-side inference (ADR-0077 D6).
+mod sat_infer;
+// `sat_session` serves a model from its clause section through one
+// incremental `BatsatBackend` (ADR-0077 D5, D6). It calls the SAT library
+// only through `SatBackend` and `BatsatBackend`'s inherent budget setter.
+pub mod sat_session;
 pub mod session;
 pub mod snapshot;
 
@@ -121,21 +132,25 @@ pub use backend::{
 pub use backend_cudd::CuddBackend;
 pub use backend_oxidd::OxiddBackend;
 pub use ccm::{Bdd, Ccm, CcmError, ConstraintRef, Symbols, CCM_SCHEMA_VERSION_V1};
+pub use ccm_clauses::{ClauseGroup, ClauseSection};
 // `BddNode` is public because it appears in `SolverBackend::deserialize_bdd`'s
 // signature; external backends (a future BuDDy wrapper) need it to
 // implement the trait. It is intentionally `pub` but the on-disk layout
 // of `ccm.bdd.bin` is not — `BddNode` is the decoded runtime shape.
 pub use ccm_format::BddNode;
+// `ServingEngine` is what `Ccm::serving_engine` returns (ADR-0077 D1).
+pub use ccm_format::ServingEngine;
 pub use resolve::ResolveResult;
 // SAT boundary (ADR-0004 §4) — exported so a future `Session::explain_rejection`
-// (configflux-kv5d) and any alternative CDCL backend can name the trait and
+// and any alternative CDCL backend can name the trait and
 // its opaque handle types. No batsat type is re-exported here; the concrete
 // batsat wrapper stays behind `BatsatBackend`.
 pub use sat_backend::{SatBackend, SatError, SatLit, SatOutcome, SatVar};
 pub use sat_backend_batsat::BatsatBackend;
+pub use sat_session::SatSession;
 // `LabeledCore` and friends are the solver-owned labeled-MUS types from
-// `explain_rejection` (configflux-kv5d). Re-exported so the interpreter and
-// runtime wrappers (configflux-whyt / configflux-3b5y) can name them when
+// `explain_rejection`. Re-exported so the interpreter and
+// runtime wrappers can name them when
 // converting into the compiler-side `UnsatCore`. Labeled strings only — no
 // compiler type and no raw BDD/batsat index ever appears in them (ADR-0003
 // §2 / ADR-0031 D3).
@@ -150,12 +165,12 @@ mod smoke_tests {
     //! Compile-link smoke test for the scaffolding crate.
     //!
     //! This is deliberately a smaller, lighter version of the full
-    //! round-trip-empty test tracked in `configflux-6tl` (which is the
+    //! round-trip-empty test in `round_trip_empty.rs` (which is the
     //! M0 exit criterion and is blocked on this task). Its job is only
     //! to prove that the crate compiles, that every `Session` method
     //! from ADR-0003 §4 is callable through the public API, and that
     //! none of the M0 stubs panic or return `Err` on a fresh empty
-    //! session. `configflux-6tl` extends this into a real integration
+    //! session. `round_trip_empty.rs` extends this into a real integration
     //! test with a hand-authored CCM fixture once M1 wires the real
     //! loader.
     use super::*;
@@ -192,7 +207,7 @@ mod smoke_tests {
             .retract("engine")
             .expect("retract stub returns Ok");
 
-        // configflux-kv5d turned `explain_rejection` from a stub into real
+        // M4 turned `explain_rejection` from a stub into real
         // MUS extraction (ADR-0004 §4). On the empty-Ccm session there is no
         // symbol table, so an `(facet, option)` pair is "unknown" — the same
         // typed error `apply`/`valid_options` raise for an unmodeled symbol,
@@ -230,7 +245,7 @@ mod smoke_tests {
         // Sanity-check that every type ADR-0003 §4 names is reachable
         // from the crate root. Without these re-exports, the smoke test
         // above compiles but downstream consumers (interpreter, runtime,
-        // M1 `configflux-8dm`) would need to import from internal modules,
+        // M1) would need to import from internal modules,
         // which would make the public API harder to refactor later.
         let _: Snapshot = Snapshot::empty();
         let _: Ccm = Ccm::empty();

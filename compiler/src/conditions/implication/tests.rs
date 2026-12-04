@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Unit and parity tests for the exhaustive-implication evaluator
-//! (configflux-uiyo).
+//! Unit and parity tests for the exhaustive-implication evaluator.
 //!
 //! Split out of `implication.rs` to keep that file under the repo's per-file
 //! line limit (`tools/lint_repo.py`). Declared from `implication.rs` via
@@ -21,7 +20,7 @@ fn parse(src: &str) -> ConditionExpr {
 }
 
 /// Independent reference implementation of the SOUND exhaustive-implication
-/// matrix that the production code carried before configflux-uiyo
+/// matrix that the production code carried before the typed evaluator
 /// (`eval_implication_by_matrix`). It is rebuilt here, in test code, on the
 /// retained string evaluator (`eval_condition`) so the parity guard for
 /// `condition_expr_implies` survives the deletion of the production matrix: the
@@ -158,7 +157,7 @@ fn implies_cardinality_exactly_one_of() {
     ));
 }
 
-// ---- PARITY: typed evaluator == exhaustive matrix oracle (uiyo) ---------
+// ---- PARITY: typed evaluator == exhaustive matrix oracle ----------------
 //
 // The migration of `link_verify` off the string-scanning matrix engine must be
 // byte-stable. The former `condition_implies` ran a logically-SOUND exhaustive
@@ -323,7 +322,7 @@ fn typed_implies_matches_sound_matrix_for_conjunctions() {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5 — facet-to-facet comparisons in the
+// ADR-0057 §D5 — facet-to-facet comparisons in the
 // implication engine.
 //
 // The engine builds its truth table from the literals it harvests out of
@@ -337,7 +336,7 @@ fn typed_implies_matches_sound_matrix_for_conjunctions() {
 //
 // The correction is sound for a SINGLE compared pair, which is what these
 // cases cover; three mutually compared facets are not representable in this
-// construction (configflux-hd30).
+// construction.
 // ----------------------------------------------------------------------------
 
 #[test]

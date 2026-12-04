@@ -2,7 +2,7 @@
 //
 // Round-trip-empty integration test for `solver::Session`.
 //
-// This is the M0 exit criterion test for bd-configflux-6tl. It is a proper
+// This is the M0 exit criterion test. It is a proper
 // Cargo-style integration test living under `solver/tests/` so that it
 // compiles as an external crate and calls through the **public** API surface
 // of the `solver` crate — no `crate::` paths, no internal `#[cfg(test)] mod`
@@ -24,7 +24,7 @@
 // calls the same methods, but it runs as `#[cfg(test)] mod` inside the
 // crate. That path cannot catch visibility or re-export regressions that
 // would break `interpreter` or `runtime` — only an external integration
-// test can. That is what this file is for, and it is what the `configflux-6tl`
+// test can. That is what this file is for, and it is what the round-trip-empty
 // acceptance criterion requires for M0 exit.
 //
 // # Red-path verification (in-head, per worker brief)
@@ -172,7 +172,7 @@ fn resolve_returns_empty_configuration() {
 #[test]
 fn explain_rejection_is_callable_and_surfaces_unknown_on_empty_ccm() {
     // ADR-0003 §4: `explain_rejection` is a pure query that never mutates
-    // state. configflux-kv5d (M4) turned it from a stub into real MUS
+    // state. M4 turned it from a stub into real MUS
     // extraction (ADR-0004 §4): on an empty CCM there is no symbol table, so
     // any `(facet, option)` is "unknown" — the same typed `UnknownOption`
     // error `apply`/`valid_options` raise for an unmodeled symbol, not a
@@ -205,7 +205,7 @@ fn state_hash_is_stable_across_two_loads() {
     // would fail deterministically on every run. If the refactor made
     // `state_hash` return the same value by accident (e.g. always zero),
     // the test would trivially pass — which is why the M1 implementation
-    // task (`configflux-8dm`) will need to extend this test with a second
+    // task will need to extend this test with a second
     // assertion that compares against a non-zero baseline once the real
     // SHA-256 pre-image is wired. For M0, comparing two fresh loads is
     // the contract the ADR requires.

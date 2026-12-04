@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-tcp5 / ADR-0064 D1-D4: a parameter is a facet's runtime handle
+//! ADR-0064 D1-D4: a parameter is a facet's runtime handle
 //! only when it DECLARES so.
 //!
 //! Before this, the runtime derived the mapping from the last path segment —
@@ -16,7 +16,7 @@
 //! resolve chain — never the validators or the resolver directly. The four
 //! declaration rules are each asserted through BOTH `verify_model` and
 //! `compile_model`, because the whole point of putting them in `link_verify`
-//! rather than at emit time is that the two agree (configflux-8o20 fact 2),
+//! rather than at emit time is that the two agree,
 //! and only a paired assertion can see that.
 
 use std::collections::BTreeMap;
@@ -336,6 +336,7 @@ fn compile(label: &str, chunks: &[(&str, &str)]) -> (CompileResult, PathBuf) {
         source_manifest: sources(chunks),
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -431,6 +432,7 @@ fn open(label: &str, source: &str) -> Compiled {
         source_manifest: sources(&[("00_model.json", source)]),
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -664,6 +666,7 @@ fn a_second_unit_binding_one_facet_is_refused_at_link_not_at_compile_object() {
         object_dirs: vec![alpha, beta],
         output_dir: out.to_string_lossy().into_owned(),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
         lock_path: None,
@@ -886,7 +889,7 @@ fn a_binding_free_model_serializes_no_facet_key() {
 }
 
 // ---------------------------------------------------------------------------
-// The compile-time read (configflux-p9ug)
+// The compile-time read
 // ---------------------------------------------------------------------------
 
 /// `inspect parameter` over the chunks alone — no compile, no environment.

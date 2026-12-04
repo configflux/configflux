@@ -8,29 +8,37 @@
 
 package(default_visibility = ["//visibility:private"])
 
-# configflux-2awb.9 / UI-1: assert every committed explorer fixture is valid
+exports_files([
+    "fixtures/s-requires-resolve-snapshot.json",
+    "fixtures/s1-explain-conflict.json",
+    "fixtures/s1-facets.json",
+    "fixtures/s1-model-summary.json",
+    "fixtures/s1-resolve-snapshot.json",
+], visibility = ["//acceptance:__pkg__"])
+
+# UI-1: assert every committed explorer fixture is valid
 # JSON at the current product schema version, and that the explorer's JS
 # SUPPORTED_VERSIONS constant agrees. Pure-JSON check — no browser, no network,
 # no pipeline build — so it is cheap enough for the per-change gate.
 #
-# The //compiler:src/product_api.rs data dep is what makes the guard bite
-# (configflux-hcex): the test reads PRODUCT_SCHEMA_VERSION out of that file
+# The //compiler:src/product_api.rs data dep is what makes the guard bite:
+# the test reads PRODUCT_SCHEMA_VERSION out of that file
 # instead of restating it, and the dep edge is what makes Bazel re-run the test
 # when it moves. Without it the result stays cached PASSED across a bump.
 #
 # //compiler:tests/fixtures/byte-stability-baselines.json is there for the same
-# reason (configflux-6zvh): the test pins s1-resolve-snapshot.json's authentic
+# reason: the test pins s1-resolve-snapshot.json's authentic
 # resolve_hash to the s1-smoke baseline, so a rotation that moves the baseline
 # and forgets the explorer fixture must re-run this test and fail. Without the
 # dep edge that rotation leaves it cached PASSED and the coupling unenforced.
 #
 # js/explain_view.js joins js/schema.js in the glob for the third instance of
-# that same argument (configflux-tv5h): the test reads renderConstraint's
+# that same argument: the test reads renderConstraint's
 # wording out of the source and asserts it matches what
 # interpreter/src/explain_renderer.rs prints for an attributed clause, so an
 # edit to the renderer must re-run this test. Without the dep edge a wording
 # regression stays cached PASSED.
-# configflux-x5gb.3 / ADR-0061 D1: a hand-curated member of //validation:use_cases
+# ADR-0061 D1: a hand-curated member of //validation:use_cases
 # (the only guard on the explorer surface, and one of the two members that do not
 # satisfy the process-level rule). The package is default_visibility private, so
 # the suite needs this narrow grant — //validation only, not public.
@@ -38,16 +46,16 @@ py_test(
     name = "fixture_schema_test",
     size = "small",
     timeout = "short",
-    visibility = ["//validation:__pkg__"],
+    visibility = ["//acceptance:__pkg__", "//validation:__pkg__"],
     srcs = ["fixture_schema_test.py"],
     data = glob([
         "fixtures/*.json",
-        # configflux-p6sw: the README quotes the snapshot's resolve_hash, and the
+        # The README quotes the snapshot's resolve_hash, and the
         # test now pins that quotation to the fixture. Without the dep edge a
         # prose-only edit leaves this test cached PASSED over a stale citation.
         "fixtures/README.md",
         "js/explain_view.js",
-        # configflux-secb.6 / ADR-0057 D7: the fourth instance of the same
+        # ADR-0057 D7: the fourth instance of the same
         # argument. The test reads the requirement-table keys out of the
         # Resolution view, so a rename there must re-run this test rather than
         # leave it cached PASSED over a table that renders empty cells.
@@ -60,7 +68,7 @@ py_test(
     imports = ["."],
 )
 
-# configflux-ulbg: the shell/python sources //tools:schema_version_lint_test
+# The shell/python sources //tools:schema_version_lint_test
 # scans for stale product `schema_version` literals. Bazel globs stop at package
 # boundaries, so each owning package has to hand its own scripts over; the test
 # cross-checks the union against tools/publishignore_manifest.txt and fails when

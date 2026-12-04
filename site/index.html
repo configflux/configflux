@@ -127,6 +127,7 @@ html{scroll-behavior:smooth;}
           </a>
           <a href="https://github.com/configflux/configflux/releases/latest" style="display:inline-flex; align-items:center; gap:6px; text-decoration:none; padding:12px 8px; color:var(--muted); font-size:15px; font-weight:500;" style-hover="color:var(--fg)">Download ↓</a>
         </div>
+        <p style="margin:16px 0 0; max-width:56ch; color:var(--dim); font-size:13px;">Download always serves the latest final release. Betas ship as GitHub pre-releases from the <code style="font-family:'IBM Plex Mono', monospace; font-size:12px;">beta</code> branch and carry no compatibility promise.</p>
       </div>
 
       <div style="border:1px solid var(--border2); border-radius:14px; background:var(--surface); box-shadow:var(--shadow); overflow:hidden;">
@@ -343,8 +344,23 @@ html{scroll-behavior:smooth;}
 <span style="color:var(--accent)">$</span> tar -xzf configflux-*-x86_64-linux.tar.gz
 <span style="color:var(--accent)">$</span> ./cfx --version             <span style="color:var(--dim)"># also: compiler, interpreter, runtime</span>
 
-<span style="color:var(--dim)"># Verify the signed checksums (keyless cosign):</span>
+<span style="color:var(--dim)"># Verify the signed checksums (SHA256SUMS, .sig, .crt from the release), then your tarball:</span>
 <span style="color:var(--accent)">$</span> cosign verify-blob \
+    --certificate SHA256SUMS.crt --signature SHA256SUMS.sig \
+    --certificate-identity-regexp '^https://github\.com/configflux/configflux/\.github/workflows/release\.yml@refs/tags/v.*$' \
+    --certificate-github-workflow-ref 'refs/tags/v&lt;version&gt;' \
+    --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+    SHA256SUMS
+<span style="color:var(--accent)">$</span> sha256sum -c SHA256SUMS --ignore-missing
+
+<span style="color:var(--dim)"># Getting cosign: sigstore's release binary, checked against its SHA-256</span>
+<span style="color:var(--dim)"># (Linux aarch64: cosign-linux-arm64, 3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a)</span>
+<span style="color:var(--accent)">$</span> curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64 &amp;&amp;
+    echo "8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b  cosign" | sha256sum -c - &amp;&amp;
+    sudo install -m 0755 cosign /usr/local/bin/cosign
+
+<span style="color:var(--dim)"># ...or install nothing: the same recipe from sigstore's container image</span>
+<span style="color:var(--accent)">$</span> docker run --rm -v "$PWD:/w" -w /w ghcr.io/sigstore/cosign/cosign:v2.4.1 verify-blob \
     --certificate SHA256SUMS.crt --signature SHA256SUMS.sig \
     --certificate-identity-regexp '^https://github\.com/configflux/configflux/\.github/workflows/release\.yml@refs/tags/v.*$' \
     --certificate-github-workflow-ref 'refs/tags/v&lt;version&gt;' \
@@ -376,7 +392,7 @@ html{scroll-behavior:smooth;}
         </div>
         <div data-panel="binary" hidden>
           <div style="border-top:1px solid var(--border); padding:14px 18px; font-family:'IBM Plex Mono', monospace; font-size:12.5px; color:var(--muted);">
-            No toolchain required — the release binaries are self-contained static builds. <span style="color:var(--fg)">curl</span> (or a browser) and <span style="color:var(--fg)">cosign</span> to verify the signature. Replace <span style="color:var(--fg)">&lt;version&gt;</span> with the version you downloaded; the certificate is bound to that release's workflow run, so a signature from another release does not verify.
+            No toolchain required — the release binaries are self-contained static builds. <span style="color:var(--fg)">curl</span> (or a browser), and <span style="color:var(--fg)">cosign</span> or <span style="color:var(--fg)">Docker</span> to verify the signature. Replace <span style="color:var(--fg)">&lt;version&gt;</span> with the version you downloaded; the certificate is bound to that release's workflow run, so a signature from another release does not verify.
           </div>
         </div>
       </div>
@@ -463,6 +479,7 @@ html{scroll-behavior:smooth;}
       <div style="font-family:'IBM Plex Mono', monospace; font-size:12px; color:var(--accent); letter-spacing:0.08em; text-transform:uppercase; margin-bottom:12px;">06 / Docs</div>
       <h2 style="font-size:clamp(26px,3.2vw,38px); letter-spacing:-0.02em; margin:0 0 36px; font-weight:700;">Learn more</h2>
       <div style="display:grid; grid-template-columns:repeat(auto-fit, minmax(260px,1fr)); gap:14px;">
+        <a href="https://github.com/configflux/configflux/blob/main/docs/README.md" style="text-decoration:none; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px; display:flex; flex-direction:column; gap:6px;" style-hover="border-color:var(--accent); background:var(--surface2)"><div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:15.5px; font-weight:600; color:var(--fg);">Documentation index</span><span style="color:var(--muted)">↗</span></div><span style="color:var(--muted); font-size:13.5px;">Every guide, contract and reference, grouped by task.</span></a>
         <a href="https://github.com/configflux/configflux/blob/main/docs/design.md" style="text-decoration:none; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px; display:flex; flex-direction:column; gap:6px;" style-hover="border-color:var(--accent); background:var(--surface2)"><div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:15.5px; font-weight:600; color:var(--fg);">Design overview</span><span style="color:var(--muted)">↗</span></div><span style="color:var(--muted); font-size:13.5px;">How the compiler, interpreter and runtime fit together.</span></a>
         <a href="https://github.com/configflux/configflux/blob/main/docs/model-spec.md" style="text-decoration:none; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px; display:flex; flex-direction:column; gap:6px;" style-hover="border-color:var(--accent); background:var(--surface2)"><div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:15.5px; font-weight:600; color:var(--fg);">Model spec</span><span style="color:var(--muted)">↗</span></div><span style="color:var(--muted); font-size:13.5px;">The 150% / 100% model and how resolution is defined.</span></a>
         <a href="https://github.com/configflux/configflux/tree/main/examples" style="text-decoration:none; border:1px solid var(--border); border-radius:12px; background:var(--surface); padding:22px; display:flex; flex-direction:column; gap:6px;" style-hover="border-color:var(--accent); background:var(--surface2)"><div style="display:flex; justify-content:space-between; align-items:center;"><span style="font-size:15.5px; font-weight:600; color:var(--fg);">Worked examples</span><span style="color:var(--muted)">↗</span></div><span style="color:var(--muted); font-size:13.5px;">End-to-end runnable examples, from a minimal model to a fleet composed across four repositories.</span></a>

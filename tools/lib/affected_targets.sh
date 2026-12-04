@@ -3,9 +3,9 @@
 # set, for the local gate's `affected` test strategy (ADR-0026).
 #
 # The auto inner loop runs only the tests reachable from the changed files via
-#   kind(test, rdeps(//..., set(<changed files>)))
+#   kind(test, rdeps(//..., set(<changed files>))) except <manual-tagged tests>
 # instead of the full //... suite, keeping iteration fast while still catching
-# breakage in the edited area (the configflux-dp1c class of failure).
+# breakage in the edited area (the out-of-sync-test class of failure).
 #
 # Contract — configflux_affected_test_targets prints, one per line:
 #   * the affected `//...:..._test` labels (sorted, unique), or
@@ -44,8 +44,14 @@ configflux_affected_test_targets() {
     return 0
   fi
 
+  # A query over //... includes targets tagged manual, which `bazel test //...`
+  # skips, and a manual test named here would run: the ROS 2 colcon conformance
+  # test (which needs ROS 2 and has its own gate step) and the on-demand
+  # //validation suites. Leaving them out keeps the affected set a subset of
+  # the full surface, never wider.
+  local manual_tests='attr(tags, "[\[ ]manual[,\]]", //...)'
   local query
-  query="kind(test, rdeps(//..., set(${existing[*]})))"
+  query="kind(test, rdeps(//..., set(${existing[*]}))) except ${manual_tests}"
 
   local out rc
   set +e

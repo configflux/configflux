@@ -1,0 +1,16 @@
+namespace Shop
+features
+    Shop
+        mandatory
+            Payment
+        alternative
+            "Credit Card"
+            Invoice
+        or
+            Web
+            App
+        optional
+            Gift {abstract, note 'x'}
+constraints
+    Gift => Web | App
+    !Invoice <=> Web

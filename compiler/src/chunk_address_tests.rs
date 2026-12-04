@@ -90,6 +90,7 @@ fn compile_corpus_member(label: &str, sources: &[(&str, &str)]) -> Result<TempDi
         source_manifest: manifest_for(sources),
         output_dir: Some(out_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -221,7 +222,7 @@ fn the_ingest_address_and_the_verified_address_agree() -> Result<()> {
 
 /// T3. The tamper primitive: change one parameter value inside a parsed chunk
 /// and its recomputed address moves. `link` drives this through
-/// `E_LINK_OBJECT_CORRUPT` (configflux-p0jz.2); here it is asserted on the
+/// `E_LINK_OBJECT_CORRUPT`; here it is asserted on the
 /// primitive alone, so a regression is attributed to the address rather than to
 /// the linker.
 #[test]

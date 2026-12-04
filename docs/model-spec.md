@@ -1,5 +1,7 @@
 # ConfigFlux Canonical Model Specification
 
+Status: guide
+
 This document defines the complete ConfigFlux data model across the shipped applications:
 - Configuration Compiler
 - Model Parser/Loader (the late-binding selection and resolve surface)
@@ -497,6 +499,8 @@ directory `<out>/ccm/` — the solver's compiled form of the model's
 constraints:
 - `ccm.manifest.json`, `ccm.symbols.json` — facet/option names mapped to
   solver variables
+- `ccm.cnf.bin` — the model's constraints in clause form, covered by the
+  manifest's `ccm_hash`
 - `partition-manifest.json` plus one `partition-NNNN/` subdirectory per
   partition, each carrying a reduced ordered binary decision diagram
   (`ccm.bdd.bin`) and its own manifest and symbol table
@@ -687,7 +691,7 @@ The **canonical clause order** is objects by unit name ascending, then chunks by
 `chunk_hash` ascending, then, within a chunk, definitions by id, components by
 id, and override order. `compile` builds the model in the same order through the
 same code, so neither `--source` order nor `--object` order can change a byte.
-`--cluster-size`, `--max-rss-mb`, `--max-threads` and `--progress` mean here
+`--cluster-size`, `--bdd-node-budget`, `--max-rss-mb`, `--max-threads` and `--progress` mean here
 exactly what they mean on `compile`; `--progress` is observational, so a watched
 link and an unwatched one write the same bytes.
 
@@ -951,7 +955,7 @@ Software BOM relation:
     - `construction -> early`
     - `startup -> late`
     - `runtime -> runtime`
-- Canonical schema is defined in `docs/software-bom-schema.md`.
+- Canonical schema is defined in [`docs/software-bom-schema.md`](software-bom-schema.md).
 
 ## 9) Runtime State Model (Shipped)
 
@@ -1021,8 +1025,8 @@ Implementation guardrails:
 - no requirement for 128GB-class RAM hosts
 
 ## 13) Relationship to Other Docs
-- Term definitions (facet, option, CCM, resolve_hash lineage): `docs/glossary.md`
-- Architecture and pipeline rationale: `docs/design.md`, `docs/plm-approach.md`
-- Application boundary contracts: `docs/interface-contracts.md`
-- Software BOM schema: `docs/software-bom-schema.md`
-- Canonical worked example: `docs/canonical-worked-example.md`
+- Term definitions (facet, option, CCM, resolve_hash lineage): [`docs/glossary.md`](glossary.md)
+- Architecture and pipeline rationale: [`docs/design.md`](design.md), [`docs/plm-approach.md`](plm-approach.md)
+- Application boundary contracts: [`docs/interface-contracts.md`](interface-contracts.md)
+- Software BOM schema: [`docs/software-bom-schema.md`](software-bom-schema.md)
+- Canonical worked example: [`docs/canonical-worked-example.md`](canonical-worked-example.md)

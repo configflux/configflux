@@ -9,7 +9,7 @@
 //! (`runtime_api::runtime_open`), rejecting the open with
 //! `E_RUNTIME_HASH_MISMATCH` when the two disagree.
 //!
-//! Until configflux-y2ai those two paths each carried their OWN copy of the
+//! Until the consolidation those two paths each carried their OWN copy of the
 //! pre-image struct and the hashing. The copies agreed, and a comment on each
 //! told the next editor to keep them in lockstep — which is a convention, not a
 //! mechanism. A single edit to one copy would have produced
@@ -28,7 +28,7 @@
 //! transcription rather than derived separately. What the check actually
 //! establishes — and still establishes, unchanged, over one recipe — is that the
 //! caller forwarded the SAME six inputs the loader hashed. A mismatch is proof
-//! that an input moved between resolve and open (configflux-9991 closed on
+//! that an input moved between resolve and open (an earlier hash-mismatch report closed on
 //! exactly that reading). Sharing the recipe leaves that property intact and
 //! removes the failure mode where the two sides disagree about the recipe
 //! itself.
@@ -104,7 +104,7 @@ pub(crate) struct ResolveHashCanonical<'a> {
 ///
 /// It exists because the runtime's `E_RUNTIME_HASH_MISMATCH` hint used to spell
 /// its own list inline and drifted from the pre-image the moment ADR-0047 §5
-/// added `defaulted_choices` (configflux-j2jj: the hint kept naming only
+/// added `defaulted_choices` (the hint kept naming only
 /// `context_tags` and `choices`, so it pointed users away from the one field
 /// they had actually dropped). A hint built from this const cannot drift: the
 /// next field added to the pre-image is added here, and every message that names

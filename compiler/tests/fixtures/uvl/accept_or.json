@@ -1,0 +1,44 @@
+{
+  "constraints": {
+    "or_r_1": {
+      "condition": "!(r == 'on') || any_of(a == 'on', b == 'on')"
+    },
+    "root_on": {
+      "condition": "r == 'on'"
+    },
+    "tree_a": {
+      "condition": "!(a == 'on') || r == 'on'"
+    },
+    "tree_b": {
+      "condition": "!(b == 'on') || r == 'on'"
+    }
+  },
+  "facets": {
+    "a": {
+      "default": "off",
+      "doc": "a",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "b": {
+      "default": "off",
+      "doc": "b",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "r": {
+      "default": "off",
+      "doc": "r",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_or",
+  "version": "0.0.0"
+}

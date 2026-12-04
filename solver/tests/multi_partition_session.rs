@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Multi-partition `Session` boolean composition — configflux-0r62.
+// Multi-partition `Session` boolean composition.
 //
 // This integration test exercises the cross-partition fan-out wired
 // into `Session::valid_options`, `Session::apply`, `Session::retract`,

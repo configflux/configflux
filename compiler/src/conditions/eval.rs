@@ -23,7 +23,7 @@
 //! ```
 //!
 //! An unquoted right-hand side compares two facets' bound values rather than a
-//! facet against a constant (configflux-secb.2 / ADR-0057 §D5). This evaluator
+//! facet against a constant (ADR-0057 §D5). This evaluator
 //! and the typed-AST parser in `ast` accept the same grammar, so a condition is
 //! never valid in a constraint and invalid in a selector.
 //!
@@ -198,7 +198,7 @@ fn eval_atom(bytes: &[u8], idx: &mut usize, tags: &HashMap<String, String>) -> R
 }
 
 /// A predicate's right-hand side: a quoted literal, or — since
-/// configflux-secb.2 / ADR-0057 §D5 — an unquoted identifier naming another
+/// ADR-0057 §D5 — an unquoted identifier naming another
 /// facet, whose bound value is the comparand.
 enum Rhs {
     Literal(String),
@@ -290,8 +290,7 @@ fn skip_atom(bytes: &[u8], idx: &mut usize) -> Result<()> {
         .with_context(|| format!("Expected '==' or '!=' at position {}", *idx))?;
     skip_ws(bytes, idx);
     // Both right-hand-side forms must be skippable, or a short-circuited
-    // branch containing a facet comparison would fail to parse
-    // (configflux-secb.2).
+    // branch containing a facet comparison would fail to parse.
     let _ = parse_rhs(bytes, idx)?;
     Ok(())
 }

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx options` JSON-passthrough/golden/determinism
-# validation (configflux-2awb.4 / CFX-3, ADR-0042 §3). Resolves the real product
+# validation (CFX-3, ADR-0042 §3). Resolves the real product
 # binaries and the S1 scenario fixtures from runfiles, then hands them to the
 # Python driver, which does the byte-identical comparison against the interpreter
 # `options` envelope path. Mirrors the runfiles-resolution pattern of the

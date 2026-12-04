@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # JSON-passthrough + golden + determinism validation for `cfx options`
-# (configflux-2awb.4 / CFX-3, ADR-0042 §3 + plan-launch-readiness-v2 §4).
+# (CFX-3, ADR-0042 §3 + plan-launch-readiness-v2 §4).
 #
 # The ANCHOR: for scenario fixture S1, with an EMPTY selection AND after one
 # `--select`, EVERY per-facet object `cfx options --format json` emits must be

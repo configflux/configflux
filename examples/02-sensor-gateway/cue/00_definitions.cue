@@ -1,4 +1,4 @@
-// 02-sensor-gateway — definitions chunk (ADR-0027 E-5, configflux-bmgy).
+// 02-sensor-gateway — definitions chunk (ADR-0027 E-5).
 // CUE authoring front-end; exported to 00_definitions.json. Definitions are the
 // valueless inheritance roots (#Definition forbids `value`).
 package configflux

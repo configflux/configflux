@@ -2,8 +2,8 @@
 //
 // CUDD-backed implementation of `SolverBackend`.
 //
-// Per ADR-0003 §3 and the ADR-0004 second-pass amendment 2026-05-09
-// (configflux-dwwv), this is the ONLY file in the workspace allowed to
+// Per ADR-0003 §3 and the ADR-0004 second-pass amendment 2026-05-09,
+// this is the ONLY file in the workspace allowed to
 // `use cudd_sys::*`. Every other file in `solver/` — including
 // `solver::Session`, `NullBackend`, and the parallel `OxiddBackend` —
 // calls through the `SolverBackend` trait defined in `backend.rs`.
@@ -14,7 +14,7 @@
 // `*mut DdManager`, `*mut DdNode`, `cudd_sys::*` type, or other CUDD
 // internal across the `pub` surface.
 //
-// Scope: configflux-jxk6 wires the same M0 + M1 surface that
+// Scope: this file wires the same M0 + M1 surface that
 // `backend_oxidd.rs` already exposes:
 //   - `new_session`, `mk_const`, `is_false`, `is_true`, `backend_id`
 //     (M0 round-trip-empty contract);
@@ -432,7 +432,7 @@ impl SolverBackend for CuddBackend {
     /// Rebuild a CUDD BDD from the ADR-0005 §4 canonical node table.
     ///
     /// The translation walk lives in `crate::cudd_translate` so the
-    /// round-trip integration test (configflux-fvew) can exercise it
+    /// round-trip integration test can exercise it
     /// without going through the `SolverBackend` trait. This method is
     /// the trait-side wrapper: it delegates the table walk and then
     /// integrates the result into the backend's handle table

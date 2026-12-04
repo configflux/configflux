@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-y2ai — the resolve-hash DRIFT TRIPWIRE.
+//! The resolve-hash DRIFT TRIPWIRE.
 //!
 //! `resolve_hash` is produced on two paths: the loader emits it when a resolve
 //! succeeds, and the runtime recomputes it when a caller bridges that resolve
 //! into a session, refusing the open with `E_RUNTIME_HASH_MISMATCH` if the two
-//! disagree. Until configflux-y2ai each path carried its own transcribed copy of
+//! disagree. Formerly each path carried its own transcribed copy of
 //! the pre-image struct and the hashing, kept identical by a comment asking the
 //! next editor to keep them identical. One edit to one copy would have produced
 //! `E_RUNTIME_HASH_MISMATCH` on every selection-bearing open in the product,
@@ -146,6 +146,7 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -196,7 +197,7 @@ fn selection_state(handle: &ModelHandle, context_tags: BTreeMap<String, String>)
 ///
 /// Faithfulness is the whole precondition of these tests. `runtime_open` is
 /// designed to reject an UNFAITHFUL bridge — that is the guard working, and
-/// configflux-9991 was a false bug report produced by exactly such a bridge. A
+/// one false bug report was produced by exactly such a bridge. A
 /// dropped field here would make these tests fail for a reason that has nothing
 /// to do with recipe drift, so the copy below is deliberately total.
 fn faithful_open_request(resolved: &ResolveResult) -> RuntimeOpenRequest {
@@ -370,7 +371,7 @@ fn loader_and_runtime_agree_on_the_resolve_hash_when_every_provenance_map_is_emp
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

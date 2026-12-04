@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Unit tests for the provenance lineage data model (configflux-ccql.1).
+//! Unit tests for the provenance lineage data model.
 //!
 //! A unit's complete state is the versioned tuple
 //! `(model_version, selection_version, override_layer)` (ADR-0036 Decision
@@ -11,9 +11,9 @@
 //! addressing, parent linking, and round-trip stability.
 //!
 //! Pure data-model + serialization — no agent, no network, no signing. The
-//! override-intent lifecycle invariant (configflux-ccql.2) is tested alongside
+//! override-intent lifecycle invariant is tested alongside
 //! its implementation in `override_intent.rs`; the active cap/lease driver is a
-//! sibling task (ccql.4).
+//! sibling task.
 
 use super::*;
 
@@ -124,7 +124,7 @@ fn lineage_entry_content_address_changes_with_contents() {
         "version triple must affect address"
     );
 
-    // The override intent is part of the content address (configflux-ts7z): an
+    // The override intent is part of the content address: an
     // otherwise-identical entry under a different intent is a different entry.
     let different_intent = ProvenanceLineageEntry::new(
         sample_state("a"),
@@ -346,7 +346,7 @@ fn lineage_entry_address_excludes_self_id() {
     );
 }
 
-// --- active cap/lease driver (configflux-ccql.4, ADR-0037, design doc sec 6) --
+// --- active cap/lease driver (ADR-0037, design doc sec 6) --
 //
 // `drive_override_lifecycle` is the intent-aware active analogue of the lazy
 // `apply_due_auto_resets`: it drives the pure `override_terminal_outcome` table
@@ -354,7 +354,7 @@ fn lineage_entry_address_excludes_self_id() {
 // (compensating) is escalated as an observable event and NEVER reverted. These
 // tests pin both branches plus the not-yet-due no-op.
 
-fn driver_fixture_snapshot() -> RuntimeSnapshot {
+pub(super) fn driver_fixture_snapshot() -> RuntimeSnapshot {
     // A one-component resolved config with a single runtime-writable scalar,
     // built via the PUBLIC, solver-free `runtime_open` (no `.ccm`, no solver).
     let resolved_output = serde_json::json!({
@@ -385,7 +385,7 @@ fn driver_fixture_snapshot() -> RuntimeSnapshot {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_hash: "ab".repeat(32),
         ccm_ref: String::new(),
-        // Stamped below. configflux-zr6m made the resolve_hash recompute
+        // Stamped below. The resolve_hash recompute is
         // unconditional, so an assembled fixture with empty provenance is
         // cross-validated like any other snapshot and can no longer carry a
         // made-up hash.
@@ -664,7 +664,7 @@ fn driver_ignores_not_yet_due_entries() {
     );
 }
 
-// --- dual-bound self-classification (configflux-h6wc, ADR-0037 Decision 3) ----
+// --- dual-bound self-classification (ADR-0037 Decision 3) ---------------------
 //
 // `DirtyEntryMetadata` now persists BOTH a session-lease deadline
 // (`reset_deadline_unix_ms`) and a hard-cap deadline
@@ -998,7 +998,7 @@ fn schedule_entry_defaults_kind_to_lease_expiry_on_old_snapshot() {
 
 #[test]
 fn driver_never_silently_reverts_compensating_via_dual_bound_path() {
-    // The ccql.2 cardinal invariant must still hold when the hard cap is the due
+    // The cardinal invariant must still hold when the hard cap is the due
     // bound and the driver classifies it from persisted state alone (no
     // selector). The override stays live; an Escalation audit event is brought
     // home; no Reset is ever emitted.
@@ -1043,7 +1043,7 @@ fn driver_never_silently_reverts_compensating_via_dual_bound_path() {
     );
 }
 
-// --- operator-declared override intent at write time (configflux-irid) --------
+// --- operator-declared override intent at write time --------------------------
 //
 // `apply_dirty_write` historically hardcoded `OverrideIntent::Experimental`, so
 // the ONLY way a compensating override reached the active driver was a
@@ -1135,7 +1135,7 @@ fn set_parameter_declared_compensating_reaches_driver_without_preseed() {
     );
 
     // Fire the active driver at the hard cap. Because the persisted intent is
-    // Compensating, the cardinal invariant (ccql.2) governs: it is escalated,
+    // Compensating, the cardinal invariant governs: it is escalated,
     // never silently reverted — reached WITHOUT pre-seeding metadata.
     let hard_cap_deadline = DRIVER_BASE_UNIX_MS + 500_000;
     force_due_preserving_intent(
@@ -1320,7 +1320,7 @@ fn set_parameters_atomically_omitted_intent_defaults_experimental() {
 
 #[test]
 fn set_parameter_request_intent_serde_is_optional_back_compat() {
-    // The agent (configflux-ccql.3) deserializes a client JSON payload directly
+    // The agent deserializes a client JSON payload directly
     // into `SetParameterRequest` (it injects only the snapshot). An older client
     // payload carries NO `intent`/`actor`/`reason`; it must round-trip
     // backward-compatibly, defaulting intent to Experimental and actor/reason to
@@ -1360,7 +1360,7 @@ fn set_parameter_request_intent_serde_is_optional_back_compat() {
 }
 
 // ---------------------------------------------------------------------------
-// Requirement delivery at the runtime (ADR-0057 §D7, configflux-secb.6)
+// Requirement delivery at the runtime (ADR-0057 §D7)
 // ---------------------------------------------------------------------------
 //
 // A snapshot now carries `components.<c>.requires.<slot> = {binding, entry,

@@ -402,7 +402,7 @@ pub struct Catalogue {
 /// `default` and `derive` are mutually exclusive. A `derive` table is authoring
 /// sugar: each `(source_value -> entry)` pair lowers to the root conjunct
 /// `src != 'k' || binding == 'e'` (ADR-0057 §D4 — the lowering lands with
-/// `requires`, in configflux-secb.5; this task carries the table verbatim
+/// `requires`; the schema carries the table verbatim
 /// through the IR).
 ///
 /// Data shape only. Catalogue existence, `default` membership, derive-source

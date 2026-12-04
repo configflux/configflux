@@ -1,0 +1,47 @@
+{
+  "constraints": {
+    "mand_a": {
+      "condition": "!(r == 'on') || a == 'on'"
+    },
+    "mand_b": {
+      "condition": "!(r == 'on') || b == 'on'"
+    },
+    "root_on": {
+      "condition": "r == 'on'"
+    },
+    "tree_a": {
+      "condition": "!(a == 'on') || r == 'on'"
+    },
+    "tree_b": {
+      "condition": "!(b == 'on') || r == 'on'"
+    }
+  },
+  "facets": {
+    "a": {
+      "default": "off",
+      "doc": "a",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "b": {
+      "default": "off",
+      "doc": "b",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "r": {
+      "default": "off",
+      "doc": "r",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_mandatory",
+  "version": "0.0.0"
+}

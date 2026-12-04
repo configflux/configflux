@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx options` catalogue-binding check
-# (configflux-secb.4 / ADR-0057 §D3). Resolves the real compiler and cfx
+# (ADR-0057 §D3). Resolves the real compiler and cfx
 # binaries plus the committed `s_catalogue_binding` pack from runfiles, then
 # hands them to the Python driver. Mirrors the runfiles-resolution pattern of
 # the cfx explain facet-equality sh_test.

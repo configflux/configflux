@@ -2,7 +2,7 @@
 
 Status: frozen
 Date: 2026-02-14
-Normative parent: `docs/runtime-v2-contract.md`
+Normative parent: [`docs/runtime-v2-contract.md`](runtime-v2-contract.md)
 
 ## 1. Purpose
 

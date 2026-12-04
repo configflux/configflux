@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! The link's refusals (ADR-0058 §D4, configflux-p0jz.2 T2-T6).
+//! The link's refusals (ADR-0058 §D4, T2-T6).
 //!
 //! Black box through `compile_object` and `link_model`, over the shipped
 //! four-unit example rather than an invented model, so every message quoted
@@ -219,7 +219,7 @@ fn t5c_a_value_edited_inside_a_chunk_file_is_refused_though_its_name_never_moved
 
 // ----------------------------------------------------------------------------
 // T7 — a header that does not say what its chunk files say
-//      (configflux-pa99, ADR-0063 Amendment 1 §2)
+//      (ADR-0063 Amendment 1 §2)
 // ----------------------------------------------------------------------------
 //
 // Every case here rewrites the header and re-hashes it, so `read_from_dir`'s
@@ -230,7 +230,7 @@ fn t5c_a_value_edited_inside_a_chunk_file_is_refused_though_its_name_never_moved
 
 #[test]
 fn t7_an_injected_catalogue_entry_in_a_header_roster_is_refused_naming_the_field() {
-    // The configflux-mrm6 class, reached through the header instead of through
+    // The grammar-injection class, reached through the header instead of through
     // ingest: an entry id crafted to close its own quoted literal and continue
     // with valid condition grammar. The BODY is clean, so `verify_complete_model`
     // has nothing to say about it, and the id sets still match, so the check
@@ -427,6 +427,7 @@ fn link(objects: &[String], out: &Path) -> compiler::product_api::CompileResult 
         object_dirs: objects.to_vec(),
         output_dir: out.to_string_lossy().into_owned(),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
         lock_path: None,

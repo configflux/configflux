@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-3gk3 / ADR-0047 §5/§6: resolve-time auto-bind of declared-facet
+//! ADR-0047 §5/§6: resolve-time auto-bind of declared-facet
 //! defaults, the `defaulted_choices` provenance, the `resolve_hash` fold (with
 //! the runtime_api lockstep cross-validation), and the `E_RESOLVE_FACET_UNBOUND`
 //! usage error. Black-box, end-to-end through the public product/loader/runtime
@@ -83,6 +83,7 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -301,7 +302,7 @@ fn open_request_with(
 
 /// The same bridge with the `resolve_hash` supplied explicitly, so a test can
 /// present a hash that is well-formed but does NOT belong to the payload it
-/// rides on (configflux-zr6m). Every other bridge above forwards the loader's
+/// rides on. Every other bridge above forwards the loader's
 /// own hash, which is exactly why none of them can reach the forgery case.
 fn open_request_parts(
     resolved: &ResolveResult,
@@ -326,7 +327,7 @@ fn open_request_parts(
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
@@ -335,7 +336,7 @@ fn tempdir_for(test_name: &str) -> PathBuf {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-secb.3 (ADR-0057 §D6) — T7: the runtime lockstep, and the
+// ADR-0057 §D6 — T7: the runtime lockstep, and the
 // fail-open hole a guard that forgot `implied_choices` would leave behind
 // ---------------------------------------------------------------------------
 
@@ -395,7 +396,7 @@ fn runtime_open_cross_validates_implied_choices_as_sole_provenance() {
     // the open fails closed.
     //
     // Dropping every provenance map instead is no longer an escape either:
-    // configflux-zr6m removed the all-empty fast path, so that payload is
+    // the all-empty fast path is gone, so that payload is
     // recomputed like any other and rejected. It has its own test below
     // (`runtime_open_rejects_a_provenance_downgrade_that_zeroes_every_map`).
     let mut edited = implied.clone();
@@ -424,7 +425,7 @@ fn runtime_open_cross_validates_implied_choices_as_sole_provenance() {
             .unwrap_or_default()
             .contains("implied_choices"),
         "the remediation must NAME the field that was dropped, or it points the \
-         user at the wrong one — the drift configflux-j2jj records; got {:?}",
+         user at the wrong one; got {:?}",
         diagnostic.hint
     );
 
@@ -444,7 +445,7 @@ fn runtime_open_rejects_a_bridge_that_forgets_implied_choices() {
     let state = selection_state(&compiled.handle, "all", tags);
 
     let mut implied = BTreeMap::new();
-    // configflux-v93p: a DECLARED, in-domain facet. This arm is about the
+    // A DECLARED, in-domain facet. This arm is about the
     // RUNTIME bridge, not about the resolve-surface screen that now rejects an
     // undeclared implied facet, so the payload has to be one the screen
     // accepts. `region` deliberately repeats the context tag above, which
@@ -490,7 +491,7 @@ fn runtime_open_rejects_a_bridge_that_forgets_implied_choices() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-zr6m — `runtime_open` cross-validates EVERY snapshot, including
+// `runtime_open` cross-validates EVERY snapshot, including
 // the one whose provenance is entirely empty
 // ---------------------------------------------------------------------------
 
@@ -643,7 +644,7 @@ fn runtime_open_rejects_a_provenance_downgrade_that_zeroes_every_map() {
     // Held against the const the hint is BUILT from, not against a list copied
     // out of it. Naming every field the pre-image folds in is the hint's whole
     // job, and `RESOLVE_HASH_SELECTION_FIELDS` is the single definition of that
-    // set (configflux-j2jj); asserting one field would leave the hint free to
+    // set; asserting one field would leave the hint free to
     // narrow back to exactly the drift that const exists to prevent.
     let hint = diagnostic.hint.as_deref().unwrap_or_default();
     for field in RESOLVE_HASH_SELECTION_FIELDS.split(", ") {
@@ -658,7 +659,7 @@ fn runtime_open_rejects_a_provenance_downgrade_that_zeroes_every_map() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-secb.3 (ADR-0057 §D6) — T1: the four-level precedence ladder
+// ADR-0057 §D6 — T1: the four-level precedence ladder
 // ---------------------------------------------------------------------------
 
 /// One probe parameter per precedence level, each overridden on its own facet's
@@ -754,7 +755,7 @@ fn probe(resolved: &ResolveResult, param: &str) -> String {
 /// mistake — would silently overwrite a user's explicit choice with a value the
 /// model merely permits, which is the one thing precedence exists to forbid.
 ///
-/// configflux-v93p: all three entries name a DECLARED facet with an in-domain
+/// All three entries name a DECLARED facet with an in-domain
 /// value, so this is also the accepted arm of the declared-ness + domain screen
 /// — the ladder is unchanged for every input the screen lets through. The
 /// rejected arms sit at the end of this file.
@@ -832,7 +833,7 @@ fn implied_choices_sit_above_defaults_and_below_tags_and_choices() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-secb.6 (ADR-0057 §D7) — the requirement block in the lockstep
+// ADR-0057 §D7 — the requirement block in the lockstep
 // ---------------------------------------------------------------------------
 
 /// A single chunk carrying the whole ADR-0057 §D7 shape: a catalogue, a binding
@@ -975,7 +976,7 @@ fn open_request_with_output(
 }
 
 // ---------------------------------------------------------------------------
-// configflux-v93p — the declared-ness + domain screen on `implied_choices`
+// The declared-ness + domain screen on `implied_choices`
 // ---------------------------------------------------------------------------
 
 /// A catalogue and the binding that draws from it, with NO derive table and no

@@ -20,3 +20,5 @@ mod authority_tests;
 mod cas_field_routing_tests;
 #[cfg(test)]
 mod hash_format_tests;
+#[cfg(test)]
+mod backend_flag_tests;

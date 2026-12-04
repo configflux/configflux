@@ -1,0 +1,6 @@
+features
+    r
+        optional
+            a
+constraints
+    sum(a)

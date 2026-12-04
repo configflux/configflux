@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Variable-connectivity bipartite graph partitioner — configflux-0qo3,
+//! Variable-connectivity bipartite graph partitioner,
 //! per ADR-0012 §2 (rung-3 scope partitioning).
 //!
 //! Splits a `Vec<ConditionExpr>` into clusters whose variable sets are
@@ -16,8 +16,8 @@
 //! input produce bit-identical `PartitionPlan` output.
 //!
 //! This module operates only on `ConditionExpr` trees and variable
-//! name strings — no CUDD, no BDD construction. Downstream sub-issues
-//! (configflux-vmlb) wire the produced plan into the per-cluster BDD
+//! name strings — no CUDD, no BDD construction. Downstream, the multi-part emitter
+//! wires the produced plan into the per-cluster BDD
 //! emission pipeline.
 
 use super::ConditionExpr;
@@ -244,7 +244,7 @@ fn collect_variables(expr: &ConditionExpr) -> BTreeSet<(String, String)> {
 }
 
 /// Count the distinct `(tag, value)` variables referenced across a slice
-/// of parsed clauses (configflux-9pjy.2 / ADR-0039). This is the
+/// of parsed clauses (ADR-0039). This is the
 /// `total_vars_hint` the soft-budget derivation
 /// (`resource_budget::derive_knobs`) uses to project the unique-table
 /// footprint and decide whether to derive a `cluster_size`. Pure and
@@ -279,7 +279,7 @@ fn walk(expr: &ConditionExpr, out: &mut BTreeSet<(String, String)>) {
                 walk(child, out);
             }
         }
-        // Expanded before emission (configflux-secb.2 / ADR-0057 §D5), so an
+        // Expanded before emission (ADR-0057 §D5), so an
         // unexpanded node references no variable slot here.
         ConditionExpr::FacetCompare { .. } => {}
     }

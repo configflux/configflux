@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// CUDD-side compiler construction round-trip — configflux-wbzw.
+// CUDD-side compiler construction round-trip.
 //
-// Acceptance bar 4 from the wbzw task description:
+// The acceptance bar for the CUDD-side construction:
 // "Run --construction=cudd on the FAMA `requires` fixture (or one
 //  loop fixture) and assert: produced .ccm decodes via solver,
 //  valid_options returns a non-empty result, no panic."
@@ -14,8 +14,8 @@
 // + `Session<OxiddBackend>` must succeed; `valid_options` over a known
 // facet must return a non-empty result without panic.
 //
-// This test does NOT run the gf2o-acceptance fixture (10k×50/50) — that
-// belongs to `configflux-vfx4` per ADR-0011 §"Follow-on work".
+// This test does NOT run the 10k×50/50 acceptance fixture — that
+// belongs to the CUDD-side re-bench per ADR-0011 §"Follow-on work".
 
 use std::collections::BTreeMap;
 use std::fs;
@@ -147,7 +147,7 @@ fn cudd_and_in_crate_paths_are_semantically_equivalent() {
     // small model: building the same `ConditionModel` under both
     // paths must produce the same `valid_options` per facet.
     //
-    // configflux-mwyp / ADR-0012: under the v2 wire format the
+    // ADR-0012: under the v2 wire format the
     // single-file `build_ccm_artifact_with_construction` byte stream
     // is no longer round-trip-loadable in isolation — the solver only
     // accepts the v2 multi-part directory layout. We therefore route
@@ -202,7 +202,7 @@ fn cudd_and_in_crate_paths_are_semantically_equivalent() {
 }
 
 // ----------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5: the facet-to-facet comparison form.
+// ADR-0057 §D5: the facet-to-facet comparison form.
 //
 // The form is expanded into the core grammar by `parse_condition_model` before
 // either backend sees it, so both fold an IDENTICAL tree through their existing
@@ -294,10 +294,10 @@ fn load(dir: &PathBuf) -> Session<OxiddBackend> {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
 fn tempdir_for(test_name: &str) -> PathBuf {
-    temp_dirs::unique_temp_dir("configflux-wbzw", test_name)
+    temp_dirs::unique_temp_dir("configflux-compiler-cudd-roundtrip", test_name)
 }

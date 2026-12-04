@@ -15,7 +15,7 @@ pub(super) const FALSE_REF: u32 = 0;
 pub(super) const TRUE_REF: u32 = 1;
 
 /// Default per-table cap for the three apply-memo HashMaps
-/// (`not_memo`, `and_memo`, `or_memo`). bd-93oj observed >7 GB RSS at
+/// (`not_memo`, `and_memo`, `or_memo`). Profiling observed >7 GB RSS at
 /// the 10k+cross-tree=50/50 fixture before bounding. Each entry is
 /// roughly 24-32 B amortised in `HashMap`, so 1,048,576 entries caps
 /// each table around 32-48 MB, an order of magnitude below the
@@ -24,14 +24,18 @@ pub(super) const TRUE_REF: u32 = 1;
 ///
 /// Tunable per-builder via [`BddBuilder::with_memo_cap`].
 ///
-/// configflux-9pjy.2 / ADR-0039: widened from `pub(super)` to
+/// ADR-0039: widened from `pub(super)` to
 /// `pub(crate)` so the soft-budget derivation
 /// (`resource_budget::derive_knobs`) can anchor its memo-table byte
 /// model to the same default cap, re-exported via the `ccm_emitter`
 /// boundary. Crate-internal; not part of the public API.
 pub(crate) const DEFAULT_MEMO_CAP: usize = 1 << 20;
 
-/// Per-build profile counters (configflux-d49v).
+/// Decision-diagram nodes one model may allocate before the compiler
+/// abandons the diagram and writes a SAT-only artifact (ADR-0077 D4).
+pub(crate) const DEFAULT_BDD_NODE_BUDGET: usize = 1 << 25;
+
+/// Per-build profile counters.
 ///
 /// Always tracked; only emitted to stderr when the
 /// `CONFIGFLUX_BDD_BUILDER_PROFILE` env var is set. Tracking cost
@@ -39,7 +43,7 @@ pub(crate) const DEFAULT_MEMO_CAP: usize = 1 << 20;
 /// 10k × 50/50 fixture this adds well under 1 % to wall time and
 /// nothing to peak RSS (the struct is `Copy`, ~80 B inline in
 /// `BddBuilder`). The output is the data point that the
-/// configflux-91xq contingency choice (rung-2.5 algorithmic vs
+/// scale-contingency choice (rung-2.5 algorithmic vs
 /// rung-2-tris CUDD-side build vs rung-3 partitioning) is gated on.
 #[derive(Debug, Default, Clone, Copy)]
 pub(super) struct BddProfile {
@@ -57,8 +61,8 @@ pub(super) struct BddProfile {
     prev_clause_unique_len: usize,
 }
 
-/// Record of the live adaptive memo-cap shrink (configflux-9pjy.4 /
-/// ADR-0039 §5). Surfaced up the emit chain so the compile summary can
+/// Record of the live adaptive memo-cap shrink
+/// (ADR-0039 §5). Surfaced up the emit chain so the compile summary can
 /// report how far the budget pushed the cache down. Byte-neutral: the
 /// shrink only changes cache size, never the emitted BDD bytes (the memos
 /// are caches, not the canonical `unique` table — the
@@ -99,15 +103,15 @@ pub(super) struct BddBuilder {
     or_memo: HashMap<(u32, u32), u32>,
     /// Per-table cap. When any of `not_memo` / `and_memo` / `or_memo`
     /// reaches this size, the table is cleared in full and rebuilt
-    /// from scratch (a "clear-when-full" eviction policy). Per
-    /// bd-93oj, this is preferable to a per-op LRU because the
+    /// from scratch (a "clear-when-full" eviction policy).
+    /// This is preferable to a per-op LRU because the
     /// per-clause apply traffic is highly local — the cost of
     /// rebuilding a recently cleared cache is dominated by hits on
     /// the still-canonical `unique` table, not on the memos.
     memo_cap: usize,
     /// Soft RSS budget in **KiB** (matching [`crate::proc_rss`]'s unit),
     /// or `None` for the byte-identical default path
-    /// (configflux-9pjy.4 / ADR-0039 §5). When `Some`, the builder samples
+    /// (ADR-0039 §5). When `Some`, the builder samples
     /// RSS at the `clear_memos` clause boundary and halves `memo_cap` (down
     /// to [`MEMO_CAP_FLOOR`]) whenever the sample exceeds
     /// `0.85 ×` the budget — trading more clear/rebuild cycles for a lower
@@ -122,15 +126,19 @@ pub(super) struct BddBuilder {
     /// nothing.
     rss_sampler: fn() -> Option<u64>,
     /// The `memo_cap` the builder was constructed with — the baseline the
-    /// adaptive shrink reduces from (configflux-9pjy.4).
+    /// adaptive shrink reduces from.
     initial_memo_cap: usize,
-    /// Count of live `memo_cap` halvings so far (configflux-9pjy.4).
+    /// Count of live `memo_cap` halvings so far.
     /// Surfaced via [`BddBuilder::adaptation`].
     shrink_count: u32,
     /// Build telemetry; emitted on stderr at end of build when the
-    /// `CONFIGFLUX_BDD_BUILDER_PROFILE` env var is set
-    /// (configflux-d49v). Tracking is unconditional but cheap.
+    /// `CONFIGFLUX_BDD_BUILDER_PROFILE` env var is set.
+    /// Tracking is unconditional but cheap.
     profile: BddProfile,
+    /// Nodes this builder may create (ADR-0077 D4); `None` is unbounded.
+    node_budget: Option<usize>,
+    /// Set, and never cleared, once a node past `node_budget` was refused.
+    budget_exceeded: bool,
 }
 
 impl Default for BddBuilder {
@@ -147,6 +155,8 @@ impl Default for BddBuilder {
             initial_memo_cap: DEFAULT_MEMO_CAP,
             shrink_count: 0,
             profile: BddProfile::default(),
+            node_budget: None,
+            budget_exceeded: false,
         }
     }
 }
@@ -156,7 +166,7 @@ impl BddBuilder {
     ///
     /// The eviction-correctness regression test in
     /// `compiler::ccm_emitter::tests` uses this to force frequent clears
-    /// (cap=1) and assert byte-stable output. configflux-9pjy.2 /
+    /// (cap=1) and assert byte-stable output.
     /// ADR-0039 promotes it to production: the soft resource budget
     /// derives a `memo_cap` (`resource_budget::derive_knobs`) that the
     /// emit chain threads down to here as `Some(cap)`. The cap is a
@@ -175,8 +185,8 @@ impl BddBuilder {
     }
 
     /// Construct a builder with a custom apply-memo cap **and** a soft RSS
-    /// budget that drives the live adaptive shrink (configflux-9pjy.4 /
-    /// ADR-0039 §5).
+    /// budget that drives the live adaptive shrink
+    /// (ADR-0039 §5).
     ///
     /// `rss_budget_kib` is the soft target peak resident set in **KiB**
     /// (the unit [`crate::proc_rss::read_vm_rss_kib`] reports). When `Some`,
@@ -222,7 +232,7 @@ impl BddBuilder {
         }
     }
 
-    /// Snapshot of the live adaptive memo-cap shrink (configflux-9pjy.4).
+    /// Snapshot of the live adaptive memo-cap shrink.
     /// Read after a build to surface adaptation in the compile summary.
     pub(super) fn adaptation(&self) -> MemoAdaptation {
         MemoAdaptation {
@@ -233,7 +243,7 @@ impl BddBuilder {
     }
 
     /// Sample RSS and, if over the soft budget, halve the live `memo_cap`
-    /// (configflux-9pjy.4 / ADR-0039 §5). Called from [`Self::clear_memos`]
+    /// (ADR-0039 §5). Called from [`Self::clear_memos`]
     /// — the existing once-per-top-level-clause boundary and the single
     /// apply-loop sampling site (no second sampling site is added,
     /// ADR-0039 §7). No-op (and no sample taken) when no RSS budget is set,
@@ -277,7 +287,7 @@ impl BddBuilder {
     /// `nodes` is `Vec<RawNode>` at exactly 16 B per entry. These
     /// estimates ARE rough — the architect-Q1 verdict is that this
     /// telemetry is enough to disambiguate which contingency rung
-    /// the configflux-91xq escalation should pick.
+    /// the scale escalation should pick.
     pub(super) fn dump_profile(&self) {
         if std::env::var_os("CONFIGFLUX_BDD_BUILDER_PROFILE").is_none() {
             return;
@@ -324,7 +334,7 @@ impl BddBuilder {
     /// clause's intermediate frontier. Also called internally when
     /// any single memo table reaches `memo_cap`.
     pub(super) fn clear_memos(&mut self) {
-        // d49v telemetry: clear_memos() is the canonical clause
+        // Profile-counter telemetry: clear_memos() is the canonical clause
         // boundary signal in build_bdd_bin_with_builder (it is the
         // only call site outside per-table cap clears in not/and/or).
         // Record peaks BEFORE clearing so the highest pre-clear sizes
@@ -353,14 +363,14 @@ impl BddBuilder {
         self.not_memo.clear();
         self.and_memo.clear();
         self.or_memo.clear();
-        // configflux-9pjy.4 / ADR-0039 §5: the live adaptive lever. At this
+        // ADR-0039 §5: the live adaptive lever. At this
         // same clause boundary (the single apply-loop sampling site), sample
         // RSS and, if over the soft budget, halve the live memo_cap toward
         // the floor. No-op when no RSS budget is set, so the unbudgeted path
         // is byte- and behaviour-identical. Byte-neutral when active: only
         // the cache size changes, never `unique`/`nodes`/the emitted bytes.
         self.maybe_shrink_memo_cap();
-        // configflux-d49v: optional periodic checkpoint so a build
+        // Optional periodic checkpoint so a build
         // killed by resource_guard at clause N still leaves the most
         // recent profile snapshot in the log (otherwise dump_profile
         // only fires at end-of-build). Interval defaults to 100; set
@@ -386,6 +396,21 @@ impl BddBuilder {
                 );
             }
         }
+    }
+
+    /// Bound the nodes this builder creates (ADR-0077 D4); `None` lifts it.
+    pub(super) fn set_node_budget(&mut self, budget: Option<usize>) {
+        self.node_budget = budget;
+    }
+
+    /// Whether a node was refused for the budget; once true, stays true.
+    pub(super) fn budget_exceeded(&self) -> bool {
+        self.budget_exceeded
+    }
+
+    /// The number of nodes this builder has created.
+    pub(super) fn allocated_nodes(&self) -> usize {
+        self.nodes.len()
     }
 
     pub(super) fn var(&mut self, var_index: u32) -> u32 {
@@ -478,6 +503,12 @@ impl BddBuilder {
         let key = (var_index, low, high);
         if let Some(id) = self.unique.get(&key) {
             return *id;
+        }
+        // ADR-0077 D4: past the budget no node is created; the caller
+        // abandons the diagram, so the stand-in result is never serialized.
+        if self.budget_exceeded || self.node_budget.is_some_and(|b| self.nodes.len() >= b) {
+            self.budget_exceeded = true;
+            return FALSE_REF;
         }
         let id = self.nodes.len() as u32 + 2;
         self.nodes.push(RawNode {

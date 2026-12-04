@@ -469,8 +469,7 @@ fn normalize_runtime_snapshot_state(
                     dirty_since_unix_ms: now_unix_ms,
                     reset_deadline_unix_ms: None,
                     // A synthesized metadata entry carries no hard cap; the
-                    // session-lease deadline is populated from policy below
-                    // (configflux-h6wc).
+                    // session-lease deadline is populated from policy below.
                     hard_cap_deadline_unix_ms: None,
                     generation,
                     intent: OverrideIntent::default(),
@@ -509,8 +508,8 @@ fn normalize_runtime_snapshot_state(
     });
     for (scope_root, entries) in &snapshot.dirty_metadata {
         for (path, metadata) in entries {
-            // Rebuild a schedule entry PER persisted bound (ADR-0037 Decision 3,
-            // configflux-h6wc): the session-lease deadline and the hard-cap
+            // Rebuild a schedule entry PER persisted bound (ADR-0037 Decision 3):
+            // the session-lease deadline and the hard-cap
             // deadline each get their own kind-tagged entry, so the active driver
             // fires both terminal events on their own schedules and classifies
             // each from the entry's `kind` alone. A pre-dual-bound snapshot has
@@ -613,7 +612,7 @@ fn normalize_audit_state(snapshot: &mut RuntimeSnapshot) {
 }
 
 fn sort_and_dedup_schedule_entries(entries: &mut Vec<AutoResetScheduleEntry>) {
-    // `kind` participates in the ordering and the dedup key (configflux-h6wc):
+    // `kind` participates in the ordering and the dedup key:
     // a session-lease and a hard-cap entry for the same path/generation that
     // happen to share a deadline are DISTINCT terminal events and must both
     // survive. Ordering by deadline first preserves the due-prefix scan the
@@ -643,12 +642,17 @@ fn sort_and_dedup_schedule_entries(entries: &mut Vec<AutoResetScheduleEntry>) {
     });
 }
 
+/// The lazy reset pass (ADR-0037): revert every dirty write whose deadline is
+/// at or before `now_unix_ms`, and return what it reverted so the calling
+/// operation reports it in its result's `applied_resets` (ADR-0066 D1). Only
+/// operations that return the snapshot run it; the reads report expiry with
+/// [`dirty_entry_expired`] instead (ADR-0066 D2).
 fn apply_due_auto_resets(
     snapshot: &mut RuntimeSnapshot,
     now_unix_ms: u64,
-) -> std::result::Result<(), Diagnostic> {
+) -> std::result::Result<Vec<AppliedReset>, Diagnostic> {
     if snapshot.auto_reset_scheduler.pending.is_empty() {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     sort_and_dedup_schedule_entries(&mut snapshot.auto_reset_scheduler.pending);
@@ -659,7 +663,7 @@ fn apply_due_auto_resets(
         .take_while(|entry| entry.deadline_unix_ms <= now_unix_ms)
         .count();
     if due_count == 0 {
-        return Ok(());
+        return Ok(Vec::new());
     }
 
     let due_entries: Vec<AutoResetScheduleEntry> = snapshot
@@ -668,11 +672,23 @@ fn apply_due_auto_resets(
         .drain(0..due_count)
         .collect();
 
+    let mut applied = Vec::new();
     for entry in due_entries {
-        revert_due_entry(snapshot, &entry, now_unix_ms, "timeout")?;
+        applied.extend(revert_due_entry(snapshot, &entry, now_unix_ms, "timeout")?);
     }
 
-    Ok(())
+    Ok(applied)
+}
+
+/// Whether the next reset pass would revert this dirty entry at `now_unix_ms`:
+/// a deadline it carries has passed. The pass reverts on either persisted bound
+/// (normalization schedules one entry per bound), so both count here, which
+/// keeps a read's `expired` answer equal to what the next call reverts.
+fn dirty_entry_expired(metadata: &DirtyEntryMetadata, now_unix_ms: u64) -> bool {
+    [metadata.reset_deadline_unix_ms, metadata.hard_cap_deadline_unix_ms]
+        .into_iter()
+        .flatten()
+        .any(|deadline_unix_ms| deadline_unix_ms <= now_unix_ms)
 }
 
 /// Validate a due schedule entry against the current dirty state, returning the
@@ -681,7 +697,7 @@ fn apply_due_auto_resets(
 /// entry (a newer write replaced it, or the deadline no longer matches), in
 /// which case the caller skips it. Shared by the lazy auto-reset path
 /// (`apply_due_auto_resets`) and the active cap/lease driver
-/// (`drive_override_lifecycle`, configflux-ccql.4) so neither reimplements the
+/// (`drive_override_lifecycle`) so neither reimplements the
 /// generation/deadline staleness guards.
 fn validate_due_schedule_entry(
     snapshot: &RuntimeSnapshot,
@@ -701,8 +717,8 @@ fn validate_due_schedule_entry(
         .get(&entry.scope_root)
         .and_then(|values| values.get(&entry.path))
         .cloned()?;
-    // Match the entry's deadline against the persisted bound for ITS kind
-    // (configflux-h6wc): a lease entry must still match the session-lease
+    // Match the entry's deadline against the persisted bound for ITS kind:
+    // a lease entry must still match the session-lease
     // deadline, a hard-cap entry the hard-cap deadline. A bound that was cleared
     // or moved (e.g. an escalation disarmed the lease) makes the entry stale.
     let persisted_deadline = match entry.kind {
@@ -723,18 +739,19 @@ fn validate_due_schedule_entry(
 /// the committed-or-baseline value and emit the `ResetApplied` /
 /// `DirtyStateChanged` runtime events plus the durable `Reset` audit event. This
 /// is the per-entry body that was previously inlined in `apply_due_auto_resets`,
-/// extracted verbatim so the active driver (configflux-ccql.4) reuses the exact
+/// extracted verbatim so the active driver reuses the exact
 /// same reset mechanics rather than reimplementing them. A stale/superseded
-/// entry is a no-op (`Ok(())`). `cause` labels the `ResetApplied` event payload
-/// ("timeout" for the lazy path; the active driver passes its own cause).
+/// entry is a no-op (`Ok(None)`); a live one returns the reset it applied.
+/// `cause` labels the `ResetApplied` event payload ("timeout" for the lazy
+/// path; the active driver passes its own cause).
 fn revert_due_entry(
     snapshot: &mut RuntimeSnapshot,
     entry: &AutoResetScheduleEntry,
     now_unix_ms: u64,
     cause: &str,
-) -> std::result::Result<(), Diagnostic> {
+) -> std::result::Result<Option<AppliedReset>, Diagnostic> {
     let Some((metadata, old_value)) = validate_due_schedule_entry(snapshot, entry) else {
-        return Ok(());
+        return Ok(None);
     };
 
     let baseline_parameter =
@@ -749,7 +766,7 @@ fn revert_due_entry(
     );
 
     snapshot.persistence_journal_sequence = snapshot.persistence_journal_sequence.saturating_add(1);
-    emit_runtime_event(
+    let event_id = emit_runtime_event(
         snapshot,
         RuntimeEventKind::ResetApplied,
         now_unix_ms,
@@ -791,7 +808,14 @@ fn revert_due_entry(
         None,
         None,
     );
-    Ok(())
+    Ok(Some(AppliedReset {
+        scope_root: entry.scope_root.clone(),
+        path: entry.path.clone(),
+        cause: cause.to_string(),
+        event_id,
+        generation: entry.generation,
+        deadline_unix_ms: entry.deadline_unix_ms,
+    }))
 }
 
 fn clear_dirty_entry(snapshot: &mut RuntimeSnapshot, scope_root: &str, path: &str, generation: u64) {
@@ -903,13 +927,13 @@ fn apply_dirty_write(
         reset_deadline_unix_ms,
         // The write path schedules only the session-lease bound; a hard cap is
         // set by operator-supplied `OverrideTimeBounds` threading (a sibling
-        // task, configflux-h6wc follow-up). `None` here means no hard-cap entry
+        // follow-up task). `None` here means no hard-cap entry
         // is scheduled for a plain write.
         hard_cap_deadline_unix_ms: None,
         generation: next_generation,
-        // Governance intent supplied by the caller (configflux-irid). The
+        // Governance intent supplied by the caller. The
         // operator declares it at `SetParameter[Atomically]` time and it is
-        // persisted here so the active cap/lease driver (configflux-ccql.4) sees
+        // persisted here so the active cap/lease driver sees
         // a real compensating override WITHOUT a pre-seeded snapshot. Callers that
         // do not declare an intent pass `OverrideIntent::default()` (Experimental)
         // — abandoned-experiment cleanup remains the safe default.
@@ -1059,7 +1083,7 @@ struct ProvenanceLineageEntryCanonical<'a> {
     actor: &'a str,
     reason: Option<&'a str>,
     timestamp_unix_ms: u64,
-    // The override-layer governance intent (configflux-ts7z). Included in the
+    // The override-layer governance intent. Included in the
     // content address so it is part of the entry's identity, not cosmetic
     // metadata bolted on afterwards — flipping experimental<->compensating yields
     // a different `entry_id`, the same way re-parenting does. Adding it changes
@@ -1077,7 +1101,7 @@ impl ProvenanceLineageEntry {
     /// root.
     ///
     /// Part of the public lineage contract surface: report producers and
-    /// verifiers (configflux-ccql.5 / configflux-ccql.6) build entries through
+    /// verifiers build entries through
     /// this constructor so the content address is computed one way.
     pub fn new(
         state: ProvenanceVersionTriple,
@@ -1113,7 +1137,7 @@ impl ProvenanceLineageEntry {
 /// a 64-char hex string consistent with `model_hash` / `resolve_hash` /
 /// `committed_configuration_id`.
 ///
-/// Public so downstream verifiers (configflux-ccql.6) can verify a reported
+/// Public so downstream verifiers can verify a reported
 /// entry's content address without reconstructing the entry.
 pub fn compute_lineage_entry_content_address(
     state: &ProvenanceVersionTriple,
@@ -1681,7 +1705,7 @@ fn validate_dirty_metadata_overlay(snapshot: &RuntimeSnapshot) -> std::result::R
                 }
             }
             // The hard-cap deadline is validated symmetrically with the
-            // session-lease deadline (configflux-h6wc): both are absolute
+            // session-lease deadline: both are absolute
             // instants at or after `dirty_since`. A bound earlier than
             // `dirty_since` is malformed.
             if let Some(deadline_unix_ms) = metadata.hard_cap_deadline_unix_ms {
@@ -2167,6 +2191,9 @@ fn runtime_open_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
+        // `runtime_open` replaces this with the policy the request asked for.
+        auto_reset_policy: AutoResetPolicy::default(),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -2303,6 +2330,7 @@ fn commit_configuration_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         commit_id: None,
         base_configuration_id: None,
         target_configuration_id: None,
@@ -2330,6 +2358,8 @@ fn rollback_dirty_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        outcome: ROLLBACK_OUTCOME_NOTHING_DIRTY.to_string(),
+        applied_resets: Vec::new(),
         rolled_back_paths: Vec::new(),
         remaining_dirty_paths: Vec::new(),
         rollback_event_id: None,
@@ -2338,6 +2368,30 @@ fn rollback_dirty_failed(
         diagnostics_ref: None,
         diagnostics,
     }
+}
+
+/// A `rollback_dirty` refusal once its reset pass has run (ADR-0066 D3). The
+/// refusal does not undo a reset the pass applied: given the snapshot the pass
+/// left and its resets, the result returns both, with that snapshot's dirty
+/// paths in `remaining_dirty_paths`, so the caller keeps them. With no reset
+/// applied (`None`) it is [`rollback_dirty_failed`], which returns no snapshot.
+fn rollback_dirty_refused(
+    model_hash: String,
+    resolve_hash: String,
+    scope: String,
+    kept: Option<(RuntimeSnapshot, Vec<AppliedReset>)>,
+    diagnostic: Diagnostic,
+) -> RollbackDirtyResult {
+    let mut result = rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+    if let Some((snapshot, applied_resets)) = kept {
+        result.remaining_dirty_paths = collect_dirty_path_selections(&snapshot)
+            .into_iter()
+            .map(|entry| entry.canonical_path)
+            .collect();
+        result.runtime_snapshot = Some(snapshot);
+        result.applied_resets = applied_resets;
+    }
+    result
 }
 
 fn set_parameter_failed(
@@ -2356,6 +2410,7 @@ fn set_parameter_failed(
         scope,
         path,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         parameter: None,
         unsat_core: None,
         error_count: diagnostics.error_count,
@@ -2380,6 +2435,7 @@ fn set_parameters_atomically_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         applied_count: 0,
         rejected_paths,
         dirty_generation_max: 0,
@@ -2408,6 +2464,7 @@ fn list_dirty_parameters_failed(
         scope_root,
         dirty_paths: Vec::new(),
         dirty_count: 0,
+        expired_paths: Vec::new(),
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -2431,6 +2488,7 @@ fn get_dirty_metadata_failed(
         scope,
         path,
         dirty: false,
+        expired: false,
         scope_root: None,
         metadata: None,
         error_count: diagnostics.error_count,
@@ -2454,6 +2512,7 @@ fn set_auto_reset_policy_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         auto_reset_policy: None,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
@@ -2497,6 +2556,7 @@ fn check_for_updates_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         sync_status: None,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
@@ -2519,12 +2579,14 @@ fn pull_updates_failed(
         resolve_hash,
         scope,
         runtime_snapshot: None,
+        applied_resets: Vec::new(),
         applied_paths: Vec::new(),
         conflict_paths: Vec::new(),
         base_configuration_id: None,
         target_configuration_id: None,
         sync_status: None,
         audit_event_id: None,
+        unsat_core: None,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,

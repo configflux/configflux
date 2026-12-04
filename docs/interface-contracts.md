@@ -1,5 +1,7 @@
 # ConfigFlux Interface Contracts (V1 RC Freeze)
 
+Status: frozen
+
 This document freezes the implemented v1 product and loader contracts.
 It is verified against code and tests in:
 - `compiler/src/product_api.rs`
@@ -236,7 +238,7 @@ be handed a subset of the objects, so for the same fault it has only the
 headers to go on and reports `E_LINK_UNRESOLVED_IMPORT`, naming the unit and
 the missing id. Neither form accepts a model the other rejects.
 
-`docs/diagnostics.md` is the generated per-code registry, carrying a cause and a
+[`docs/diagnostics.md`](diagnostics.md) is the generated per-code registry, carrying a cause and a
 remedy for every code the compiler, interpreter and runtime emit; the frozen
 list above is its product-API subset.
 
@@ -648,6 +650,9 @@ Selection diagnostic codes (frozen):
   divergence — a correctness incident, not a tie to break), or when a
   solver-owned `options`/`select`/`set-parameter` query faults internally. Both
   fail closed rather than degrade to legacy.
+- `E_SELECTION_SOLVER_BUDGET_EXHAUSTED` — ADR-0077 D6: the SAT engine stopped
+  at its fixed search budget before a verdict, on `options`, `select` or
+  `explain`. The request fails closed; no partial answer is given.
 
 ### 5.3 Resolution
 
@@ -837,7 +842,7 @@ Export diagnostic codes (frozen):
   `generated_at` are unchanged, so `bom_hash` is unaffected; this field is
   absent from the wire form when unset and does NOT bump `schema_version`.
 
-Software BOM payload contract is frozen in `docs/software-bom-schema.md`.
+Software BOM payload contract is frozen in [`docs/software-bom-schema.md`](software-bom-schema.md).
 
 Software BOM diagnostic codes (frozen):
 - `E_SBOM_PROFILE_INVALID`
@@ -919,6 +924,33 @@ no longer independent.
 - `resolved_output`
 - `resolved_component_dependencies`
 - `resolved_artifacts`
+- `event_bus` — object `{ next_sequence, buffer_capacity, events[],
+  dropped_events }`: the session's most recent events, at most
+  `buffer_capacity` of them (512 by default); an event beyond that drops the
+  oldest one and counts it in `dropped_events`. Each event carries `event_id`
+  (`evt-` and 16 hex digits), `sequence`, `event_kind`, `scope`,
+  `timestamp_unix_ms` and a `payload`, and may also carry `actor`, `reason`,
+  `old_value_hash` and `new_value_hash`.
+- `audit_events` — array of the session's audit records in sequence order, each
+  with `event_id` (`audit-` and 16 hex digits), `sequence`, `event_kind`,
+  `scope`, `timestamp_unix_ms`, `actor`, `committed_configuration_id`,
+  `working_configuration_id` and `changed_paths`; a record also carries
+  `reason` when the request gave one, and a commit record carries its base and
+  target configuration ids. A push does not remove records.
+- `auto_reset_policy` — object `{ enabled, default_timeout_ms,
+  per_path_overrides, policy_revision }`: the auto-reset policy the session
+  runs under.
+- `committed_overlay` — object mapping scope root to parameter path to
+  committed value, for example
+  `{"all":{"component.motion_controller.param.pid_gain_trim":0.42}}`; filled by
+  a commit, by `pull-updates` and by a re-open that carries one.
+- `dirty_overlay` — the same shape for uncommitted writes; empty when nothing
+  is dirty.
+- `ccm_ref`, `dirty_generations`, `dirty_metadata`, `auto_reset_scheduler`,
+  `sync_status`, `audit_next_sequence`, `audit_uploaded_sequence`,
+  `persistence_format_version` and `persistence_journal_sequence` — further
+  session state, carried verbatim. A caller stores and returns the snapshot
+  whole ([`docs/runtime-cli-contract.md`](runtime-cli-contract.md) §3a).
 
 Read API in Loop 10:
 - `get_scope_metadata(scope_root)`:
@@ -972,6 +1004,11 @@ Runtime diagnostic codes (frozen):
   an error: it degrades to asserted-only attribution (D7). The check verifies
   that each supplied facet and value exists in the bound model; the symbol table
   carries no cardinality, so it cannot verify that a facet is closed.
+- `E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED` — ADR-0077 D9: the runtime
+  checks constraints only against a decision diagram, so `runtime-open` with
+  solver validation, write enforcement and rejection explanation refuse an
+  artifact whose manifest names the SAT engine with this code, before any other
+  use of the artifact. Models that keep their decision diagram are unaffected.
 - `E_RUNTIME_HASH_MISMATCH`
 - `E_RUNTIME_UNKNOWN_SCOPE`
 - `E_RUNTIME_UNKNOWN_PATH`
@@ -1033,9 +1070,9 @@ Runtime CLI transport diagnostics (frozen):
 - `E_RUNTIME_CLI_RESPONSE_IO`
 
 Detailed operator contract and examples are frozen in:
-- `docs/runtime-cli-contract.md`
-- `docs/runtime-run-matrix.md`
-- `docs/runtime-v2-operations-runbook.md`
+- [`docs/runtime-cli-contract.md`](runtime-cli-contract.md)
+- [`docs/runtime-run-matrix.md`](runtime-run-matrix.md)
+- [`docs/runtime-v2-operations-runbook.md`](runtime-v2-operations-runbook.md)
 
 ### 5.8 Frozen Diagnostic Codes
 
@@ -1050,6 +1087,7 @@ Detailed operator contract and examples are frozen in:
 - `E_SELECTION_UNSATISFIABLE`
 - `E_SELECTION_ENGINE_DIVERGENCE`
 - `E_SELECTION_SOLVER_MODEL_UNAVAILABLE`
+- `E_SELECTION_SOLVER_BUDGET_EXHAUSTED`
 - `E_RESOLVE_MODEL_INVALID`
 - `E_RESOLVE_SCOPE_INVALID`
 - `E_RESOLVE_CONTEXT_UNSATISFIED`
@@ -1073,6 +1111,7 @@ Detailed operator contract and examples are frozen in:
 - `E_RUNTIME_OPEN_INVALID`
 - `E_RUNTIME_OPEN_FACET_DOMAIN_UNKNOWN`
 - `E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE`
+- `E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED`
 - `E_RUNTIME_ARTIFACT_UNKNOWN`
 - `E_RUNTIME_HASH_MISMATCH`
 - `E_RUNTIME_UNKNOWN_SCOPE`
@@ -1104,7 +1143,7 @@ which ones exist. The first thirty are declared by
 binary's transport diagnostics, raised before a request reaches the runtime API
 at all, and §5.7 freezes them on their own.
 
-`docs/diagnostics.md` is the generated per-code registry, carrying a cause and a
+[`docs/diagnostics.md`](diagnostics.md) is the generated per-code registry, carrying a cause and a
 remedy for every code the compiler, interpreter and runtime emit; the frozen
 list above is its loader and runtime subset.
 

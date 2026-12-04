@@ -1,6 +1,6 @@
 #!/usr/bin/env bash
 # Process-level test for SOFTWARE BOM EXPORT through the interpreter BINARY
-# (configflux-x5gb.7, ADR-0061 D3).
+# (ADR-0061 D3).
 #
 # `export-software-bom` is the interpreter's compliance surface: what software,
 # at which versions, with which parameter values, is in the thing I am about to

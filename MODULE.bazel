@@ -34,7 +34,7 @@ crate.from_cargo(
     cargo_lockfile = "//:Cargo.lock",
     manifests = [
         "//:Cargo.toml",
-        # Presentation-only one-shot resolver CLI (ADR-0042, configflux-2awb.2).
+        # Presentation-only one-shot resolver CLI (ADR-0042).
         # Listed so crate_universe sees its path dep (compiler) and produces a
         # complete lockfile resolution. Adds no external dependency beyond what
         # is already vendored (clap / serde / serde_json).
@@ -42,15 +42,15 @@ crate.from_cargo(
         "//compiler:Cargo.toml",
         "//interpreter:Cargo.toml",
         "//runtime:Cargo.toml",
-        # Shared solver-composition crate (ADR-0003 §2 amendment,
-        # configflux-kkhc). Listed so crate_universe sees its path deps
+        # Shared solver-composition crate (ADR-0003 §2 amendment).
+        # Listed so crate_universe sees its path deps
         # (compiler, solver) and produces a complete lockfile resolution. Adds
         # no external dependency beyond what is already vendored.
         "//session_compose:Cargo.toml",
         "//solver:Cargo.toml",
         # cudd-sys fork (MIT) — third_party/cudd-sys is a workspace
-        # member per ADR-0004 §3 second-pass amendment
-        # (configflux-7hn2 / configflux-d1cc). Its manifest must be
+        # member per ADR-0004 §3 second-pass amendment.
+        # Its manifest must be
         # listed here so crate_universe sees its libc dep and produces
         # a complete lockfile resolution. The fork is exposed to the
         # rest of the graph as `//third_party/cudd-sys:cudd_sys` (a

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// CUDD-CHECKPOINT formatting and process-RSS lookup helpers
-// (configflux-8l3b). Sibling of `cudd_build/mod.rs`; split out so the
+// CUDD-CHECKPOINT formatting and process-RSS lookup helpers.
+// Sibling of `cudd_build/mod.rs`; split out so the
 // `mod.rs` line budget (742 lines, grandfathered per ADR-0011 +
 // Amendment 1 §A1.3 single-importer rule) is not blown by the periodic
 // snapshot infrastructure.
@@ -14,7 +14,7 @@
 //      the `_CHECKPOINT=N` interval override).
 //   2. Formatting the process RSS into the `rss_mb` field (the
 //      `/proc/self/status` read itself now lives in the shared,
-//      CUDD-free `crate::proc_rss` util — configflux-9pjy.3 — so the
+//      CUDD-free `crate::proc_rss` util, so the
 //      compile-time progress signal samples RSS the same way).
 //   3. The single `eprintln!` of the `CUDD-CHECKPOINT:` line.
 //
@@ -34,8 +34,7 @@ pub(super) struct CheckpointSnapshot {
 }
 
 /// Default checkpoint interval (clauses per CUDD-CHECKPOINT line).
-/// Mirrors the in-crate `BddBuilder::clear_memos` interval default
-/// from configflux-d49v.
+/// Mirrors the in-crate `BddBuilder::clear_memos` interval default.
 const DEFAULT_INTERVAL: u64 = 100;
 
 /// Decide whether to emit a checkpoint on this clause boundary. The
@@ -113,7 +112,7 @@ mod tests {
     }
 
     // The `/proc/self/status` read smoke test moved with the lifted util
-    // to `crate::proc_rss::tests::read_vm_rss_kib_smoke` (configflux-9pjy.3).
+    // to `crate::proc_rss::tests::read_vm_rss_kib_smoke`.
     // This file keeps only the `rss_mb` formatting test, which is its own
     // responsibility across the single-importer boundary.
 }

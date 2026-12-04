@@ -1,5 +1,7 @@
 # ConfigFlux Glossary
 
+Status: guide
+
 The vocabulary used across ConfigFlux and its documentation. Terms are grouped
 in the order they appear along the pipeline — from the concepts that frame the
 problem, through the model layers and the compiled artifacts, to the act of
@@ -102,7 +104,7 @@ declared constraint silently not enforced. One handle per facet makes that
 collision impossible rather than contained. The runtime reads the binding out
 of the resolved output to decide which writes it enforces, so enforcement is
 either on (the parameter declares a facet) or unambiguously off; see
-`docs/runtime-v2-contract.md` §6.12 and `docs/runtime-c-abi.md` §4.3. See also:
+[`docs/runtime-v2-contract.md`](runtime-v2-contract.md) §6.12 and [`docs/runtime-c-abi.md`](runtime-c-abi.md) §4.3. See also:
 [facet](#facet), [option](#option), [resolution](#resolution),
 [implied choice](#implied-choice).
 

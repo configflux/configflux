@@ -31,7 +31,7 @@ use std::path::Path;
 // `facet_index` did — so every model's `model_hash` rotates this release
 // whether or not it declares either. The two counters MOVE INDEPENDENTLY
 // here: `PRODUCT_SCHEMA_VERSION` stays 4 because no REQUEST or RESULT shape
-// changed (it advances in configflux-secb.6, with the snapshot's `requires`
+// changed (it advances with the snapshot's `requires`
 // block). The gates are genuinely separate — `open_model` compares the
 // request's `schema_version` against `PRODUCT_SCHEMA_VERSION`, while a
 // package is screened by `verify_index_integrity`'s per-chunk comparison
@@ -73,7 +73,7 @@ pub const CMP_DEFAULT_MANIFEST_FILENAME: &str = "cmp.manifest.json";
 pub const CMP_DEFAULT_INDEX_REF: &str = "index.cfir.json";
 pub const CMP_DEFAULT_CHUNK_SET_REF: &str = ".";
 
-// `Clone` (configflux-8nhr): a reader that takes the seven namespaces out of a
+// `Clone`: a reader that takes the seven namespaces out of a
 // chunk by value needs its own copy, now that one parsed chunk is shared by
 // every builder on a call instead of each builder re-reading the file for
 // itself. Cloning the parsed value is what replaces that second read.
@@ -107,7 +107,7 @@ pub struct IrChunk {
     pub catalogues: BTreeMap<String, Catalogue>,
     // Bindings authored in this chunk (ADR-0057 §D3), carried VERBATIM —
     // `derive` tables included. The lowering of `derive` to root conjuncts
-    // lands with `requires` (configflux-secb.5); until then the table has to
+    // lands with `requires`; until then the table has to
     // survive the round trip, or the package would silently mean less than
     // the author wrote.
     #[serde(default)]
@@ -425,7 +425,7 @@ impl CmpManifest {
 }
 
 // Per-thread tallies of the two package reads, for the tests that PIN how many
-// times one operation reads a package (configflux-8nhr).
+// times one operation reads a package.
 //
 // Thread-local rather than a process-wide counter: the Rust harness runs
 // `#[test]` functions on parallel threads and dozens of them load packages, so
@@ -522,7 +522,7 @@ pub fn verify_index_integrity(index: &IrIndex, chunk_dir: impl AsRef<Path>) -> R
 }
 
 /// Integrity-check a package and KEEP the chunks the walk parsed, in
-/// `index.chunks` order (configflux-8nhr).
+/// `index.chunks` order.
 ///
 /// The walk already opens and parses every chunk file to check it, so a caller
 /// that then wants those chunks was reading each file a second time for bytes
@@ -905,7 +905,7 @@ pub fn verify_index_integrity_loading(
 /// noticed — it is computed over [`chunk_hash_from_config`], which already
 /// renders through `Value` — so the packages verified as identical while their
 /// files differed, and no two builds of one model were comparable byte for byte.
-/// Found by configflux-p0jz.1's object-vs-package chunk identity test; ADR-0058
+/// Found by the object-vs-package chunk identity test; ADR-0058
 /// §D4's "link produces the package `compile` produces" oracle cannot hold
 /// without it.
 ///
@@ -1537,7 +1537,7 @@ mod tests {
 
     #[test]
     fn from_config_carries_catalogues_and_bindings_verbatim() {
-        // ADR-0057 §D3: `derive` lowers to root conjuncts in configflux-secb.5.
+        // ADR-0057 §D3: `derive` lowers to root conjuncts later in the pipeline.
         // Until then the table has to survive the round trip untouched, or the
         // compiled package would silently mean less than the author wrote.
         let mut config = Config {

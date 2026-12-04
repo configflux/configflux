@@ -3,7 +3,7 @@
 //! Identifier-rewrite and identifier-enumeration over the typed condition AST.
 //!
 //! These two entry points exist for the model scrubber (`tools/model_scrubber`,
-//! configflux-p2sz.4 / ADR-0034). The scrubber must pseudonymize every
+//! ADR-0034). The scrubber must pseudonymize every
 //! identifier embedded in a `condition` string while preserving the constraint
 //! structure *exactly*. A regex/string rename cannot reliably tell an
 //! identifier from surrounding syntax, so ADR-0034 D3 mandates: parse the
@@ -74,7 +74,7 @@ fn collect(expr: &ConditionExpr, acc: &mut ConditionIdentifiers) {
                 collect(child, acc);
             }
         }
-        // configflux-secb.2 / ADR-0057 §D5: BOTH operands are facet
+        // ADR-0057 §D5: BOTH operands are facet
         // identifiers, so both belong in `tags`. Missing the right-hand one
         // would leave a real facet name un-pseudonymized in scrubbed output
         // (ADR-0034 D3). Neither is an option literal, so `options` is
@@ -147,7 +147,7 @@ fn substitute(
             ConditionExpr::ExactlyOneOf(substitute_children(children, rename_tag, rename_literal))
         }
         // `rename_tag` applies to both operands; `rename_literal` has no
-        // meaning here because neither side is a literal (configflux-secb.2).
+        // meaning here because neither side is a literal.
         ConditionExpr::FacetCompare { left, op, right } => ConditionExpr::FacetCompare {
             left: rename_tag(left),
             op: op.clone(),
@@ -213,7 +213,7 @@ fn serialize(expr: &ConditionExpr, parent: Prec) -> String {
         ConditionExpr::AnyOf(children) => serialize_call("any_of", children),
         ConditionExpr::AllOf(children) => serialize_call("all_of", children),
         ConditionExpr::ExactlyOneOf(children) => serialize_call("exactly_one_of", children),
-        // configflux-secb.2 / ADR-0057 §D5: the right-hand side is rendered
+        // ADR-0057 §D5: the right-hand side is rendered
         // BARE. Quoting it would turn a facet comparison into a literal
         // comparison, so the round-trip guarantee this serializer owes the
         // scrubber would silently change the condition's meaning.

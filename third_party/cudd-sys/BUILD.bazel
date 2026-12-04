@@ -1,6 +1,6 @@
 # Bazel build for the cudd-sys fork (MIT, in-tree).
 #
-# Per ADR-0004 §3 second-pass amendment (2026-05-09, configflux-7hn2),
+# Per ADR-0004 §3 second-pass amendment (2026-05-09),
 # this is the only crate permitted to declare a Rust → CUDD FFI surface.
 # It links against the hand-authored cc_library at
 # `//third_party/cudd:cudd` (vendored CUDD 3.0.0, BSD-3-Clause). The

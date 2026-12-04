@@ -9,12 +9,11 @@
 #include <utility>
 
 #include "configflux/ros2/runtime_parameter_path.h"
+#include "configflux/sdk/protocol_version.h"
 
 namespace configflux::ros2 {
 
 namespace {
-
-constexpr uint32_t kSchemaVersion = 1;
 
 void SkipJsonWhitespace(std::string_view json, size_t* cursor) {
   while (*cursor < json.size() &&
@@ -136,21 +135,13 @@ RuntimeControlAdapter::RuntimeControlAdapter(sdk::RuntimeSession* session)
 
 RuntimeControlResult RuntimeControlAdapter::CommitConfiguration(
     const CommitConfigurationServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(
-        sdk::RuntimeSdkStatus::kInvalidArgument,
-        "commit_configuration requires runtime_snapshot_json");
-  }
-
   std::string actor = request.context.actor;
   if (actor.empty()) {
     actor = "ros2.commit_configuration";
   }
 
   std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
   payload.append(R"(,"actor":")");
   payload.append(EscapeJsonString(actor));
   payload.push_back('"');
@@ -188,13 +179,51 @@ RuntimeControlResult RuntimeControlAdapter::CommitConfiguration(
                            "commit_configuration");
 }
 
-RuntimeControlResult RuntimeControlAdapter::RollbackDirty(
-    const RollbackDirtyServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "rollback_dirty requires runtime_snapshot_json");
+RuntimeControlResult RuntimeControlAdapter::SetParametersAtomically(
+    const SetParametersAtomicallyServiceRequest& request) const {
+  std::string actor = request.context.actor;
+  if (actor.empty()) {
+    actor = "ros2.set_parameters_atomically";
   }
 
+  std::string payload = R"({"schema_version":)";
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
+  payload.append(R"(,"writes":[)");
+  for (size_t idx = 0; idx < request.writes.size(); ++idx) {
+    if (idx != 0) {
+      payload.push_back(',');
+    }
+    RuntimeControlResult error;
+    if (!AppendWritePathAndValue(request.writes[idx].ros_parameter_name,
+                                 request.writes[idx].value, "atomic write", &payload,
+                                 &error)) {
+      return error;
+    }
+    payload.push_back('}');
+  }
+  payload.append(R"(],"actor":")");
+  payload.append(EscapeJsonString(actor));
+  payload.push_back('"');
+  if (request.context.reason.has_value() && !request.context.reason->empty()) {
+    payload.append(R"(,"reason":")");
+    payload.append(EscapeJsonString(*request.context.reason));
+    payload.push_back('"');
+  }
+  // Forwarded exactly as sent, blank included; the runtime refuses a blank one.
+  if (request.expected_working_configuration_id.has_value()) {
+    payload.append(R"(,"expected_working_configuration_id":")");
+    payload.append(EscapeJsonString(*request.expected_working_configuration_id));
+    payload.push_back('"');
+  }
+  payload.push_back('}');
+
+  return ExecuteMappedCall(std::move(payload),
+                           &sdk::RuntimeSession::SetParametersAtomically,
+                           "set_parameters_atomically");
+}
+
+RuntimeControlResult RuntimeControlAdapter::RollbackDirty(
+    const RollbackDirtyServiceRequest& request) const {
   std::string actor = request.context.actor;
   if (actor.empty()) {
     actor = "ros2.rollback_dirty";
@@ -202,9 +231,7 @@ RuntimeControlResult RuntimeControlAdapter::RollbackDirty(
 
   const bool subset = !request.rollback_ros_parameter_names.empty();
   std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
   payload.append(R"(,"mode":")");
   payload.append(subset ? "subset" : "all");
   payload.push_back('"');
@@ -238,49 +265,15 @@ RuntimeControlResult RuntimeControlAdapter::RollbackDirty(
                            "rollback_dirty");
 }
 
-RuntimeControlResult RuntimeControlAdapter::CheckForUpdates(
-    const CheckForUpdatesServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "check_for_updates requires runtime_snapshot_json");
-  }
-
-  std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
-  payload.append(R"(,"backend_connected":)");
-  payload.append(JsonBool(request.backend_connected));
-  if (request.pending_update_summary.has_value() &&
-      !request.pending_update_summary->empty()) {
-    payload.append(R"(,"pending_update_summary":")");
-    payload.append(EscapeJsonString(*request.pending_update_summary));
-    payload.push_back('"');
-  }
-  payload.push_back('}');
-
-  return ExecuteMappedCall(std::move(payload), &sdk::RuntimeSession::CheckForUpdates,
-                           "check_for_updates");
-}
-
 RuntimeControlResult RuntimeControlAdapter::PullUpdatesAction(
     const PullUpdatesActionRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "pull_updates requires runtime_snapshot_json");
-  }
-
   std::string actor = request.context.actor;
   if (actor.empty()) {
-    actor = request.source == PullUpdatesSource::kDirectPush
-                ? "ros2.reconcile_offline"
-                : "ros2.pull_updates";
+    actor = "ros2.reconcile_offline";
   }
 
   std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
   payload.append(R"(,"actor":")");
   payload.append(EscapeJsonString(actor));
   payload.push_back('"');
@@ -289,40 +282,19 @@ RuntimeControlResult RuntimeControlAdapter::PullUpdatesAction(
     payload.append(EscapeJsonString(*request.context.reason));
     payload.push_back('"');
   }
-  payload.append(R"(,"backend_connected":)");
-  payload.append(JsonBool(request.backend_connected));
-  const std::string source_json = PullUpdatesSourceToJson(request.source);
-  if (source_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "pull_updates has unknown source");
-  }
-  payload.append(R"(,"source":")");
-  payload.append(source_json);
-  payload.push_back('"');
-  payload.append(R"(,"writes":[)");
+  // A ROS caller is not a backend: every pull is a direct push (ADR-0073 D3).
+  payload.append(R"(,"backend_connected":false,"source":"direct_push","writes":[)");
 
   for (size_t idx = 0; idx < request.writes.size(); ++idx) {
-    std::string runtime_path;
-    if (!parameter_path::NormalizeRuntimePath(request.writes[idx].ros_parameter_name,
-                                              &runtime_path)) {
-      return BuildTransportError(
-          sdk::RuntimeSdkStatus::kInvalidArgument,
-          "invalid pull write path: " + request.writes[idx].ros_parameter_name);
-    }
     if (idx != 0) {
       payload.push_back(',');
     }
-    payload.append(R"({"path":")");
-    payload.append(EscapeJsonString(runtime_path));
-    payload.append(R"(","value":)");
-    if (const auto* double_value = std::get_if<double>(&request.writes[idx].value);
-        double_value != nullptr && !std::isfinite(*double_value)) {
-      return BuildTransportError(
-          sdk::RuntimeSdkStatus::kInvalidArgument,
-          "invalid pull write value for path: " + runtime_path +
-              " (non-finite double)");
+    RuntimeControlResult error;
+    if (!AppendWritePathAndValue(request.writes[idx].ros_parameter_name,
+                                 request.writes[idx].value, "pull write", &payload,
+                                 &error)) {
+      return error;
     }
-    payload.append(PullUpdateValueToJson(request.writes[idx].value));
     if (request.writes[idx].before_leaf_hash.has_value() &&
         !request.writes[idx].before_leaf_hash->empty()) {
       payload.append(R"(,"before_leaf_hash":")");
@@ -347,12 +319,6 @@ RuntimeControlResult RuntimeControlAdapter::PullUpdatesAction(
   }
   payload.append(R"(,"full_snapshot":)");
   payload.append(JsonBool(request.full_snapshot));
-  if (request.pending_update_summary.has_value() &&
-      !request.pending_update_summary->empty()) {
-    payload.append(R"(,"pending_update_summary":")");
-    payload.append(EscapeJsonString(*request.pending_update_summary));
-    payload.push_back('"');
-  }
   if (request.target_configuration_id.has_value() &&
       !request.target_configuration_id->empty()) {
     payload.append(R"(,"target_configuration_id":")");
@@ -366,16 +332,9 @@ RuntimeControlResult RuntimeControlAdapter::PullUpdatesAction(
 }
 
 RuntimeControlResult RuntimeControlAdapter::GetSyncStatus(
-    const GetSyncStatusServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "get_sync_status requires runtime_snapshot_json");
-  }
-
+    const GetSyncStatusServiceRequest& /*request*/) const {
   std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
   payload.push_back('}');
 
   return ExecuteMappedCall(std::move(payload), &sdk::RuntimeSession::GetSyncStatus,
@@ -384,16 +343,8 @@ RuntimeControlResult RuntimeControlAdapter::GetSyncStatus(
 
 RuntimeControlResult RuntimeControlAdapter::ExportPendingSyncBundle(
     const ExportPendingSyncBundleServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(
-        sdk::RuntimeSdkStatus::kInvalidArgument,
-        "export_pending_sync_bundle requires runtime_snapshot_json");
-  }
-
   std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
+  payload.append(std::to_string(sdk::kProtocolSchemaVersion));
   payload.append(R"(,"max_audit_events":)");
   payload.append(std::to_string(request.max_audit_events));
   payload.push_back('}');
@@ -401,27 +352,6 @@ RuntimeControlResult RuntimeControlAdapter::ExportPendingSyncBundle(
   return ExecuteMappedCall(std::move(payload),
                            &sdk::RuntimeSession::ExportPendingSyncBundle,
                            "export_pending_sync_bundle");
-}
-
-RuntimeControlResult RuntimeControlAdapter::PushAuditEvents(
-    const PushAuditEventsServiceRequest& request) const {
-  if (request.runtime_snapshot_json.empty()) {
-    return BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
-                               "push_audit_events requires runtime_snapshot_json");
-  }
-
-  std::string payload = R"({"schema_version":)";
-  payload.append(std::to_string(kSchemaVersion));
-  payload.append(R"(,"runtime_snapshot":)");
-  payload.append(request.runtime_snapshot_json);
-  payload.append(R"(,"backend_connected":)");
-  payload.append(JsonBool(request.backend_connected));
-  payload.append(R"(,"max_events":)");
-  payload.append(std::to_string(request.max_events));
-  payload.push_back('}');
-
-  return ExecuteMappedCall(std::move(payload), &sdk::RuntimeSession::PushAuditEvents,
-                           "push_audit_events");
 }
 
 RuntimeControlResult RuntimeControlAdapter::ExecuteMappedCall(
@@ -468,6 +398,32 @@ RuntimeControlResult RuntimeControlAdapter::ExecuteMappedCall(
     result.reason.append(result.runtime_code);
   }
   return result;
+}
+
+bool RuntimeControlAdapter::AppendWritePathAndValue(std::string_view ros_parameter_name,
+                                                    const PullUpdateValue& value,
+                                                    std::string_view what,
+                                                    std::string* payload,
+                                                    RuntimeControlResult* error) {
+  std::string runtime_path;
+  if (!parameter_path::NormalizeRuntimePath(ros_parameter_name, &runtime_path)) {
+    *error = BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
+                                 "invalid " + std::string(what) +
+                                     " path: " + std::string(ros_parameter_name));
+    return false;
+  }
+  if (const auto* double_value = std::get_if<double>(&value);
+      double_value != nullptr && !std::isfinite(*double_value)) {
+    *error = BuildTransportError(sdk::RuntimeSdkStatus::kInvalidArgument,
+                                 "invalid " + std::string(what) + " value for path: " +
+                                     runtime_path + " (non-finite double)");
+    return false;
+  }
+  payload->append(R"({"path":")");
+  payload->append(EscapeJsonString(runtime_path));
+  payload->append(R"(","value":)");
+  payload->append(PullUpdateValueToJson(value));
+  return true;
 }
 
 bool RuntimeControlAdapter::ExtractJsonStringField(std::string_view json,
@@ -538,18 +494,6 @@ std::string RuntimeControlAdapter::PullUpdateValueToJson(
   json.append(EscapeJsonString(std::get<std::string>(value)));
   json.push_back('"');
   return json;
-}
-
-std::string RuntimeControlAdapter::PullUpdatesSourceToJson(
-    PullUpdatesSource source) {
-  switch (source) {
-    case PullUpdatesSource::kBackend:
-      return "backend";
-    case PullUpdatesSource::kDirectPush:
-      return "direct_push";
-    default:
-      return "";
-  }
 }
 
 std::string RuntimeControlAdapter::EscapeJsonString(std::string_view value) {

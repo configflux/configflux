@@ -2,7 +2,7 @@
 #
 # Validate the hand-written CUE authoring schema (schema.cue) against every
 # authored scenario file and a battery of malformed inputs. Part of the CUE
-# authoring front-end (ADR 0021; configflux-vfrz + configflux-iabu).
+# authoring front-end (ADR 0021).
 #
 # Positive coverage:
 #   - #Config:  every scenario chunk, every examples/ config, and a synthetic
@@ -109,7 +109,7 @@ accept_inline "value on a component param"   '{"package":"p","version":"1","comp
 # (its prev_underscore guard only fires on "__"); the CUE pattern must match.
 accept_inline "trailing single underscore id" '{"package":"p","version":"1","definitions":{"foo_":{"type":"string"}}}' '#Config'
 
-# ADR-0027 Decision 6 carve-out proof (configflux-0zql) — OUTCOME B, measured.
+# ADR-0027 Decision 6 carve-out proof — OUTCOME B, measured.
 # Decision 6 kept detect_definition_cycle (link_verify.rs) under the default-keep
 # rule because B-2 never proved whether CUE rejects a cyclic `inherits` chain.
 # This fixture supplies that missing evidence and resolves it to OUTCOME B: CUE

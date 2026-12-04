@@ -1,5 +1,7 @@
 # ConfigFlux FAQ
 
+Status: guide
+
 Answers to the questions evaluators most often ask about ConfigFlux. Every
 performance figure below is drawn from the
 [published benchmark](benchmarks/public-benchmark.md); where a limit is

@@ -100,7 +100,7 @@ impl<B: SolverBackend> PartitionSession<B> {
         let order = VariableOrder::from_names(part.symbols.variable_order.clone());
         let hints = CapacityHints {
             max_nodes: part.bdd.node_count as usize,
-            // configflux-9pjy.4: no budget threads source on this path —
+            // No budget threads source on this path —
             // keep the historical single-threaded default (`None` ⇒
             // `DEFAULT_THREAD_COUNT` in the backend).
             threads: None,
@@ -139,7 +139,7 @@ impl<B: SolverBackend> PartitionSession<B> {
     /// Local lookup: if this partition's symbol table contains the
     /// compound symbol `{facet}.{value}`, return its variable index.
     /// Used by `Session::apply` to identify which partitions own the
-    /// applied symbol (the bd-0r62 cross-partition apply contract).
+    /// applied symbol (the cross-partition apply contract).
     pub(crate) fn var_for_symbol(&self, compound: &str) -> Option<u32> {
         self.variable_order
             .iter()

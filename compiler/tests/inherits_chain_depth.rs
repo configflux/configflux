@@ -1,9 +1,9 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-l4e7: a deep definition `inherits` chain must fail closed on the
+//! A deep definition `inherits` chain must fail closed on the
 //! INSPECT path, not take the process down.
 //!
-//! The `overrides` chain that configflux-dw9i bounded is nested authored
+//! The depth-bounded `overrides` chain is nested authored
 //! structure, so both parsers refuse it far below any dangerous depth (62 levels
 //! via JSON, 39 inline / 78 dotted-header via TOML — see
 //! `tests/override_chain_depth.rs`). The `inherits` chain is not that shape. It
@@ -14,7 +14,7 @@
 //! ```
 //!
 //! Nesting depth 3, whatever the chain's length. No parser limit applies, so the
-//! pinned limits configflux-jz33 accepts as the bound on nesting do not cover
+//! pinned limits accepted as the bound on nesting do not cover
 //! this at all.
 //!
 //! MEASURED, not reasoned, against the real `configflux-compiler` binary before
@@ -28,12 +28,12 @@
 //! | 30_000       | exit 0   | SIGABRT, "stack overflow"      |
 //! | 40_000       | exit 0   | SIGABRT, "stack overflow"      |
 //!
-//! So the abort premise dw9i was filed on, which did NOT reproduce for the
+//! So the abort premise behind that bound, which did NOT reproduce for the
 //! `overrides` chain, DOES reproduce here — through a shipped verb, on authored
 //! input, with no signal other than the process dying.
 //!
 //! WHY THE LINK STAGE DOES NOT CATCH IT. `link_verify::detect_definition_cycle`
-//! has carried the `MAX_CHAIN_DEPTH` ceiling since configflux-xowl.5, but it
+//! carries the `MAX_CHAIN_DEPTH` ceiling, but it
 //! measures `stack.len()` inside a DFS that shares ONE `states` map across every
 //! root and returns early on `VisitState::Done`. The roots are visited in sorted
 //! id order, so when the ids sort such that the chain's TAIL is reached first,
@@ -66,7 +66,7 @@ const PATHOLOGICAL_DEPTH: usize = 40_000;
 
 /// What an inspect-path refusal reports. The ceiling itself raises a CODELESS
 /// `bail!` — the same shape as its link-side twin, which is how a depth refusal
-/// lands on the product mappers' generic bucket (configflux-py7w). On this path
+/// lands on the product mappers' generic bucket. On this path
 /// the inspect item builder wraps any such error in its own query diagnostic, so
 /// the code an operator sees is this one rather than `E_COMPILE_INPUT_INVALID`.
 const EXPECTED_CODE: &str = "E_INSPECT_QUERY_INVALID";
@@ -137,7 +137,7 @@ struct Outcome {
 
 /// Run one verb against a generated chunk. `args` is everything after `--source`.
 fn run(label: &str, verb: &str, extra: &[&str], source: &str) -> Outcome {
-    let dir = temp_dirs::unique_temp_dir("l4e7-inherits-depth", label);
+    let dir = temp_dirs::unique_temp_dir("inherits-chain-depth", label);
     let chunk = dir.join("chunk.json");
     fs::write(&chunk, source).expect("write the generated chunk");
 

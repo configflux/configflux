@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # Golden + JSON-passthrough + exit-code + determinism validation for
-# `cfx explain` (configflux-2awb.3 / CFX-2, ADR-0042 §3 + ADR-0031 D2/D3 +
+# `cfx explain` (CFX-2, ADR-0042 §3 + ADR-0031 D2/D3 +
 # plan-launch-readiness-v2 §3).
 #
 # The ANCHOR: for two KNOWN-UNSAT selections over the committed cross-facet

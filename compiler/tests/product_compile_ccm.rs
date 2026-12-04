@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-9hi2: the product compile path (`compile_model` ->
+//! The product compile path (`compile_model` ->
 //! `Compiler::emit_ir`) must emit the v2 multi-part `.ccm` directory
 //! alongside the CMP package, `ModelHandle` must surface its path, and the
 //! emitted `.ccm` must be bound to the same `model_hash` as the CMP package
@@ -10,7 +10,7 @@
 //! product/loader API plus the public solver loader: it never reaches into
 //! `ccm_emitter` internals. The key signal is that the solver can construct a
 //! NON-empty `Ccm` from the directory the product compile emitted — i.e. the
-//! `g3f.2` blocker (`load_ccm` falling through to `Ccm::empty()`) is cleared.
+//! blocker (`load_ccm` falling through to `Ccm::empty()`) is cleared.
 
 use std::fs;
 use std::path::{Path, PathBuf};
@@ -48,6 +48,7 @@ fn product_compile_emits_loadable_ccm_bound_to_model_hash() {
         ],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -80,7 +81,7 @@ fn product_compile_emits_loadable_ccm_bound_to_model_hash() {
     );
 
     // (a)+key-signal: the solver constructs a NON-empty Ccm from the emitted
-    // directory (the g3f.2 blocker: load_ccm previously fell through to
+    // directory (the earlier blocker: load_ccm previously fell through to
     // Ccm::empty()).
     let ccm = Session::<OxiddBackend>::load_ccm(&ccm_dir)
         .expect("solver loads the product-emitted .ccm dir");
@@ -155,7 +156,7 @@ fn decode_hex32(s: &str) -> Option<[u8; 32]> {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

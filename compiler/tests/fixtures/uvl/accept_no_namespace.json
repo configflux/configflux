@@ -1,0 +1,19 @@
+{
+  "constraints": {
+    "root_on": {
+      "condition": "r == 'on'"
+    }
+  },
+  "facets": {
+    "r": {
+      "default": "off",
+      "doc": "r",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_no_namespace",
+  "version": "0.0.0"
+}

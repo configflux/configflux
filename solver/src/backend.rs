@@ -8,7 +8,7 @@
 // scaffolding task the trait carries only the minimum surface required to
 // let `Session` stubs compile and run; the full oxidd-audit Section 6
 // surface (formula construction, cofactoring, canonical serialization, etc.)
-// lands in the M1 implementation task `configflux-8dm`. This file does not
+// lands in the M1 implementation. This file does not
 // import `oxidd`; the one file that will is `solver/src/backend_oxidd.rs`,
 // added in M1.
 
@@ -63,7 +63,7 @@ impl VariableOrder {
 
 /// Stable error enum for backend operations. Maps backend-specific
 /// allocation, format, and I/O errors to a solver-facing vocabulary. The
-/// full variant list lands with `configflux-8dm`; this scaffolding set is
+/// full variant list lands with M1; this scaffolding set is
 /// the minimum needed for the `Session` stubs to compile and for
 /// `NullBackend::new_session` to be infallible.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -103,7 +103,7 @@ pub struct CapacityHints {
     /// Suggested upper bound for backend node table entries.
     pub max_nodes: usize,
     /// Requested worker-pool size for the runtime solver session
-    /// (configflux-9pjy.4 / ADR-0039 §6). This is the plumb point for the
+    /// (ADR-0039 §6). This is the plumb point for the
     /// soft resource budget's `max_threads` knob: a caller that wants to
     /// bound (or widen) the oxidd `multi-threading` worker pool sets it
     /// here. `None` ⇒ the backend's historical `DEFAULT_THREAD_COUNT`, so
@@ -124,7 +124,7 @@ pub struct CapacityHints {
 /// This trait carries only the methods required for the M0 `Session`
 /// stubs and smoke test to compile. The full surface — cofactoring,
 /// canonical serialize/deserialize, sat-count, pick-one, introspection —
-/// lands in `configflux-8dm` (M1) alongside `backend_oxidd.rs`. Adding a
+/// lands in M1 alongside `backend_oxidd.rs`. Adding a
 /// method here is a deliberate trait-growth event and requires the
 /// M1 implementation to keep the oxidd wrapper single-file per the
 /// `oxidd-audit.md` Section 5 mitigation plan.
@@ -159,7 +159,7 @@ pub trait SolverBackend: Send {
     /// Rebuild a BDD from its `ccm.bdd.bin` canonical form per ADR-0005
     /// §4 and return a `FormulaHandle` pointing at the primary root.
     ///
-    /// Contract (configflux-8dm.2):
+    /// Contract:
     ///
     ///   - `var_count` is the Boolean variable count the backend must
     ///     materialize before any non-terminal node is reconstructed.
@@ -182,7 +182,7 @@ pub trait SolverBackend: Send {
     /// query: computes the conjunction, checks for the FALSE terminal,
     /// and drops the intermediate BDD without mutating any caller-
     /// visible backend state. Used by `Session::valid_options`
-    /// (configflux-8dm.3) to run the per-option cofactor walk described
+    /// to run the per-option cofactor walk described
     /// in ADR-0004 §1: for every candidate `(facet, value)` variable
     /// `i`, `is_var_sat_under(current, i)` tells the session whether
     /// `value` is still a valid option under the current formula.
@@ -205,7 +205,7 @@ pub trait SolverBackend: Send {
     /// Conjoin `current` with the unit clause `x_var_idx = 1` and
     /// return a new `FormulaHandle` pointing at the resulting BDD.
     ///
-    /// Contract (configflux-8dm.4):
+    /// Contract:
     ///
     ///   - `current` is the session's active-formula handle.
     ///   - `var_idx` is the Boolean variable for the `(facet, value)`
@@ -333,7 +333,7 @@ mod tests {
 
     #[test]
     fn capacity_hints_threads_defaults_to_none() {
-        // configflux-9pjy.4 / ADR-0039 §6: `threads` is the plumb point
+        // ADR-0039 §6: `threads` is the plumb point
         // for the runtime solver session's worker count. The default
         // (`CapacityHints::default()`) MUST leave it `None` so existing
         // callers — every M0/M1 session that does not set a budget — keep
@@ -354,6 +354,22 @@ mod tests {
         };
         assert_eq!(hints.threads, Some(4));
         assert_eq!(hints.max_nodes, 4096);
+    }
+
+    #[test]
+    fn null_backend_hints_returns_the_hints_it_was_constructed_with() {
+        // `hints()` must report the construction-time hints, not a
+        // default value: a non-default `max_nodes` and `threads` must
+        // round-trip through `new_session`.
+        let hints = CapacityHints {
+            max_nodes: 4096,
+            threads: Some(4),
+        };
+        let backend = NullBackend::new_session(VariableOrder::empty(), hints)
+            .expect("null backend is infallible");
+        let got = backend.hints();
+        assert_eq!(got.max_nodes, 4096);
+        assert_eq!(got.threads, Some(4));
     }
 
     #[test]

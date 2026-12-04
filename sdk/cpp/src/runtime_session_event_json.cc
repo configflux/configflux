@@ -5,6 +5,8 @@
 #include <cctype>
 #include <limits>
 
+#include "configflux/sdk/protocol_version.h"
+
 namespace configflux::sdk::internal {
 
 namespace {
@@ -280,11 +282,12 @@ std::optional<RuntimeEventChannel> EventChannelForKind(
 std::string BuildSubscribeEventsRequestJson(uint64_t from_sequence,
                                             uint32_t max_events) {
   const uint32_t clamped_max_events = max_events == 0 ? 1 : max_events;
-  // schema_version tracks compiler::product_api::PRODUCT_SCHEMA_VERSION (bumped
-  // 2 -> 3 for first-class facets, ADR-0047; 3 -> 4 for first-class
-  // constraints, ADR-0054; 4 -> 5 for requirement delivery, ADR-0057 D7);
-  // keep this literal in sync on the next bump.
-  std::string request = R"({"schema_version":5,"from_sequence":)";
+  // schema_version comes from protocol_version.h, which is generated from
+  // compiler::product_api::PRODUCT_SCHEMA_VERSION (ADR-0065 D5), so a bump
+  // reaches this request without an edit here.
+  std::string request = R"({"schema_version":)";
+  request.append(std::to_string(kProtocolSchemaVersion));
+  request.append(R"(,"from_sequence":)");
   request.append(std::to_string(from_sequence));
   request.append(R"(,"max_events":)");
   request.append(std::to_string(clamped_max_events));

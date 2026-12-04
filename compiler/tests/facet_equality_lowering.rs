@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// Lowering of the facet-to-facet comparison form — configflux-secb.2,
+// Lowering of the facet-to-facet comparison form,
 // ADR-0057 §D5.
 //
 // `a == b` means "a and b are bound to the same value", and the ADR pins its
@@ -251,10 +251,10 @@ fn collect_bdds(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
 fn tempdir_for(test_name: &str) -> PathBuf {
-    temp_dirs::unique_temp_dir("configflux-secb2", test_name)
+    temp_dirs::unique_temp_dir("configflux-compiler-facet-equality", test_name)
 }

@@ -1,14 +1,14 @@
 #!/usr/bin/env bash
 # Canonical end-to-end test for examples/03-motor-controller on the
-# solver-wired product stack (configflux-g3f.4).
+# solver-wired product stack.
 #
 # Drives the REAL product binaries through the full pipeline:
 #
-#   compiler compile           -> CMP package + sibling .ccm (9hi2)
+#   compiler compile           -> CMP package + sibling .ccm
 #   interpreter open           -> ModelHandle (carries ccm_ref)
-#   interpreter options        -> solver valid_options for a facet (g3f.2)
+#   interpreter options        -> solver valid_options for a facet
 #   interpreter init-state     -> initial SelectionState (encoder_type pinned)
-#   interpreter select  (x2)   -> two facet applies via solver apply (g3f.2)
+#   interpreter select  (x2)   -> two facet applies via solver apply
 #   interpreter resolve        -> solver sat-gate + compiler-composed result
 #   runtime runtime-open       -> RuntimeSnapshot (handoff via lineage)
 #   runtime get-parameter      -> read pid_gain_trim (runtime-writable)
@@ -17,7 +17,7 @@
 #   runtime set-parameter      -> write to encoder_mode REFUSED: it declares
 #                                 `facet: encoder_type`, so the write is a
 #                                 facet selection the model's constraints
-#                                 govern (05hm, ADR-0064)
+#                                 govern (ADR-0064)
 #   runtime set-parameter      -> control: a path that is no parameter at all
 #                                 is refused earlier, by path validation
 #
@@ -428,7 +428,7 @@ echo "  -> unsat_core names ${RULE_ID}: ${RULE_TEXT}"
 # this model only inside `condition` strings — motor_drive's actual params are
 # control_mode / current_limit / motor_driver / pwm_frequency. There is no such
 # parameter to write, so the compiler's own path validation refuses it before
-# the solver is consulted at all (the D1 ordering configflux-jraj established)
+# the solver is consulted at all (the ADR-0017 amendment D1 ordering)
 # and the code is E_RUNTIME_UNKNOWN_PATH, whatever value is supplied.
 #
 # Keeping it beside step 10 is the point: the two refusals must stay

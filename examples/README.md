@@ -29,10 +29,12 @@ export CONFIGFLUX_COMPILER=/path/to/compiler
 | 4 | [04-fleet-edge-node](04-fleet-edge-node/) | Full pipeline: compile → interpret → resolve → runtime handoff, 3 selection facets, region-conditional component | ~90 |
 | 5 | [05-compose-fleet](05-compose-fleet/) | One model, two named environments × two service scopes; matrix resolve, delivery bundles, a containerized Pattern 1 service, and a standalone debug run | ~140 |
 | 6 | [06-catalogue-polyrepo](06-catalogue-polyrepo/) | **One model, four repositories.** A shared catalogue authored once as typed data, two bindings over it, and three services that declare what they `requires` — one bringing a catalogue of its own; per-site resolution, three named refusals, and the dependency-closure rule | ~290 |
+| 7 | [07-runtime-lifecycle](07-runtime-lifecycle/) | **The runtime write lifecycle over the command line.** Open a session, write a parameter, list and roll back the dirty write, commit, be refused an invalid atomic batch, re-time the auto-reset policy, watch an uncommitted write expire and its reset reported, and re-open from the committed overlay with an identical identity | ~75 (example 03's model) |
 
 If you configure services across environments, start with
 `00-service-multi-env`. If your model is split across repositories, read
-`06-catalogue-polyrepo`. To learn the pipeline from the ground up, start with
+`06-catalogue-polyrepo`. If you integrate a service or a robot with the
+runtime, read `07-runtime-lifecycle`. To learn the pipeline from the ground up, start with
 `01-hello-led` and work through `01`–`05` in order — each builds on concepts
 introduced by the previous one.
 
@@ -45,7 +47,9 @@ stages. Example 05 adds named environments, the delivery bundle, and
 container consumption; it uses the interpreter, `jq` (via the reference
 resolver/verifier), `python3`, and — when available — `docker`. Example 06
 composes one model from four repository directories and uses the compiler,
-`cfx`, and `python3`.
+`cfx`, and `python3`. Example 07 drives one runtime session through every
+write command with the compiler, `cfx`, and the runtime binary, and uses
+`python3` to build each request and check each response.
 
 `export_pack.sh` in this directory is the reference CUE exporter: it resolves
 `inherits` across any number of chunk files against one shared definitions

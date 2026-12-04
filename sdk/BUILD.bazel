@@ -4,3 +4,28 @@ filegroup(
     name = "docs",
     srcs = glob(["**/*.md"]),
 )
+
+# ADR-0065 D9: the sources
+# //tools:schema_version_lint_test scans for stale product `schema_version`
+# literals: scripts, C++ and CMake sources, and the Markdown whose fences it
+# reads. Bazel globs stop at package boundaries, so each owning package hands its
+# own files over; the test cross-checks the union against
+# tools/publishignore_manifest.txt and fails when a package is missing rather
+# than skipping it in silence.
+filegroup(
+    name = "schema_version_scan_sources",
+    srcs = glob(
+        [
+            "**/*.cc",
+            "**/*.cmake",
+            "**/*.h",
+            "**/*.md",
+            "**/*.py",
+            "**/*.sh",
+            "**/CMakeLists.txt",
+        ],
+        # Not every package holds every kind; a missing one must not fail
+        # analysis.
+        allow_empty = True,
+    ),
+)

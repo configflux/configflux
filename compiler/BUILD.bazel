@@ -1,24 +1,25 @@
-load(
-    "@rules_rust//rust:defs.bzl",
-    "rust_binary",
-    "rust_library",
-    "rust_test",
-)
+load("@rules_rust//rust:defs.bzl", "rust_binary", "rust_library", "rust_test")
 
 package(default_visibility = ["//visibility:public"])
 
-exports_files(["Cargo.toml", "cue/schema.cue"])  # schema.cue: //examples:export_pack_test
+exports_files(["Cargo.toml", "cue/schema.cue", "scenarios/s1_water_pump/smoke/cue/00_definitions.cue", "scenarios/s1_water_pump/smoke/cue/10_components.cue", "scenarios/s_labeled_mus/00_definitions.json", "scenarios/s_labeled_mus/10_components.json"])  # schema.cue: //examples:export_pack_test; scenarios: //acceptance:use_cases_replay
 
 COMPILER_LIB_SRCS = [
     "src/ccm_emitter.rs",
     "src/ccm_emitter/bdd.rs",
+    "src/ccm_emitter/bdd_profile_tests.rs",
+    "src/ccm_emitter/cnf.rs",
+    "src/ccm_emitter/cnf_bin.rs",
+    "src/ccm_emitter/cnf_tests.rs",
     "src/ccm_emitter/multi_part.rs",
     "src/ccm_emitter/multi_part_more_tests.rs",
+    "src/ccm_emitter/multi_part_telemetry_tests.rs",
     "src/ccm_emitter/multi_part_tests.rs",
     "src/ccm_emitter/partitioner.rs",
     "src/ccm_emitter/partitioner_tests.rs",
     "src/ccm_emitter/tests.rs",
     "src/ccm_emitter/timings.rs",
+    "src/ccm_emitter/top_level.rs",
     "src/ccm_emitter/var_order.rs",
     "src/ccm_emitter/var_order/force_tests.rs",
     "src/chunk_address_tests.rs",
@@ -38,7 +39,7 @@ COMPILER_LIB_SRCS = [
     "src/conditions/rewrite_tests.rs",
     "src/conditions/selection_eval.rs",
     "src/conditions/selection_eval/tests.rs",
-    # configflux-wbzw: CUDD-side compiler build path. Single-importer
+    # CUDD-side compiler build path. Single-importer
     # module per ADR-0011 + Amendment 1 §A1.3. The cudd_sys dep below
     # is on the COMPILER_LIB_DEPS list because Bazel rust_library deps
     # are per-target (not per-file); the LGPL boundary is enforced at
@@ -89,7 +90,7 @@ COMPILER_LIB_SRCS = [
     "src/progress.rs",
     "src/product_api.rs",
     "src/provenance_sidecar.rs",
-    # configflux-y2ai: the one resolve_hash recipe, shared by loader_api and
+    # The one resolve_hash recipe, shared by loader_api and
     # runtime_api. Leaf module — it imports neither of them.
     "src/resolve_hash.rs",
     "src/resolved_models.rs",
@@ -98,6 +99,7 @@ COMPILER_LIB_SRCS = [
     "src/resource_budget.rs",
     "src/runtime_api/authority.rs",
     "src/runtime_api/authority_tests.rs",
+    "src/runtime_api/backend_flag_tests.rs",
     "src/runtime_api/cas_field_routing_tests.rs",
     "src/runtime_api/contracts.rs",
     "src/runtime_api/commit_identity_ops.rs",
@@ -127,9 +129,19 @@ COMPILER_LIB_SRCS = [
     "src/source_digest_tests.rs",
     "src/sync_transport.rs",
     "src/telemetry_sink.rs",
+    "src/uvl_import/expr.rs",
+    "src/uvl_import/limits.rs",
+    "src/uvl_import/lower.rs",
+    "src/uvl_import/lower_tests.rs",
+    "src/uvl_import/mod.rs",
+    "src/uvl_import/names.rs",
+    "src/uvl_import/refusal_tests.rs",
+    "src/uvl_import/tests.rs",
+    "src/uvl_import/text.rs",
+    "src/uvl_import/tree.rs",
 ]
 
-# Lean dependency set — configflux-4jmc. cudd_sys is NOT here. The CUDD
+# Lean dependency set. cudd_sys is NOT here. The CUDD
 # construction path (`src/cudd_build/`) is gated behind the compiler crate's
 # `cudd` feature (compiler/Cargo.toml [features]); the lean `compiler_lib` built
 # from this list compiles without that feature and links no CUDD C backend. This
@@ -144,7 +156,7 @@ COMPILER_LIB_DEPS = [
     "@crates//:toml",
 ]
 
-# CUDD-bearing dependency set — configflux-4jmc / configflux-wbzw. cudd_sys is
+# CUDD-bearing dependency set. cudd_sys is
 # wired here ONLY because of the single-importer module at
 # `src/cudd_build/mod.rs` (ADR-0011 §2 + Amendment 1 §A1.3), which compiles only
 # under the `cudd` feature. The boundary that ccm_emitter/*.rs MUST NOT import
@@ -152,14 +164,14 @@ COMPILER_LIB_DEPS = [
 # importer; the only compiler-side match is `compiler/src/cudd_build/mod.rs`).
 # The compiler crate's BUSL-1.1 posture (repo-wide per ADR-0046) is unchanged
 # by linking cudd_sys (BSD-3-Clause C source through MIT bindings; both on the
-# deny.toml allow list per ADR-0004 dwwv §3 addendum). Only the few CUDD
-# consumers (compiler_lib_cudd's tests + cudd_construction_roundtrip_test +
-# //tools/gen_synthetic --construction=cudd) link this.
+# deny.toml allow list per the ADR-0004 §3 addendum that adopted CUDD). Only the
+# few CUDD consumers (compiler_lib_cudd's tests + cudd_construction_roundtrip_test
+# + //tools/gen_synthetic --construction=cudd) link this.
 COMPILER_LIB_CUDD_DEPS = COMPILER_LIB_DEPS + [
     "//third_party/cudd-sys:cudd_sys",
 ]
 
-# Shared compile-time data — configflux-4jmc. The lean and cudd-feature builds of
+# Shared compile-time data. The lean and cudd-feature builds of
 # the compiler crate must `include_str!`/`include_bytes!` the same scenario and
 # fixture inputs, so they share one glob (kept identical by construction).
 COMPILER_LIB_COMPILE_DATA = glob([
@@ -169,14 +181,14 @@ COMPILER_LIB_COMPILE_DATA = glob([
     "scenarios/**/*.toml",
     "tests/fixtures/**/*.json",
 ]) + [
-    # configflux-pq2w.1 / ADR-0044 D1: the repo-root VERSION file, baked into
+    # ADR-0044 D1: the repo-root VERSION file, baked into
     # the crate via `include_str!("../../VERSION")` in `provenance_sidecar.rs`
     # so the real workspace version (not the Bazel `0.0.0` default of
     # `env!("CARGO_PKG_VERSION")` for a library) stamps the provenance sidecar
     # and the envelope `tool_version`. Shared by the lean and cudd lib builds;
     # `crate=`-based rust_test targets inherit `compile_data` from the crate.
     "//:VERSION",
-    # configflux-4vb0 / ADR-0056 Amendment 1: the shipped example models, baked
+    # ADR-0056 Amendment 1: the shipped example models, baked
     # into `src/chunk_address_tests.rs` so the chunk-address invariant is
     # asserted over the models the documentation teaches and not only over the
     # scenario packs. They live in another package, so a glob cannot reach them
@@ -209,7 +221,7 @@ rust_library(
     deps = COMPILER_LIB_DEPS,
 )
 
-# CUDD-feature build of the SAME sources — configflux-4jmc. Identical crate
+# CUDD-feature build of the SAME sources. Identical crate
 # (crate_name = "compiler") over the SAME COMPILER_LIB_SRCS, distinguished only
 # by `crate_features = ["cudd"]` + the cudd_sys dep. Sources are NOT duplicated;
 # `src/cudd_build/*.rs` already live in COMPILER_LIB_SRCS and compile in only
@@ -233,7 +245,7 @@ rust_test(
     crate = ":compiler_lib",
 )
 
-# configflux-4jmc: runs the crate's in-source `#[cfg(test)]` tests under the
+# Runs the crate's in-source `#[cfg(test)]` tests under the
 # `cudd` feature so `src/cudd_build/tests.rs` (the CUDD-builder unit tests, which
 # gate out of the lean `compiler_test` with their parent module) keeps running.
 # Also covers the `#[cfg(feature = "cudd")]` real `Construction::Cudd` arms.
@@ -244,8 +256,8 @@ rust_test(
     # rules_rust 0.69.0 does NOT inherit `crate_features` from the crate
     # under test, so this MUST be repeated here — without it the test
     # compiles the lean crate, `#[cfg(feature = "cudd")] mod cudd_build`
-    # gates out, and `src/cudd_build/tests.rs` silently never runs
-    # (configflux-xh57). Mirrors `compiler_lib_cudd`'s feature set so the
+    # gates out, and `src/cudd_build/tests.rs` silently never runs.
+    # Mirrors `compiler_lib_cudd`'s feature set so the
     # CUDD construction path + its unit tests are actually exercised.
     crate = ":compiler_lib_cudd",
     crate_features = ["cudd"],
@@ -273,20 +285,44 @@ rust_test(
         "tests/temp_dirs.rs",
     ],
     crate_root = "tests/ccm_emitter_roundtrip.rs",
+    # The REQ-CCM-005 test `include_str!`s the shared labeled-MUS scenario.
+    compile_data = glob(["scenarios/s_labeled_mus/*.json"]),
     edition = "2021",
     deps = [
         ":compiler_lib",
         "//solver:solver",
+        "@crates//:serde_json",
+        "@crates//:sha2",
     ],
 )
 
-# configflux-ok46: fail-closed assertion at the resolve-time safety/lifecycle/
+# The decision-diagram node budget (ADR-0077 D4). Links the CUDD-feature crate
+# so the refusal of an explicit budget by the CUDD construction is proven here.
+rust_test(
+    name = "bdd_node_budget_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tests/bdd_node_budget.rs",
+        "tests/temp_dirs.rs",
+    ],
+    crate_features = ["cudd"],
+    crate_root = "tests/bdd_node_budget.rs",
+    compile_data = glob(["scenarios/s_labeled_mus/*.json"]),
+    edition = "2021",
+    deps = [
+        ":compiler_lib_cudd",
+        "@crates//:serde_json",
+    ],
+)
+
+# Fail-closed assertion at the resolve-time safety/lifecycle/
 # access sink. Black-box tests driven through the public `resolve()` API; they
 # assert a parameter that carries `inherits` and drops a metadata field its
 # parent definition declared fails closed (no silent QM/Runtime/Technician
 # default), while the legitimate CUE-origin shapes (artifact-slot inheritor;
 # standalone/root param) still resolve to the documented defaults.
-# configflux-pq2w.1 / ADR-0044 D1: the product compile path must emit a
+# ADR-0044 D1: the product compile path must emit a
 # deterministic, non-hashed provenance.json sidecar next to the CMP and CCM
 # artifact sets, carrying the real workspace tool_version and recomputable
 # content hashes, byte-stable without --stamp-time. Black-box through the
@@ -317,12 +353,12 @@ rust_test(
     deps = [":compiler_lib"],
 )
 
-# configflux-2yiq: a non-finite float (TOML `nan`/`inf`/`-inf`) must never
+# A non-finite float (TOML `nan`/`inf`/`-inf`) must never
 # reach a hash pre-image. `serde_json` writes every non-finite `f64` as `null`,
 # so three distinct authored models would otherwise share one `model_hash` and
 # one `resolve_hash`. Black box through `compile_model`, because what has to
 # hold is the diagnostic CODE a caller receives, which the unit layer cannot see.
-# configflux-dw9i: a deeply nested authored `overrides` chain fails closed with
+# A deeply nested authored `overrides` chain fails closed with
 # a diagnostic and never aborts. Drives the real `verify` binary as a
 # SUBPROCESS: a stack overflow ends the whole process, so the regression this
 # pins would take the test runner down if it were asserted in-process, and
@@ -341,7 +377,7 @@ rust_test(
     env = {"COMPILER_RLOCATION": "$(rootpath :compiler)"},
 )
 
-# configflux-l4e7: the definition `inherits` chain is a FLAT map of string
+# The definition `inherits` chain is a FLAT map of string
 # pointers, so neither parser limit bounds it — and the link-side
 # `MAX_CHAIN_DEPTH` guard is defeated by DFS root order, so a chain far past the
 # ceiling reaches the inspect walk. Measured: ~30_000 definitions abort the
@@ -378,7 +414,7 @@ rust_test(
     ],
 )
 
-# configflux-p0jz.1 / ADR-0058 §D1-§D3: `compile-object` turns ONE unit into a
+# ADR-0058 §D1-§D3: `compile-object` turns ONE unit into a
 # content-addressed object directory. Black box through the public
 # `object_compile::compile_object` entry point and the files it writes. The
 # fixture is the SHIPPED examples/06-catalogue-polyrepo, whose four units are
@@ -405,7 +441,7 @@ rust_test(
     ],
 )
 
-# configflux-p0jz.2 / ADR-0058 §D8: THE byte-identity oracle. For every scenario
+# ADR-0058 §D8: THE byte-identity oracle. For every scenario
 # pack and every example, `compile` and (`compile-object` per unit + `link`)
 # must write the same package file for file, byte for byte. It is the acceptance
 # criterion of separate compilation and the standing regression guard for it: if
@@ -447,6 +483,8 @@ rust_test(
         "//examples:06-catalogue-polyrepo/repos/compute/10_compute.json",
         "//examples:06-catalogue-polyrepo/repos/sorter/20_sorter.json",
         "//examples:06-catalogue-polyrepo/repos/vision/10_vision.json",
+        "//examples:07-runtime-lifecycle/00_definitions.json",
+        "//examples:07-runtime-lifecycle/10_components.json",
     ],
     crate_root = "tests/link_oracle.rs",
     edition = "2021",
@@ -456,7 +494,7 @@ rust_test(
     ],
 )
 
-# configflux-p0jz.2 / ADR-0058 §D4: the link's refusals — duplicate ids across
+# ADR-0058 §D4: the link's refusals — duplicate ids across
 # objects, an import nothing provides, an interface whose hash moved, an object
 # that does not match its own header, and the header-only property of stage 1
 # (a stage-1 fault is still reported when every chunk file is unreadable). The
@@ -480,7 +518,7 @@ rust_test(
     deps = [":compiler_lib"],
 )
 
-# configflux-3ukw / ADR-0056 Amendment 2: `verify` and `compile` report ONE
+# ADR-0056 Amendment 2: `verify` and `compile` report ONE
 # model identity. The suite drives both verbs over every scenario smoke pack and
 # every shipped example and compares the two hashes, then asserts the SERIALIZED
 # absence of the field on each failing path — the property a consumer observes,
@@ -520,7 +558,7 @@ rust_test(
     ],
 )
 
-# configflux-p0jz.3 / ADR-0058 §D5: the lockfile — checked, never fetched. The
+# ADR-0058 §D5: the lockfile — checked, never fetched. The
 # pin round trip, both refusals and both halves of the "is this a lockfile"
 # question, plus the workflow the format exists for: a unit is edited in a
 # worktree, the pinned link refuses the object by name, and the pin is renewed
@@ -547,7 +585,7 @@ rust_test(
     ],
 )
 
-# configflux-p0jz.2 / ADR-0058 §D4 item 1: `link --progress`. The constraint
+# ADR-0058 §D4 item 1: `link --progress`. The constraint
 # model is a link product, so the link runs the same var-order -> apply ->
 # serialize band a compile does and takes the same progress flag. The
 # load-bearing assertion is byte identity — a watched link and an unwatched one
@@ -570,7 +608,7 @@ rust_test(
     deps = [":compiler_lib"],
 )
 
-# configflux-3j2i: docs/runtime-v2-contract.md section 11.4 documents the lineage
+# docs/runtime-v2-contract.md section 11.4 documents the lineage
 # `entry_id` worked example as a NORMATIVE byte layout plus two normative content
 # addresses. Its canonical payload injects PRODUCT_SCHEMA_VERSION (see
 # compute_lineage_entry_content_address), so every schema rotation invalidates both
@@ -591,7 +629,7 @@ rust_test(
     ],
 )
 
-# configflux-fa0o: docs/runtime-v2-contract.md section 6 froze v2 request and
+# docs/runtime-v2-contract.md section 6 froze v2 request and
 # response shapes that never shipped — `scope` for `scope_root`, dirty metadata
 # flat where the result nests it, `actor` per write instead of per request, a
 # flattened identity block. Nothing executed the section, so an integrator
@@ -599,7 +637,7 @@ rust_test(
 # `include_str!`s the contract (hence the compile_data dep, as the lineage-doc
 # target above does) and round-trips every documented example through the real
 # structs. It has to be a value round-trip rather than a parse: apart from the
-# two compare-and-swap requests (configflux-8gah), no contract struct carries
+# two compare-and-swap requests, no contract struct carries
 # deny_unknown_fields, so a field the document invents is silently dropped on
 # deserialize and is only observable on the way back out.
 rust_test(
@@ -616,7 +654,7 @@ rust_test(
     ],
 )
 
-# configflux-3r8a: the sibling above guards section 6's examples; nothing guarded
+# The sibling above guards section 6's examples; nothing guarded
 # section 4's prose list of the fields every response envelope carries. It named
 # `event_sequence`, which exists nowhere in contracts.rs, and
 # `committed_configuration_id` / `working_configuration_id`, which live only on
@@ -625,10 +663,10 @@ rust_test(
 # from the shipped structs (hence the second compile_data entry, the contract
 # source itself) and asserts section 4's list is exactly that intersection, so
 # the list cannot drift in either direction.
-# configflux-wf2f widened it to the document's two other unpinned envelope
+# It was later widened to the document's two other unpinned envelope
 # claims, sections 2 and 8: the single version both command families carry, and
 # that no top-level field tells a v1 response from a v2 one.
-# configflux-8di0 renamed target and source from `..._section4` once that
+# Target and source were renamed from `..._section4` once that
 # widening left the name describing one of the three sections pinned here. All
 # three are claims about the response envelope's field set, which is why they
 # share the contracts.rs parser below rather than a target apiece, so the name
@@ -649,11 +687,32 @@ rust_test(
     ],
 )
 
-# configflux-9hi2: the product compile path (compile_model -> emit_ir) must
+# ADR-0067 D3: the section-6 guard two targets above, for
+# the runtime CLI contract. Section 10 of docs/runtime-cli-contract.md carries
+# the worked request and response of every v1 command its section 2 table
+# links, and nothing pinned the document before. Every ```json fence under a
+# `### 10.N` command heading must round-trip through the request or result
+# struct of that command. //runtime:cli_contract_command_parity_test holds the
+# table itself to the binary.
+rust_test(
+    name = "runtime_cli_contract_doc_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["tests/runtime_cli_contract_doc_test.rs"],
+    compile_data = ["//:docs/runtime-cli-contract.md"],
+    edition = "2021",
+    deps = [
+        ":compiler_lib",
+        "@crates//:serde",
+        "@crates//:serde_json",
+    ],
+)
+
+# The product compile path (compile_model -> emit_ir) must
 # emit the v2 multi-part .ccm directory alongside the CMP package, surface its
 # path on ModelHandle, and bind it to the CMP model_hash (ADR-0005 §9). This
 # test drives the real product API and asserts the solver constructs a
-# non-empty Ccm from the emitted dir — clearing the g3f.2 load_ccm blocker.
+# non-empty Ccm from the emitted dir — clearing the load_ccm blocker.
 rust_test(
     name = "product_compile_ccm_test",
     size = "small",
@@ -673,7 +732,7 @@ rust_test(
     ],
 )
 
-# configflux-3j84 / ADR-0047 §4: first-class facet clause synthesis + loader
+# ADR-0047 §4: first-class facet clause synthesis + loader
 # domain seeding. Compiles inline declaring fixtures through the real product
 # path and asserts a declared facet's default arm becomes a first-class symbol
 # (F2), the solver's valid_options offers it with zero solver-crate changes, the
@@ -695,7 +754,7 @@ rust_test(
     ],
 )
 
-# configflux-5zqr / ADR-0047 §4/§6: mixed-arm regression. The T3 test above is
+# ADR-0047 §4/§6: mixed-arm regression. The T3 test above is
 # declaration-only; this one exercises the AtmosNet F2 shape — a declared closed
 # facet whose default arm is named by no condition while a sibling IS
 # condition-referenced — through the SAME solver-authoritative
@@ -719,7 +778,59 @@ rust_test(
     ],
 )
 
-# ADR-0047 §5/§6 (configflux-3gk3): resolve-time auto-bind of declared-facet
+# ADR-0079 D7: every UVL refusal and parser limit prints its pinned message.
+rust_test(
+    name = "uvl_import_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["tests/uvl_import.rs"],
+    compile_data = glob([
+        "tests/fixtures/uvl/*.txt",
+        "tests/fixtures/uvl/*.uvl",
+    ]),
+    crate_root = "tests/uvl_import.rs",
+    edition = "2021",
+    deps = [":compiler_lib"],
+)
+
+# ADR-0079 D7: every accepted UVL construct imports to its pinned chunk and keeps its meaning.
+rust_test(
+    name = "uvl_lowering_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tests/temp_dirs.rs",
+        "tests/uvl_lowering.rs",
+    ],
+    compile_data = glob([
+        "tests/fixtures/uvl/*.json",
+        "tests/fixtures/uvl/*.txt",
+        "tests/fixtures/uvl/*.uvl",
+    ]),
+    crate_root = "tests/uvl_lowering.rs",
+    edition = "2021",
+    deps = [
+        ":compiler_lib",
+        "//session_compose",
+    ],
+)
+
+# ADR-0079 D1: the import-uvl command, driven as a subprocess.
+rust_test(
+    name = "uvl_import_cli_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tests/temp_dirs.rs",
+        "tests/uvl_import_cli.rs",
+    ],
+    crate_root = "tests/uvl_import_cli.rs",
+    data = [":compiler"],
+    edition = "2021",
+    env = {"COMPILER_RLOCATION": "$(rootpath :compiler)"},
+)
+
+# ADR-0047 §5/§6: resolve-time auto-bind of declared-facet
 # defaults, `defaulted_choices` provenance + `resolve_hash` fold, the runtime_api
 # lockstep cross-validation, and the `E_RESOLVE_FACET_UNBOUND` usage error. Pure
 # loader/runtime path (solver-free) — depends on `compiler_lib` only.
@@ -739,7 +850,7 @@ rust_test(
     ],
 )
 
-# configflux-y2ai: the resolve-hash DRIFT TRIPWIRE. Feeds identical inputs
+# The resolve-hash DRIFT TRIPWIRE. Feeds identical inputs
 # through the loader's emission and the runtime's recomputation and asserts the
 # two `resolve_hash` values are the same bytes — once with every provenance map
 # non-empty, once with all of them empty so the skip-if-empty arm is covered
@@ -762,12 +873,12 @@ rust_test(
     ],
 )
 
-# configflux-6j91: the DIAGNOSTIC CODE the declared-facet constraint rule
+# The DIAGNOSTIC CODE the declared-facet constraint rule
 # reaches the caller with. The rule's unit tests can all pass while the code it
 # reports is wrong — they see the message, not the code — which is how the defect
 # arose. Drives `compile_model` (what `compiler compile` calls) so the code and
-# the remedy are asserted where the caller actually reads them. Since
-# configflux-py7w the rule names its own code, so this no longer guards a prose
+# the remedy are asserted where the caller actually reads them. The rule
+# now names its own code, so this no longer guards a prose
 # coupling; it guards the rule keeping the code and remedy it is specified to
 # carry.
 rust_test(
@@ -783,7 +894,7 @@ rust_test(
     deps = [":compiler_lib"],
 )
 
-# configflux-tcp5 / ADR-0064 D1-D4: a parameter is a facet's runtime handle only
+# ADR-0064 D1-D4: a parameter is a facet's runtime handle only
 # when it DECLARES so. Carries the four declaration rules (each asserted through
 # `verify_model` AND `compile_model`, because the rule living in `link_verify`
 # is what makes the two agree), the challenger's narrowing that an `overrides`
@@ -807,7 +918,7 @@ rust_test(
     ],
 )
 
-# configflux-py7w: the diagnostic CODE must name the RULE that refused, never
+# The diagnostic CODE must name the RULE that refused, never
 # text the author chose. Four chunks carrying the SAME non-finite-float fault
 # came back with four different codes, selected by the definition id they named,
 # because both mappers recovered the code from the message prose. Drives
@@ -824,7 +935,7 @@ rust_test(
     deps = [":compiler_lib"],
 )
 
-# configflux-mrm6 / ADR-0063: the authored symbol charset, re-validated on the
+# ADR-0063: the authored symbol charset, re-validated on the
 # Rust ingest path. `compile --source` never evaluates CUE, so `#snakeId`
 # reached nothing there and a facet key or declared value crafted to close its
 # own quoted literal continued into the synthesized clause as VALID grammar —
@@ -834,7 +945,7 @@ rust_test(
 # the token-set controls, and the catalogue/binding ids reachable only through
 # JSON. Every case is asserted through `verify_model` AND `compile_model`,
 # because the rule living in `link_verify` is what makes the two agree
-# (configflux-8o20 fact 2) and only a paired assertion can see that.
+# and only a paired assertion can see that.
 rust_test(
     name = "symbol_charset_test",
     size = "small",
@@ -847,7 +958,7 @@ rust_test(
     edition = "2021",
     deps = [
         ":compiler_lib",
-        # configflux-h3rm: the consumption-side case re-addresses a real package
+        # The consumption-side case re-addresses a real package
         # around a one-symbol edit, which means writing the index back. Third
         # party and already a plain `[dependencies]` entry of this crate, so the
         # cargo graph resolves it for an integration test without a manifest
@@ -856,12 +967,12 @@ rust_test(
     ],
 )
 
-# CUDD-side construction round-trip — configflux-wbzw (ADR-0011
+# CUDD-side construction round-trip (ADR-0011
 # acceptance bar 4). Emits a small `ConditionModel` via the
 # --construction=cudd path and asserts: produced .ccm decodes via
 # solver (under both OxiddBackend and CuddBackend); valid_options
-# returns a non-empty result; no panic. The 10k×50/50 gf2o bench
-# regression is the next bd issue (configflux-vfx4); this test
+# returns a non-empty result; no panic. The 10k×50/50 benchmark
+# regression is the next bd issue; this test
 # covers the smoke acceptance bar only.
 rust_test(
     name = "cudd_construction_roundtrip_test",
@@ -873,7 +984,7 @@ rust_test(
     ],
     crate_root = "tests/cudd_construction_roundtrip.rs",
     edition = "2021",
-    # configflux-4jmc: this is the one integration test that exercises the real
+    # This is the one integration test that exercises the real
     # CUDD construction path (`emit_ccm_dir_with_construction(.., "cudd")`), so it
     # must link the CUDD-feature crate, not the lean default `compiler_lib`.
     deps = [
@@ -882,7 +993,7 @@ rust_test(
     ],
 )
 
-# Facet-to-facet equality lowering — configflux-secb.2 (ADR-0057 §D5).
+# Facet-to-facet equality lowering (ADR-0057 §D5).
 # Asserts the MEANING of `a == b` / `a != b` against the real compiled BDD
 # through the solver (identical domains, asymmetric domains) plus byte
 # stability across two emissions. Needs the solver because the claim under
@@ -903,7 +1014,7 @@ rust_test(
     ],
 )
 
-# The `derive` / `accepts` lowering — configflux-secb.5 (ADR-0057 §D4).
+# The `derive` / `accepts` lowering (ADR-0057 §D4).
 # Compiles the conjuncts the PRODUCTION lowering emits (not hand-copied text)
 # and asserts their MEANING through the solver: an entry no requirement accepts
 # is unreachable, a derive pair forces its entry while an uncovered source value
@@ -949,7 +1060,7 @@ rust_test(
 )
 
 # Scale test, per-change gate tier (1k/5k): light, sub-2-minute, low RSS.
-# The heavy 10k tier is split off below (configflux-nnob, ADR-0045).
+# The heavy 10k tier is split off below (ADR-0045).
 rust_test(
     name = "ccm_emitter_scale_test",
     size = "large",
@@ -968,7 +1079,7 @@ rust_test(
 # wildcard) + `exclusive`; member of //validation:acceptance (ADR-0040).
 # Split off the per-change gate because its multi-GB RSS peak trips
 # tools/resource_guard.sh's memory reap under concurrent load, not a
-# Bazel timeout (configflux-nnob, ADR-0045).
+# Bazel timeout (ADR-0045).
 rust_test(
     name = "ccm_emitter_scale_10k_test",
     size = "enormous",
@@ -1086,7 +1197,7 @@ rust_test(
     crate = ":compiler_lib",
 )
 
-# configflux-4vb0 / ADR-0056 Amendment 1: a chunk file's name is the SHA-256 of
+# ADR-0056 Amendment 1: a chunk file's name is the SHA-256 of
 # the chunk file's content, so any reader can recompute it. Compiles every
 # scenario pack and every shipped example and asserts the three-way agreement
 # (recomputed address == file name == embedded chunk_hash) on every emitted
@@ -1101,7 +1212,7 @@ rust_test(
     crate = ":compiler_lib",
 )
 
-# configflux-9pjy.5: core-contract verification + hardening suite for the
+# Core-contract verification + hardening suite for the
 # product-compile resource budget (ADR-0039 §8). Pins graceful-degradation
 # monotonicity (derived memo_cap non-increasing as the budget shrinks),
 # byte-neutrality (budget=None and a memory-only budget produce
@@ -1129,7 +1240,7 @@ rust_binary(
     # src/main.rs resolves `--version` to the workspace release version.
     # rules_rust defaults CARGO_PKG_VERSION to "0.0.0" when this attr is
     # absent, so it must mirror /VERSION (lint_repo.py enforces this).
-    version = "0.4.0",
+    version = "0.5.0-beta.1",
     deps = [
         ":compiler_lib",
         "@crates//:anyhow",
@@ -1139,15 +1250,18 @@ rust_binary(
     ],
 )
 
-# configflux-ulbg: the shell/python sources //tools:schema_version_lint_test
+# The shell/python sources //tools:schema_version_lint_test
 # scans for stale product `schema_version` literals. Bazel globs stop at package
 # boundaries, so each owning package has to hand its own scripts over; the test
 # cross-checks the union against tools/publishignore_manifest.txt and fails when
-# a package is missing rather than skipping it in silence.
+# a package is missing rather than skipping it in silence. ADR-0065 D9
+# adds `.cmake`, which the scan reads wherever it lives: here the
+# scenario smoke goldens.
 filegroup(
     name = "schema_version_scan_sources",
     srcs = glob(
         [
+            "**/*.cmake",
             "**/*.py",
             "**/*.sh",
         ],

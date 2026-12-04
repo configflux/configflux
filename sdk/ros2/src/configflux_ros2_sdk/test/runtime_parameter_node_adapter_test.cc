@@ -2,6 +2,7 @@
 
 #include "configflux/ros2/runtime_parameter_node_adapter.h"
 
+#include <chrono>
 #include <cstdlib>
 #include <cstring>
 #include <memory>
@@ -9,6 +10,7 @@
 #include <vector>
 
 #include "gtest/gtest.h"
+#include "rclcpp/rclcpp.hpp"
 
 namespace {
 
@@ -41,7 +43,7 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -49,7 +51,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;
@@ -164,9 +166,9 @@ void ResetFakeState() {
   g_state.last_atomic_request.clear();
 }
 
-std::shared_ptr<rclcpp::Node> MakeTestNode(const std::string& name) {
+std::shared_ptr<rclcpp::Node> MakeTestNode(const std::string& name, bool services = false) {
   rclcpp::NodeOptions options;
-  options.start_parameter_services(false);
+  options.start_parameter_services(services);
   options.start_parameter_event_publisher(false);
   return std::make_shared<rclcpp::Node>(name, options);
 }
@@ -322,12 +324,13 @@ TEST_F(RuntimeParameterNodeAdapterTest, CallbackRejectsUnsupportedParameterType)
   RuntimeParameterAdapter runtime_adapter(&session);
   RuntimeParameterNodeAdapter node_adapter(node.get(), &runtime_adapter);
 
+  // Declared first: from DeclareParameters on, the adapter's callback sees every declare.
+  node->declare_parameter("thermal_control.waveform", std::vector<int64_t>{1, 2, 3});
+  ASSERT_TRUE(node->has_parameter("thermal_control.waveform"));
   const auto declare_result =
       node_adapter.DeclareParameters("component:thermal_control");
   ASSERT_EQ(declare_result.status, RuntimeSdkStatus::kOk);
   ASSERT_TRUE(declare_result.successful) << declare_result.reason;
-  node->declare_parameter("thermal_control.waveform", std::vector<int64_t>{1, 2, 3});
-  ASSERT_TRUE(node->has_parameter("thermal_control.waveform"));
   ASSERT_NE(node_adapter.RegisterSetParametersCallback(), nullptr);
 
   auto result = node->set_parameters_atomically(
@@ -337,6 +340,60 @@ TEST_F(RuntimeParameterNodeAdapterTest, CallbackRejectsUnsupportedParameterType)
             std::string::npos);
   EXPECT_EQ(g_state.last_atomic_request, "");
 
+  EXPECT_EQ(session.Close(), RuntimeSdkStatus::kOk);
+}
+
+// ADR-0073 D7 (REQ-SDK-ROS2-013): the callback is in place before the first
+// declare, so a remote write is refused until Register binds the actor and
+// again after Clear, and the node keeps the value the runtime last took.
+TEST_F(RuntimeParameterNodeAdapterTest, RemoteWritesAreRefusedUnlessTheCallbackIsBound) {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  ASSERT_TRUE(session.Open(R"({"open":"ok"})").ok());
+  auto node = MakeTestNode("configflux_runtime_parameter_remote_window", true);
+  auto client_node = MakeTestNode("configflux_runtime_parameter_remote_client");
+  RuntimeParameterAdapter runtime_adapter(&session);
+  RuntimeParameterNodeAdapter node_adapter(node.get(), &runtime_adapter);
+  const auto declare_result = node_adapter.DeclareParameters("component:thermal_control");
+  ASSERT_TRUE(declare_result.successful) << declare_result.reason;
+
+  rclcpp::executors::SingleThreadedExecutor executor;
+  executor.add_node(node);
+  executor.add_node(client_node);
+  rclcpp::AsyncParametersClient client(client_node, node->get_fully_qualified_name());
+  ASSERT_TRUE(client.wait_for_service(std::chrono::seconds(5)));
+  const auto remote_set = [&](int64_t value) {
+    rcl_interfaces::msg::SetParametersResult result;
+    result.reason = "the node's parameter service did not answer";
+    auto future = client.set_parameters_atomically(
+        {rclcpp::Parameter("thermal_control.max_rpm", value)});
+    if (executor.spin_until_future_complete(future, std::chrono::seconds(5)) ==
+        rclcpp::FutureReturnCode::SUCCESS) {
+      result = future.get();
+    }
+    return result;
+  };
+  const auto expect_refused_and_kept = [&](int64_t value, int64_t kept) {
+    g_state.last_atomic_request.clear();
+    const auto refused = remote_set(value);
+    EXPECT_FALSE(refused.successful);
+    EXPECT_NE(refused.reason.find("not bound"), std::string::npos) << refused.reason;
+    EXPECT_EQ(g_state.last_atomic_request, "");
+    rclcpp::Parameter max_rpm;
+    ASSERT_TRUE(node_adapter.GetParameter("thermal_control.max_rpm", &max_rpm));
+    EXPECT_EQ(max_rpm.as_int(), kept);
+  };
+
+  expect_refused_and_kept(4600, 4200);
+  ASSERT_NE(node_adapter.RegisterSetParametersCallback(), nullptr);
+  const auto bound = remote_set(4600);
+  EXPECT_TRUE(bound.successful) << bound.reason;
+  EXPECT_NE(g_state.last_atomic_request.find("component.thermal_control.param.max_rpm"),
+            std::string::npos);
+  node_adapter.ClearSetParametersCallback();
+  expect_refused_and_kept(4700, 4600);
+  executor.remove_node(client_node);
+  executor.remove_node(node);
   EXPECT_EQ(session.Close(), RuntimeSdkStatus::kOk);
 }
 

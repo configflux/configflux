@@ -5,34 +5,38 @@
 //!
 //! Builds N-feature synthetic [`ConditionModel`]s in-process at
 //! N ∈ {1k, 5k, 10k}, emits each one through
-//! [`emit_ccm_dir_with_heuristic`]; wall-time is asserted vs the documented
+//! [`emit_ccm_dir_with_node_budget`]; wall-time is asserted vs the documented
 //! thresholds below only when CONFIGFLUX_SCALE_WALLTIME_ASSERT is set:
 //!
 //!   * N = 1000  → ≤ 30 s   (per-change gate)
 //!   * N = 5000  → ≤ 90 s   (per-change gate)
 //!   * N = 10000 → ≤ 300 s  (`#[ignore]`d — on-demand acceptance tier via
-//!     `//compiler:ccm_emitter_scale_10k_test`; configflux-nnob, ADR-0045;
-//!     cross-tree=50/50 is `#[ignore]`d under bd-93oj as bd-9xgw's wall-time gate)
+//!     `//compiler:ccm_emitter_scale_10k_test`; ADR-0045;
+//!     cross-tree=50/50 is `#[ignore]`d as the benchmark's wall-time gate)
 //!
 //! Thresholds are calibrated for the dev-container reference machine
 //! (see `docs/benchmarks/v0.3.0-results.md`). They are best-effort
 //! and may need adjustment if the host hardware differs significantly.
 //! Treat threshold churn as a hardware-class signal, not a policy
-//! signal — bd-9xgw owns the canonical benchmark numbers.
+//! signal — the benchmark results doc owns the canonical numbers.
 //!
 //! The compiler crate (and its integration tests) intentionally do
 //! NOT depend on `tools/gen_synthetic`. The cluster-forest generator
 //! is mirrored inline in `mod fixture` (cluster_size=100, max_depth=5,
 //! xorshift64* RNG seed 0x00C0_FFEE) and matches the offline fixture
-//! shape used by bd-8dm.7. The in-gate rotation (1k/5k cross-tree=0) is
-//! `#[ignore]`-free; the 10k tier (heavy/acceptance) and the bd-93oj
-//! cross-tree=50/50 case (bd-9xgw-owned) are `#[ignore]`d.
+//! shape. The in-gate rotation (1k/5k cross-tree=0) is
+//! `#[ignore]`-free; the 10k tier (heavy/acceptance) and the
+//! cross-tree=50/50 case (benchmark-owned) are `#[ignore]`d.
+//!
+//! The in-gate cases run under the default diagram node budget and
+//! must keep their diagram (ADR-0077 D4); the 10k cases pass an
+//! unbounded budget so that they keep measuring the builder.
 
 use std::collections::HashSet;
 use std::path::PathBuf;
 use std::time::{Duration, Instant};
 
-use compiler::ccm_emitter::emit_ccm_dir_with_heuristic;
+use compiler::ccm_emitter::emit_ccm_dir_with_node_budget;
 
 /// Wire tag for the opt-in clause-grouped-DFS heuristic. Pinned by
 /// ADR-0005 §2.
@@ -40,32 +44,32 @@ const HEURISTIC_CLAUSE_DFS: &str = "clause-grouped-dfs";
 
 #[test]
 fn scale_emit_1k_under_clause_grouped_dfs() {
-    run_scale_emit(1_000, Duration::from_secs(30));
+    run_scale_emit(1_000, Duration::from_secs(30), None);
 }
 
 #[test]
 fn scale_emit_5k_under_clause_grouped_dfs() {
-    run_scale_emit(5_000, Duration::from_secs(90));
+    run_scale_emit(5_000, Duration::from_secs(90), None);
 }
 
 #[test]
 #[ignore = "10k tier is heavy (RSS); runs on-demand via //validation:acceptance (ADR-0045)"]
 fn scale_emit_10k_under_clause_grouped_dfs() {
-    run_scale_emit(10_000, Duration::from_secs(300));
+    run_scale_emit(10_000, Duration::from_secs(300), Some(usize::MAX));
 }
 
-/// bd-93oj: scale test with cross-tree=50/50 at N=10k under
-/// clause-grouped-dfs. This is the fixture shape that bd-9xgw needs
+/// Scale test with cross-tree=50/50 at N=10k under
+/// clause-grouped-dfs. This is the fixture shape that the benchmark needs
 /// to regen and that previously OOMed the host (peak RSS ~7.2 GB,
 /// killed at 293 s by `tools/resource_guard.sh`). The 5-min wall-time
 /// threshold matches the M1 envelope per ADR-0004 §M1. RSS itself is
-/// validated out-of-band by the resource-guard-wrapped regen invoked
-/// from the bd-93oj task brief, since in-process peak RSS measurement
+/// validated out-of-band by the resource-guard-wrapped regen,
+/// since in-process peak RSS measurement
 /// from Rust is unreliable across kernels.
 ///
 /// `#[ignore]` because the 5-min wall-time envelope is the
-/// configflux-9xgw acceptance gate, not bd-93oj's. bd-93oj's job is
-/// to land the memo-bounding *mechanism*. The env-sensitive wall-time
+/// benchmark's acceptance gate, not this test's. Its job is
+/// to guard the memo-bounding *mechanism*. The env-sensitive wall-time
 /// assertion runs on demand via:
 ///
 ///     bazel test //compiler:ccm_emitter_scale_test \
@@ -73,9 +77,9 @@ fn scale_emit_10k_under_clause_grouped_dfs() {
 ///       --test_arg=scale_emit_10k_cross_tree_50_50_under_clause_grouped_dfs
 ///
 /// or out-of-band via `tools/resource_guard.sh` around the
-/// `gen_synthetic` regen (see configflux-9xgw).
+/// `gen_synthetic` regen.
 #[test]
-#[ignore = "wall-time envelope is configflux-9xgw's gate, not 93oj's"]
+#[ignore = "wall-time envelope is the benchmark's gate, not this test's"]
 fn scale_emit_10k_cross_tree_50_50_under_clause_grouped_dfs() {
     run_scale_emit_with_params(
         fixture::GenParams {
@@ -85,38 +89,41 @@ fn scale_emit_10k_cross_tree_50_50_under_clause_grouped_dfs() {
             ..fixture::GenParams::default()
         },
         Duration::from_secs(300),
+        Some(usize::MAX),
     );
 }
 
-fn run_scale_emit(features: u32, threshold: Duration) {
-    run_scale_emit_with_params(
-        fixture::GenParams {
-            features,
-            ..fixture::GenParams::default()
-        },
-        threshold,
-    );
+fn run_scale_emit(features: u32, threshold: Duration, node_budget: Option<usize>) {
+    let params = fixture::GenParams {
+        features,
+        ..fixture::GenParams::default()
+    };
+    run_scale_emit_with_params(params, threshold, node_budget);
 }
 
-fn run_scale_emit_with_params(params: fixture::GenParams, threshold: Duration) {
-    let label = format!(
-        "{}_r{}_e{}",
-        params.features, params.requires, params.excludes
-    );
+fn run_scale_emit_with_params(
+    params: fixture::GenParams,
+    threshold: Duration,
+    node_budget: Option<usize>,
+) {
+    let label = format!("{}_r{}_e{}", params.features, params.requires, params.excludes);
     let model = fixture::build_model(params);
     let dir = tempdir_for(&format!("ccm_emitter_scale_{label}"));
 
     let start = Instant::now();
-    emit_ccm_dir_with_heuristic(&model, &dir, HEURISTIC_CLAUSE_DFS)
-        .expect("emit under clause-grouped-dfs");
+    let allocated =
+        emit_ccm_dir_with_node_budget(&model, &dir, HEURISTIC_CLAUSE_DFS, "in-crate", node_budget)
+            .expect("emit under clause-grouped-dfs");
     let elapsed = start.elapsed();
 
-    // configflux-pz81: wall-time was a flaky CI gate; assert only when opted in.
-    eprintln!("[scale] label={label} elapsed={elapsed:?} threshold={threshold:?}");
+    // Wall-time was a flaky CI gate; assert only when opted in.
+    eprintln!(
+        "[scale] label={label} elapsed={elapsed:?} threshold={threshold:?} allocated={allocated}"
+    );
     if std::env::var_os("CONFIGFLUX_SCALE_WALLTIME_ASSERT").is_some() {
         assert!(elapsed <= threshold, "label={label} took {elapsed:?} > {threshold:?}");
     }
-    // configflux-vmlb / ADR-0012 §4: v2 multi-part layout — the
+    // ADR-0012 §4: v2 multi-part layout — the
     // single-partition triple lives in `partition-0000/`.
     assert!(dir.join("partition-manifest.json").is_file());
     assert!(dir.join("ccm.manifest.json").is_file());
@@ -127,7 +134,7 @@ fn run_scale_emit_with_params(params: fixture::GenParams, threshold: Duration) {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
@@ -146,7 +153,7 @@ fn tempdir_for(test_name: &str) -> PathBuf {
 //   * Cluster-forest topology (cluster_size=100, max_depth=5).
 //   * Deterministic xorshift64* RNG seeded with 0x00C0_FFEE.
 //   * Cross-tree counts default to 0 (this test is pure cluster
-//     scale, not the cross-tree regression envelope — that's bd-9xgw).
+//     scale, not the cross-tree regression envelope — that's the benchmark's).
 //
 // We do NOT take a dependency on `tools/gen_synthetic` because:
 //   1. The compiler crate's deps must stay minimal.
@@ -171,10 +178,10 @@ mod fixture {
                 features: 10_000,
                 // Matches tools/gen_synthetic's default seed so the
                 // emitted model shape stays comparable to the gate
-                // fixture (bd-8dm.7).
+                // fixture.
                 seed: 0x00C0_FFEE,
-                // Cross-tree=0 per bd-lxah scope. Cross-tree=50/50 is
-                // bd-9xgw's territory.
+                // Cross-tree=0 by scope. Cross-tree=50/50 is
+                // the benchmark's territory.
                 requires: 0,
                 excludes: 0,
                 mandatory_pct: 20,

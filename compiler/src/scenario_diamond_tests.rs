@@ -137,6 +137,7 @@ fn compile_and_open(label: &str) -> Result<(ModelHandle, String, TempDirGuard)> 
         source_manifest: honest_manifest(),
         output_dir: Some(output_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

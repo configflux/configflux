@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-fa0o: pins section 6 of `docs/runtime-v2-contract.md` to the
+//! Pins section 6 of `docs/runtime-v2-contract.md` to the
 //! shipped v2 request/response structs in `compiler/src/runtime_api/contracts.rs`.
 //!
 //! Section 6 froze shapes that never shipped. It named `scope` where the struct
@@ -18,9 +18,9 @@
 //!
 //! Five contract structs carry `#[serde(deny_unknown_fields)]`: the two
 //! compare-and-swap requests, so an expectation aimed at the other operation is
-//! refused rather than dropped (configflux-8gah), and the three write shapes a
-//! caller authors by hand, so one nested a level too deep is too
-//! (configflux-8zcp). Every other struct silently drops a field it does not have.
+//! refused rather than dropped, and the three write shapes a
+//! caller authors by hand, so one nested a level too deep is too.
+//! Every other struct silently drops a field it does not have.
 //! It is therefore a *value* round-trip: documented JSON, deserialized into the
 //! struct and serialized back, must equal the documented JSON. A documented
 //! field the struct lacks disappears on the way back, and a struct field the
@@ -42,7 +42,7 @@
 use compiler::loader_api::UnsatCore;
 use compiler::product_api::{Diagnostic, OperationStatus, PRODUCT_SCHEMA_VERSION};
 use compiler::runtime_api::{
-    AtomicParameterWrite, AutoResetPathPolicy, AutoResetPolicy, CheckForUpdatesRequest,
+    AppliedReset, AtomicParameterWrite, AutoResetPathPolicy, AutoResetPolicy, CheckForUpdatesRequest,
     CheckForUpdatesResult, CommitConfigurationRequest, CommitConfigurationResult,
     DirtyEntryMetadata, ExportPendingSyncBundleRequest, ExportPendingSyncBundleResult,
     GetAutoResetPolicyRequest, GetAutoResetPolicyResult, GetConfigurationIdentityRequest,
@@ -60,7 +60,7 @@ use compiler::runtime_api::{
     commit_configuration, get_configuration_identity, pull_updates, set_parameters_atomically,
     E_RUNTIME_COMMIT_BASE_MISMATCH, E_RUNTIME_DIRTY_INVALID, E_RUNTIME_SYNC_BASE_MISMATCH,
     E_RUNTIME_SYNC_BEFORE_HASH_MISMATCH, E_RUNTIME_SYNC_FULL_SNAPSHOT_REQUIRED,
-    E_RUNTIME_SYNC_TARGET_HASH_MISMATCH,
+    E_RUNTIME_SYNC_TARGET_HASH_MISMATCH, ROLLBACK_OUTCOME_NOTHING_DIRTY, ROLLBACK_OUTCOME_ROLLED_BACK,
 };
 use compiler::sync_transport::E_RUNTIME_SYNC_PAYLOAD_INVALID;
 use serde::de::DeserializeOwned;
@@ -76,9 +76,19 @@ const SECTION_HEADING: &str = "## 6. Operation Contracts (v2 Additions)";
 
 const SUBSECTION_6_1_HEADING: &str = "### 6.1 `set_parameters_atomically`";
 
+const SUBSECTION_6_4_HEADING: &str = "### 6.4 `rollback_dirty`";
+
 const SUBSECTION_6_5_HEADING: &str = "### 6.5 `commit_configuration`";
 
+const SUBSECTION_6_7_HEADING: &str = "### 6.7 `set_auto_reset_policy` and `get_auto_reset_policy`";
+
+/// The caption of the one 6.7 example that states the shipped default policy
+/// (ADR-0066 D5), rather than an illustrative one.
+const SHIPPED_DEFAULT_CAPTION: &str = "Nested (`AutoResetPolicy`), the shipped default:";
+
 const SUBSECTION_6_8_HEADING: &str = "### 6.8 Sync Operations";
+
+const SUBSECTION_6_9_HEADING: &str = "### 6.9 Event Subscription";
 
 /// The smallest `RuntimeSnapshot` that deserializes: every other field of that
 /// struct carries a serde default. Substituted for the key section 6 elides from
@@ -315,6 +325,9 @@ fn check(example: &DocumentedExample) {
         "GetAutoResetPolicyResult" => round_trip::<GetAutoResetPolicyResult>(example),
         "AutoResetPolicy" => round_trip::<AutoResetPolicy>(example),
         "AutoResetPathPolicy" => round_trip::<AutoResetPathPolicy>(example),
+        // ADR-0066 D1: the element of every `applied_resets` list, shown once in
+        // 6.7 so its six fields round-trip; the response examples carry the list.
+        "AppliedReset" => round_trip::<AppliedReset>(example),
         "CheckForUpdatesRequest" => round_trip::<CheckForUpdatesRequest>(example),
         "CheckForUpdatesResult" => round_trip::<CheckForUpdatesResult>(example),
         "PullUpdatesRequest" => round_trip::<PullUpdatesRequest>(example),
@@ -333,7 +346,7 @@ fn check(example: &DocumentedExample) {
         "ExportPendingSyncBundleResult" => round_trip::<ExportPendingSyncBundleResult>(example),
         "OfflineReconciliationBundle" => round_trip::<OfflineReconciliationBundle>(example),
         "RuntimeAuditEvent" => round_trip::<RuntimeAuditEvent>(example),
-        // configflux-n94v: section 6.13, the `explain_rejection` contract. Its
+        // Section 6.13, the `explain_rejection` contract. Its
         // result is the one envelope ADR-0031 D2 froze without `resolve_hash`,
         // and `UnsatCore` is the ADR-0031 D3 payload section 6.12 refers to
         // without showing — both now round-trip through the shipped structs.
@@ -374,6 +387,9 @@ const EXPECTED_TYPES: &[&str] = &[
     "GetAutoResetPolicyResult",
     "AutoResetPolicy",
     "AutoResetPathPolicy",
+    // ADR-0066 D5: the shipped default, pinned to `AutoResetPolicy::default()`.
+    "AutoResetPolicy",
+    "AppliedReset",
     "CheckForUpdatesRequest",
     "CheckForUpdatesResult",
     "PullUpdatesRequest",
@@ -386,12 +402,17 @@ const EXPECTED_TYPES: &[&str] = &[
     "SubscribeEventsResult",
     "RuntimeEvent",
     "RuntimeEventPayload",
+    // ADR-0066 D7: the `reset_applied` variant, which carries the reset `cause`.
+    "RuntimeEventPayload",
     "PushAuditEventsRequest",
     "PushAuditEventsResult",
     "ExportPendingSyncBundleRequest",
     "ExportPendingSyncBundleResult",
     "OfflineReconciliationBundle",
     "RuntimeAuditEvent",
+    // Section 6.12: a write the model's declared constraints refuse, with its core.
+    "SetParametersAtomicallyRequest",
+    "SetParametersAtomicallyResult",
     "RuntimeExplainRejectionRequest",
     "RuntimeExplainRejectionResult",
     "UnsatCore",
@@ -460,6 +481,7 @@ fn section_6_examples_show_scope_qualified_response_paths() {
 
     for (name, field) in [
         ("ListDirtyParametersResult", "dirty_paths"),
+        ("ListDirtyParametersResult", "expired_paths"),
         ("RollbackDirtyResult", "rolled_back_paths"),
     ] {
         let documented: Value =
@@ -499,6 +521,116 @@ fn section_6_examples_show_scope_qualified_response_paths() {
             !path.contains('/'),
             "`rejected_paths` echoes the caller's raw supplied path, not the scope-qualified \
              form the response's other path lists use; got '{path}'"
+        );
+    }
+}
+
+/// ADR-0066 D5: section 6.7 states the shipped default auto-reset policy, and
+/// states the value the runtime really defaults to. The example under
+/// [`SHIPPED_DEFAULT_CAPTION`] must equal `AutoResetPolicy::default()`
+/// serialized, so the default cannot move in code while the contract keeps
+/// promising the old one. The round-trip test only proves the example parses;
+/// every other 6.7 example is illustrative and uses another timeout on purpose.
+#[test]
+fn section_6_7_shows_the_shipped_default_auto_reset_policy() {
+    let text = subsection(SUBSECTION_6_7_HEADING);
+    let from = text.find(SHIPPED_DEFAULT_CAPTION).unwrap_or_else(|| {
+        panic!("section 6.7 must state the shipped default policy under {SHIPPED_DEFAULT_CAPTION:?}")
+    });
+    let example = documented_examples_in(&text[from..])
+        .into_iter()
+        .next()
+        .unwrap_or_else(|| panic!("no fenced example follows {SHIPPED_DEFAULT_CAPTION:?}"));
+    let documented: Value =
+        serde_json::from_str(&example.body).expect("the shipped-default example is JSON");
+    let shipped = serde_json::to_value(AutoResetPolicy::default()).expect("the default serializes");
+    assert_eq!(
+        documented, shipped,
+        "section 6.7's shipped-default example is not the policy the runtime defaults to"
+    );
+}
+
+/// ADR-0066 D3: section 6.4 names both values `outcome` takes, spelled as the
+/// runtime writes them, and its example agrees with itself: `rolled_back`
+/// exactly when `rolled_back_paths` lists a path and `rollback_event_id` names
+/// the rollback, `nothing_dirty` otherwise.
+#[test]
+fn section_6_4_states_both_rollback_outcomes() {
+    let text = subsection(SUBSECTION_6_4_HEADING);
+    for outcome in [ROLLBACK_OUTCOME_ROLLED_BACK, ROLLBACK_OUTCOME_NOTHING_DIRTY] {
+        assert!(
+            text.contains(&format!("`{outcome}`")),
+            "section 6.4 must name the rollback outcome `{outcome}`"
+        );
+    }
+    let example = documented_examples_in(text)
+        .into_iter()
+        .find(|example| example.type_name == "RollbackDirtyResult")
+        .expect("section 6.4 must document `RollbackDirtyResult`");
+    let documented: Value =
+        serde_json::from_str(&example.body).expect("checked for validity by the round-trip test");
+    let reverted = documented["rolled_back_paths"]
+        .as_array()
+        .is_some_and(|paths| !paths.is_empty());
+    let outcome = if reverted { ROLLBACK_OUTCOME_ROLLED_BACK } else { ROLLBACK_OUTCOME_NOTHING_DIRTY };
+    assert_eq!(documented["outcome"], outcome, "section 6.4's example contradicts its own paths");
+    assert_eq!(
+        documented.get("rollback_event_id").is_some(),
+        reverted,
+        "section 6.4's example must name a rollback event exactly when it reverted a path"
+    );
+}
+
+/// ADR-0066 D7: every event id section 6 shows has the form the runtime writes,
+/// `evt-` for a runtime event and `audit-` for an audit event, then the event's
+/// sequence in sixteen lowercase hex digits (`emit_runtime_event` and
+/// `append_audit_event`, compiler/src/runtime_api/shared_ops.rs). Section 6.4
+/// showed `rollback_event_id` in an `rb-` form no session produces, so a caller
+/// looking for the rollback's event never found it.
+#[test]
+fn section_6_event_ids_take_the_runtime_form() {
+    let mut checked = 0usize;
+    for example in documented_examples() {
+        let documented: Value = serde_json::from_str(&example.body)
+            .expect("checked for validity by the round-trip test");
+        let mut found = Vec::new();
+        let is_event_id = |key: &str| key == "event_id" || key == "rollback_event_id";
+        literals_where(&documented, &example.type_name, &is_event_id, &mut found);
+        for (path, literal) in found {
+            let audit = path.starts_with("RuntimeAuditEvent.") || path.contains("audit_events[");
+            let prefix = if audit { "audit-" } else { "evt-" };
+            let digits = literal.strip_prefix(prefix).unwrap_or_default();
+            assert!(
+                digits.len() == 16 && digits.chars().all(|ch| matches!(ch, '0'..='9' | 'a'..='f')),
+                "section 6's `{path}` is '{literal}'; the runtime writes it as `{prefix}` and \
+                 sixteen lowercase hex digits of the event's sequence, so no session carries it"
+            );
+            checked += 1;
+        }
+    }
+    assert!(
+        checked >= 7,
+        "section 6 must keep showing the event ids of 6.4's rollback, 6.7's applied reset, \
+         6.9's events and 6.11's audit events; found only {checked}"
+    );
+}
+
+/// ADR-0066 D7: section 6.9 documents the `cause` a `reset_applied` event
+/// carries. The round-trip pins the variant's fields; this pins the two values
+/// the CLI and the C ABI record, which the prose must name.
+#[test]
+fn section_6_9_documents_the_reset_applied_cause() {
+    let text = subsection(SUBSECTION_6_9_HEADING);
+    assert!(
+        documented_examples_in(text).iter().any(|example| {
+            example.type_name == "RuntimeEventPayload" && example.body.contains("\"reset_applied\"")
+        }),
+        "section 6.9 must show the `reset_applied` payload variant"
+    );
+    for cause in ["timeout", "rollback"] {
+        assert!(
+            text.contains(&format!("`{cause}`")),
+            "section 6.9 must name the reset cause `{cause}`"
         );
     }
 }
@@ -592,7 +724,7 @@ fn is_hash_bearing_field(key: &str) -> bool {
         || EXTRA_DIGEST_FIELDS.contains(&key)
 }
 
-/// configflux-r6ag: section 6.8's own example values must survive the format
+/// Section 6.8's own example values must survive the format
 /// gate section 6.8 documents.
 ///
 /// They did not. The ids read `cc-88b2` and `cc-9d41` and both leaf hashes were
@@ -629,7 +761,7 @@ fn section_6_8_hash_literals_are_sha256_hex() {
     );
 }
 
-/// configflux-r6ag: the codes section 6.8's prose cites must be the codes the
+/// The codes section 6.8's prose cites must be the codes the
 /// shipped runtime emits.
 ///
 /// Imported from the source constants rather than spelled out here, so renaming
@@ -654,7 +786,7 @@ fn section_6_8_names_the_shipped_sync_precondition_codes() {
     }
 }
 
-/// configflux-r6ag: submit the documented request to the shipped `pull_updates`
+/// Submit the documented request to the shipped `pull_updates`
 /// rather than only reading it.
 ///
 /// The two tests above pin the document against the *rule*; this one pins it
@@ -711,10 +843,10 @@ const HASH_BEARING_COVERAGE: &[(&str, usize)] = &[
     ("### 6.11 `export_pending_sync_bundle`", 12),
 ];
 
-/// configflux-ah5s: every hash and configuration id section 6 shows must be in
+/// Every hash and configuration id section 6 shows must be in
 /// the form the runtime actually produces.
 ///
-/// `configflux-r6ag` fixed this for 6.8's four `pull_updates` fields, which the
+/// An earlier fix did this for 6.8's four `pull_updates` fields, which the
 /// runtime format-gates on input, and scoped its pin there. The remaining
 /// sixty-six literals were short placeholders — `cc-31f0`, `wc-7f3a`,
 /// `9f2c4b1e`, `6b0e1d77` — spread across 6.1, 6.5, 6.6, 6.9 and 6.11.
@@ -731,11 +863,11 @@ const HASH_BEARING_COVERAGE: &[(&str, usize)] = &[
 /// compare-and-swap inputs — one whose writes are refused on every call.
 ///
 /// Lowercase is asserted, not merely hex, because the gate itself now requires
-/// it: `is_sha256_hex` accepts `0-9a-f` only (configflux-07t1), so an uppercase
+/// it: `is_sha256_hex` accepts `0-9a-f` only, so an uppercase
 /// example is a value the runtime refuses, not merely one no session carries.
 ///
-/// configflux-x1yz: `delta_manifest.manifest_id` is in scope here too, via
-/// [`EXTRA_DIGEST_FIELDS`]. ah5s left it out because the suffix rule cannot see
+/// `delta_manifest.manifest_id` is in scope here too, via
+/// [`EXTRA_DIGEST_FIELDS`]. It was missed because the suffix rule cannot see
 /// it, and 6.5 read `delta-0000000000000007` as a result — a counter, in the
 /// shape of the three identifiers beside it that genuinely are sequences, for a
 /// field the runtime content-addresses. The coverage minimum for 6.5 and the
@@ -917,14 +1049,14 @@ fn assert_identity_mismatch(
     );
 }
 
-/// configflux-3d8y: submit section 6.5's own documented request to the shipped
+/// Submit section 6.5's own documented request to the shipped
 /// `commit_configuration`.
 ///
 /// Section 6 documents three compare-and-swap request fields.
 /// [`section_6_8_documented_pull_updates_request_clears_the_format_gate`] pins
 /// one; this pins `expected_base_configuration_id` and the sibling below pins
 /// `expected_working_configuration_id`. Both of those were driven against the
-/// real binaries by hand during configflux-ah5s and left no guard behind, so the
+/// real binaries by hand once and left no guard behind, so the
 /// code each returns and the ordering of the gates ahead of each comparison were
 /// unpinned — a precondition inserted before the comparison, or the
 /// `changed_paths_hint` check that today runs after it moved ahead of it, would
@@ -974,7 +1106,7 @@ fn section_6_5_documented_commit_request_reaches_the_base_identity_check() {
     );
 }
 
-/// configflux-3d8y: submit section 6.1's own documented request to the shipped
+/// Submit section 6.1's own documented request to the shipped
 /// `set_parameters_atomically`.
 ///
 /// The weaker of the two codes, and the reason this pin is shaped the way it is:

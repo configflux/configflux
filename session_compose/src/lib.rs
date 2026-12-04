@@ -2,11 +2,11 @@
 //
 // `session_compose` — the shared solver-composition crate. Wires
 // `solver::Session` into the `options` / `select` (apply) / `resolve` /
-// `explain` composition the product CLIs share (configflux-kkhc), extracted
+// `explain` composition the product CLIs share, extracted
 // verbatim from the interpreter's former `solver_session` module, per ADR-0017
 // (+ its compiler-delegated-`resolve` amendment), ADR-0031, and ADR-0030. It is
 // the single seam permitted to depend on BOTH `solver` and `compiler` (ADR-0003
-// §2 amendment, configflux-szwp; neither library imports the other), so
+// §2 amendment; neither library imports the other), so
 // `interpreter` and `cfx` obtain solver-authoritative decision content without a
 // direct `//solver` edge — the position `solver_session.rs` held pre-extraction.
 //
@@ -23,12 +23,12 @@
 //     dependencies + artifacts + legacy-recipe `resolve_hash`) comes from
 //     `compiler::loader_api::resolve_from_selection`. Byte-identical BY
 //     CONSTRUCTION — both paths bottom out in `resolve_scoped`. The solver's
-//     own flat resolve shape (configflux-i0ne) is never consulted.
+//     own flat resolve shape is never consulted.
 //
 // Lifecycle (ADR-0017 §3): ephemeral sessions, re-derived per CLI invocation
 // via `load_ccm(ccm_ref)` → `new` → `apply_environment` (context tags, then
 // choices — ADR-0057 §D6); `CuddBackend` is the wired backend (§1). Every
-// session this crate builds goes through that ONE replay (configflux-bmjt), so
+// session this crate builds goes through that ONE replay, so
 // no two surfaces can reason over different deployments.
 //
 // CCM availability is a HARD PRECONDITION (ADR-0030, amends ADR-0017): a usable
@@ -48,7 +48,7 @@
 // render delegation on `select` (the solver decided REJECT; the compiler renders
 // the canonical diagnostic bytes), which is byte-fidelity, not fallback.
 //
-// ADR-0030 Amendment 2 (configflux-eclx) settles who refuses a caller-supplied
+// ADR-0030 Amendment 2 settles who refuses a caller-supplied
 // STATE, in three rules this crate implements two of:
 //   * The COMPILER owns admissibility — a facet the model has, a value in its
 //     domain, a closed facet's tags within its declared values. Every surface
@@ -67,6 +67,8 @@
 // `Unknown` is never a violation (ADR-0054 §2), so over an unbound derive-only
 // binding it legitimately accepts what the total BDD refuses.
 
+mod engine;
+
 use compiler::loader_api::{
     apply_selection, attribute_core_clauses, canonical_selection_state, closed_facet_domains,
     explain_rejection, get_selection_options, resolve_from_selection,
@@ -77,11 +79,13 @@ use compiler::loader_api::{
     ResolveFromSelectionRequest, ResolveResult, SelectionState, UnsatCore, E_LOADER_INDEX_INVALID,
     E_LOADER_UNSUPPORTED_SCHEMA_VERSION, E_RESOLVE_FACET_UNBOUND,
     E_RESOLVE_SOLVER_MODEL_UNAVAILABLE, E_SELECTION_CONFLICT, E_SELECTION_ENGINE_DIVERGENCE,
-    E_SELECTION_SOLVER_MODEL_UNAVAILABLE, E_SELECTION_STATE_INVALID, E_SELECTION_UNSATISFIABLE,
+    E_SELECTION_SOLVER_BUDGET_EXHAUSTED, E_SELECTION_SOLVER_MODEL_UNAVAILABLE,
+    E_SELECTION_STATE_INVALID, E_SELECTION_UNSATISFIABLE,
 };
 use compiler::product_api::{
     Diagnostic, DiagnosticSeverity, DiagnosticsReport, OperationStatus, PRODUCT_SCHEMA_VERSION,
 };
+use engine::Engine;
 use solver::{
     Ccm, ConstraintRef, CoreConstraintKind, CuddBackend, LabeledAtom, LabeledConstraint,
     LabeledCore, RejectionExplanation, Session,
@@ -125,11 +129,10 @@ fn fault_report(code: &'static str, message: String, entity_path: &str) -> Diagn
 }
 
 /// The diagnostic for a selection the SOLVER has proved unsatisfiable, in the
-/// one place all four surfaces read it from (ADR-0030 Amendment 2 Rule 3,
-/// configflux-eclx).
+/// one place all four surfaces read it from (ADR-0030 Amendment 2 Rule 3).
 ///
 /// This is the wording `assert_unsatisfiable` introduced for `resolve`
-/// (configflux-rzyd) and the reason it is shared: the same contradiction now
+/// and the reason it is shared: the same contradiction now
 /// reaches `select`, `options` and `explain`, and a per-surface rewording would
 /// be four descriptions of one fact — precisely the surface disagreement
 /// ADR-0054 exists to remove.
@@ -180,7 +183,7 @@ enum SolverModel {
     /// ADR-0030 Amendment 2 it was discarded here, so every surface answered
     /// over a session that had quietly dropped whatever the model refused.
     Usable {
-        session: Session<CuddBackend>,
+        session: Engine,
         replay: EnvReplay,
     },
     /// The `.ccm` does not model a value the model sources DECLARE — the
@@ -207,7 +210,7 @@ enum EnvReplay {
     /// weakened session, `resolve` deferred to the compiler, inference gave up
     /// on the whole model. Splitting the verdict is what lets all four agree.
     ///
-    /// Carries the FIRST refused assignment (configflux-rzyd), which is the
+    /// Carries the FIRST refused assignment, which is the
     /// only name a surface has for the cause when it must render the rejection
     /// itself. First rather than last because a later refusal is usually a
     /// consequence of the earlier one, and it is the convention `cfx explain`
@@ -227,7 +230,7 @@ enum EnvReplay {
 /// then explicit choices** (ADR-0057 §D6).
 ///
 /// **This is the ONE definition of "apply the environment to a session", and
-/// every session this crate builds comes through it (configflux-bmjt).** The
+/// every session this crate builds comes through it.** The
 /// three builders each carried their own copy and only the inference fixpoint
 /// applied `context_tags`, so the surfaces reasoned over different deployments:
 /// `options` offered values a tag had already excluded, `explain` called such a
@@ -242,7 +245,7 @@ enum EnvReplay {
 /// express it by binding the lower-ranked source first: a later contradicting
 /// assignment is then REFUSED rather than silently overlaid, which is what the
 /// compiler already does for the same pair (`merge_assignments` /
-/// `apply_selection`'s immutable-context-tag rejection, configflux-kbue). Both
+/// `apply_selection`'s immutable-context-tag rejection). Both
 /// maps are `BTreeMap`s, so the sequence of solver calls is byte-stable.
 ///
 /// Facets the CCM does not model are SKIPPED rather than failed: an
@@ -265,7 +268,7 @@ enum EnvReplay {
 ///     exactly as a wholly absent facet is. S1's smoke resolves with a
 ///     `region=us` tag against a model whose only mention of `region` is the
 ///     condition `region == 'eu'`; treating that as a rejection is what used to
-///     disable inference for the entire model (configflux-cy3k).
+///     disable inference for the entire model.
 ///   * `UnknownOption` on a CLOSED facet, or `UnknownFacet` at all — the value
 ///     passed Rule 1, so the model DECLARES it and the artifact does not carry
 ///     it. That is skew, and it stops the replay. (`UnknownFacet` is
@@ -279,7 +282,7 @@ enum EnvReplay {
 /// as an answer. Every caller must therefore fail closed on `Fault` —
 /// `model_from_replay` is where the query surfaces do it.
 ///
-/// That dominance is a deliberate, narrow behaviour change (configflux-bmjt).
+/// That dominance is a deliberate, narrow behaviour change.
 /// The pre-change satisfiability gate returned `Unsatisfiable` at the FIRST
 /// typed rejection and so could never observe a later fault; it now reports
 /// `Fault`, and `resolve` renders `E_RESOLVE_SOLVER_MODEL_UNAVAILABLE` instead
@@ -288,13 +291,13 @@ enum EnvReplay {
 /// rather than left for a reader to discover. It requires a Backend/Invariant/
 /// Ccm error, which no well-formed artifact produces.
 fn apply_environment(
-    session: &mut Session<CuddBackend>,
+    session: &mut Engine,
     state: &SelectionState,
     closed: &ClosedFacetDomains,
 ) -> EnvReplay {
     let mut outcome = EnvReplay::Accepted;
     for (facet, option) in state.context_tags.iter().chain(state.choices.iter()) {
-        if !facet_present(session, facet) {
+        if !session.facet_present(facet) {
             continue;
         }
         match session.apply(facet, option) {
@@ -369,12 +372,12 @@ fn session_from_handle(
     let Ok(ccm) = Session::<CuddBackend>::load_ccm(Path::new(ccm_ref)) else {
         return SolverModel::Unavailable;
     };
-    let Ok(mut session) = Session::<CuddBackend>::new(ccm) else {
+    let Ok(mut session) = Engine::open(ccm) else {
         return SolverModel::Unavailable;
     };
     // An empty/stub CCM (no symbol table) carries no constraints — it is a
     // symbol-less stub, which ADR-0030 D1 classifies as "no usable model".
-    if session.ccm().symbols().is_none() {
+    if !session.has_model() {
         return SolverModel::Unavailable;
     }
     let replay = apply_environment(&mut session, state, closed);
@@ -415,9 +418,9 @@ fn session_from_handle(
 /// the one outcome ADR-0030 D4 forbids. All three callers already render
 /// `*_SOLVER_MODEL_UNAVAILABLE` for this verdict, so failing closed costs
 /// nothing but a diagnostic. Do not "simplify" this back to a discarded
-/// verdict: the pre-configflux-bmjt loop swallowed faults but kept replaying,
+/// verdict: the earlier loop swallowed faults but kept replaying,
 /// so discarding the verdict now would be strictly worse than what it replaced.
-fn model_from_replay(session: Session<CuddBackend>, replay: EnvReplay) -> SolverModel {
+fn model_from_replay(session: Engine, replay: EnvReplay) -> SolverModel {
     match replay {
         EnvReplay::Fault => SolverModel::Unavailable,
         EnvReplay::Skew { facet, option } => SolverModel::Skew { facet, option },
@@ -425,17 +428,6 @@ fn model_from_replay(session: Session<CuddBackend>, replay: EnvReplay) -> Solver
             SolverModel::Usable { session, replay }
         }
     }
-}
-
-/// Whether the loaded CCM's symbol table contains the facet `facet`
-/// (some `{facet}.{value}` symbol is present). Mirrors the prefix
-/// convention `Session::valid_options` uses to recognise a facet.
-fn facet_present(session: &Session<CuddBackend>, facet: &str) -> bool {
-    let Some(symbols) = session.ccm().symbols() else {
-        return false;
-    };
-    let prefix = format!("{facet}.");
-    symbols.variable_order().any(|sym| sym.starts_with(&prefix))
 }
 
 /// An empty, OK diagnostics report — byte-for-byte the container the legacy
@@ -448,6 +440,33 @@ fn empty_diagnostics() -> DiagnosticsReport {
         error_count: 0,
         warning_count: 0,
     }
+}
+
+/// The code and message a solver fault on a solver-owned query carries
+/// (ADR-0030 D4): a search budget that ran out before a verdict has its own
+/// code (ADR-0077 D6); every other fault is `fault_message` under the
+/// internal-fault code.
+fn solver_fault(
+    err: &solver::Error,
+    fault_message: &'static str,
+) -> (&'static str, &'static str) {
+    match err {
+        solver::Error::SolverBudgetExhausted => (
+            E_SELECTION_SOLVER_BUDGET_EXHAUSTED,
+            "the solver reached its search budget before a verdict",
+        ),
+        _ => (E_SELECTION_ENGINE_DIVERGENCE, fault_message),
+    }
+}
+
+/// The fail-closed `options` error envelope for a solver fault.
+fn options_fault(
+    request: GetSelectionOptionsRequest,
+    err: &solver::Error,
+    fault_message: &'static str,
+) -> GetSelectionOptionsResult {
+    let (code, message) = solver_fault(err, fault_message);
+    selection_options_unavailable(request, code, message)
 }
 
 /// Build the fail-closed `options` error envelope (ADR-0030 D1/D4), mirroring
@@ -500,7 +519,7 @@ fn selection_options_error(
 /// Rule 1). Overriding that list published one result saying both "this request
 /// failed" and "here are the valid options", so a caller reading the list
 /// without the status acted on options for a question the product had just
-/// declined to answer (configflux-tsuf). A request nobody answered has no valid
+/// declined to answer. A request nobody answered has no valid
 /// set to report.
 ///
 /// On the success path the override is unchanged, and it is a merge rather than
@@ -531,17 +550,17 @@ fn merge_valid_options(
 /// `E_SELECTION_SOLVER_MODEL_UNAVAILABLE` (D1); a solver fault on the modeled
 /// facet FAILS CLOSED with `E_SELECTION_ENGINE_DIVERGENCE` (D4). The compiler
 /// still owns, by permanent division of labor (D5): non-constraint validation
-/// (schema mismatch, empty facet, an incoherent `SelectionState` —
-/// configflux-q50t) and unconstrained facets (absent from the
+/// (schema mismatch, empty facet, an incoherent `SelectionState`)
+/// and unconstrained facets (absent from the
 /// symbol table — the `E_SELECTION_UNKNOWN_FACET` diagnostic). For the
 /// solver-served path the result envelope is built with the same fields the
 /// legacy `selection_options_ok` emits, so the only solver-derived field is
 /// `valid_options`. Where the compiler REFUSES instead, its error envelope is
 /// returned verbatim and nothing is spliced into it: a failed request has no
-/// valid set to report (configflux-tsuf).
+/// valid set to report.
 pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult {
     // Non-constraint validation (schema version, empty facet, and the integrity
-    // of the caller-supplied `SelectionState` — configflux-q50t) is permanently
+    // of the caller-supplied `SelectionState`) is permanently
     // compiler-owned (ADR-0030 D5), delegated so the diagnostics are
     // byte-identical; the solver only decides the satisfiability of a modeled
     // facet query.
@@ -554,7 +573,7 @@ pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult
     // over an environment the engine had just called incoherent, on top of the
     // diagnostic saying so. An error envelope must carry no payload, so
     // `merge_valid_options` returns any error envelope verbatim and splices
-    // nothing into it (configflux-tsuf): this screen still delegates the
+    // nothing into it: this screen still delegates the
     // refusal, and the refusal now reaches the caller whole.
     // ADR-0030 Amendment 2 Rule 1 joins the same block, and must be asked
     // BEFORE the session exists: the replay silently skips an assignment the
@@ -623,7 +642,7 @@ pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult
         }
     };
 
-    if !facet_present(&session, &request.facet) {
+    if !session.facet_present(&request.facet) {
         // The facet is not in the solver's symbol table — an unconstrained
         // facet the compiler permanently owns (ADR-0030 D5). Defer to the
         // legacy path, which owns the `E_SELECTION_UNKNOWN_FACET` diagnostic.
@@ -634,10 +653,10 @@ pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult
         Ok(opts) => opts.options,
         // ADR-0030 D4: a fault on a solver-owned query fails closed — it is not
         // converted into a silent legacy fallback.
-        Err(_) => {
-            return selection_options_unavailable(
+        Err(err) => {
+            return options_fault(
                 request,
-                E_SELECTION_ENGINE_DIVERGENCE,
+                &err,
                 "the solver faulted while enumerating valid options for a modeled facet",
             );
         }
@@ -646,11 +665,11 @@ pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult
     // Pruned reasons are a legacy-only convenience. Override `valid_options` with
     // the solver's decision as usual, but the legacy `pruned_options` list is the
     // compiler's `domain − compiler_valid_set`, and the compiler UNDER-reports an
-    // override-gated facet (configflux-z1hj: on S1 `cooling_model` under
+    // override-gated facet (on S1 `cooling_model` under
     // `cooling_brand=hydra` the compiler narrows to `["x200"]` while the solver
     // holds the authoritative `["a9","x200"]`). Emitting it verbatim would report
     // an option as BOTH valid and pruned — a self-contradictory `--format json`
-    // envelope (configflux-zdf1). Recompute `pruned_options` against the solver's
+    // envelope. Recompute `pruned_options` against the solver's
     // valid set (drop options the solver holds valid): the solver is the authority
     // this path already defers to (ADR-0017 §4 / ADR-0030), staying inside the one
     // seam allowed to consult both engines (ADR-0003 §2) — no solver logic rebuilt
@@ -684,7 +703,7 @@ pub fn options(request: GetSelectionOptionsRequest) -> GetSelectionOptionsResult
 /// model is reachable the command FAILS CLOSED with
 /// `E_SELECTION_SOLVER_MODEL_UNAVAILABLE` (D1). The permanent compiler-owned
 /// delegations (D5) remain: schema mismatch, empty facet/option, an incoherent
-/// `SelectionState` (configflux-q50t), an already-applied or context-pinned
+/// `SelectionState`, an already-applied or context-pinned
 /// facet (the legacy path renders these without the BDD), and a facet absent
 /// from the symbol table (an unconstrained facet). On a solver REJECT the
 /// wrapper still asks legacy to
@@ -703,7 +722,7 @@ pub fn apply(request: ApplySelectionRequest) -> ApplySelectionResult {
     // already-chosen conflicts) — permanently compiler-owned (ADR-0030 D5) so
     // their diagnostics stay byte-identical.
     //
-    // The integrity of the `SelectionState` ITSELF joins them (configflux-q50t).
+    // The integrity of the `SelectionState` ITSELF joins them.
     // The whole state is caller-supplied at the SDK seam — `interpreter select`
     // deserializes one from stdin — and the compiler binds six properties to it
     // before it will adjudicate anything: the state's own `schema_version`
@@ -790,7 +809,7 @@ pub fn apply(request: ApplySelectionRequest) -> ApplySelectionResult {
         }
     };
 
-    if !facet_present(&session, &facet) {
+    if !session.facet_present(&facet) {
         // Unconstrained facet — permanently compiler-owned (ADR-0030 D5).
         return apply_selection(request);
     }
@@ -835,10 +854,10 @@ pub fn apply(request: ApplySelectionRequest) -> ApplySelectionResult {
         // unbound derive-only binding it accepts what the total BDD refuses, by
         // design and on a perfectly good model. Reporting that as an
         // internal-fault code told the user to recompile a model that was doing
-        // exactly what it says — the false positive configflux-rzyd removed from
-        // `resolve` and configflux-narb met once already on this surface. The
+        // exactly what it says — the false positive already removed from
+        // `resolve` and met once already on this surface. The
         // compile-time parity tripwire D3's arm was also serving belongs to the
-        // link oracle and the lowering test (configflux-dtsq), not to a
+        // link oracle and the lowering test, not to a
         // production envelope.
         Err(solver::Error::Conflict { .. })
         | Err(solver::Error::UnknownOption { .. })
@@ -861,11 +880,13 @@ pub fn apply(request: ApplySelectionRequest) -> ApplySelectionResult {
         // Internal solver fault (Backend/Invariant/Ccm) on the modeled apply.
         // ADR-0030 D4: fail closed — a fault that silently switches engines is
         // indistinguishable from rot. Do NOT delegate to legacy.
-        Err(_) => apply_unavailable(
-            request,
-            E_SELECTION_ENGINE_DIVERGENCE,
-            "the solver faulted while adjudicating a modeled selection",
-        ),
+        Err(err) => {
+            let (code, message) = solver_fault(
+                &err,
+                "the solver faulted while adjudicating a modeled selection",
+            );
+            apply_unavailable(request, code, message)
+        }
     }
 }
 
@@ -889,9 +910,9 @@ pub fn apply(request: ApplySelectionRequest) -> ApplySelectionResult {
 /// detected unsat the wrapper returns the **compiler's** canonical rejection
 /// (bytes identical to legacy), and on sat it returns the compiler's composed
 /// payload. The solver's own flat `resolved_output`/`resolve_hash`
-/// (configflux-i0ne) is never consulted (amendment "i0ne demotion").
+/// is never consulted (ADR-0017's solver-resolve demotion amendment).
 pub fn resolve(mut request: ResolveFromSelectionRequest) -> ResolveResult {
-    // ADR-0030 Amendment 2 Rule 1 (configflux-oime): the state is screened
+    // ADR-0030 Amendment 2 Rule 1: the state is screened
     // BEFORE the artifact is looked for, so an incoherent or inadmissible state
     // under an unreachable `.ccm` reports the STATE. `resolve` used to reach
     // `load_solver_ccm` first and blame the missing artifact, leaving a caller
@@ -942,7 +963,7 @@ pub fn resolve(mut request: ResolveFromSelectionRequest) -> ResolveResult {
         }
         // Unsatisfiable: the compiler still composes the bytes, and on all but
         // one rejection it reaches the same verdict for itself. `assert_
-        // unsatisfiable` is the exception (configflux-rzyd).
+        // unsatisfiable` is the exception.
         //
         // Inference is still run rather than skipped: it fails soft on a
         // rejected replay and returns nothing, so both arms reach
@@ -972,9 +993,8 @@ pub fn resolve(mut request: ResolveFromSelectionRequest) -> ResolveResult {
 }
 
 /// Keep a rejection the SOLVER has already proved unsatisfiable inside the
-/// unsatisfiable family, whatever the compiler managed to see (configflux-rzyd),
-/// and refuse outright where the compiler saw nothing wrong at all
-/// (configflux-im7s).
+/// unsatisfiable family, whatever the compiler managed to see,
+/// and refuse outright where the compiler saw nothing wrong at all.
 ///
 /// # The compiler's `Ok` over a selection the solver has refused
 ///
@@ -1040,8 +1060,7 @@ pub fn resolve(mut request: ResolveFromSelectionRequest) -> ResolveResult {
 /// UNSATISFIABLE` would read as well in isolation and worse beside its twin.
 fn assert_unsatisfiable(mut composed: ResolveResult, facet: &str, option: &str) -> ResolveResult {
     // The compiler saw nothing wrong and composed a payload. The solver has
-    // proved there is no such deployment, so the payload must not be delivered
-    // (configflux-im7s).
+    // proved there is no such deployment, so the payload must not be delivered.
     if composed.status == OperationStatus::Ok {
         return resolve_conflict(composed, facet, option);
     }
@@ -1067,7 +1086,7 @@ fn assert_unsatisfiable(mut composed: ResolveResult, facet: &str, option: &str) 
 
 /// The `resolve` error envelope for a selection the SOLVER proved
 /// unsatisfiable and the compiler composed a payload for anyway
-/// (ADR-0030 Amendment 2 Rule 3, configflux-im7s).
+/// (ADR-0030 Amendment 2 Rule 3).
 ///
 /// Built from the composed result rather than from the request, so the identity
 /// fields a client attributes the failure by — the model, the scope, the state
@@ -1145,7 +1164,7 @@ fn resolve_conflict(composed: ResolveResult, facet: &str, option: &str) -> Resol
 /// constraint-model load per resolve, and `Session::new` consumes its model, so
 /// the last user of it is the one that gets to move it. `domains` — the declared
 /// CLOSED facets, bindings included, since ADR-0057 §D3 makes a binding one more
-/// closed facet (configflux-secb.4) — is likewise the caller's, read once for
+/// closed facet — is likewise the caller's, read once for
 /// the whole resolve and shared with the satisfiability gate.
 fn infer_forced_bindings(
     ccm: Ccm,
@@ -1158,15 +1177,15 @@ fn infer_forced_bindings(
         return none;
     }
 
-    let Ok(mut session) = Session::<CuddBackend>::new(ccm) else {
+    let Ok(mut session) = Engine::open(ccm) else {
         return none;
     };
-    if session.ccm().symbols().is_none() {
+    if !session.has_model() {
         return none;
     }
 
     // The environment, through the ONE shared replay every session in this
-    // crate is built with (configflux-bmjt). This function used to carry its
+    // crate is built with. This function used to carry its
     // own copy of the sequence — the only one of the three that applied context
     // tags — which is exactly how the surfaces came to reason over different
     // deployments. A fresh SESSION is still needed (the gate's cannot be
@@ -1175,14 +1194,14 @@ fn infer_forced_bindings(
     // A REJECTED replay means the environment is already unsatisfiable, so
     // there is nothing left to entail and nothing here to record. `resolve`
     // holds that verdict and sees to it that the rejection is reported as one
-    // (`assert_unsatisfiable`, configflux-rzyd). `Skew` and `Fault` bail for the
+    // (`assert_unsatisfiable`). `Skew` and `Fault` bail for the
     // same fail-soft reason they always did.
     //
     // A partially modelled facet no longer lands here (ADR-0030 Amendment 2
     // Rule 2). It used to: one `region=us` tag against a model whose only
     // mention of `region` is `region == 'eu'` returned a flat rejection and
     // abandoned every entailment the constraints held for the WHOLE model —
-    // configflux-cy3k's symptom, and a resolve over an ordinary deployment
+    // the unmodelled-tag symptom, and a resolve over an ordinary deployment
     // silently losing the binding the model itself decides. The replay now
     // skips such an assignment exactly as it skips an absent facet, so this
     // guard sees only the case its own argument is about.
@@ -1202,8 +1221,28 @@ fn infer_forced_bindings(
     // `apply_environment` applies to the assignments it replays.
     let roster: Vec<(&str, &BTreeSet<String>)> = domains
         .iter()
-        .filter(|(facet, _)| facet_present(&session, facet))
+        .filter(|(facet, _)| session.facet_present(facet))
         .collect();
+
+    // The SAT engine runs the same rounds in one solver pass (ADR-0077 D6):
+    // the facets the loop below visits, in its order, under the same
+    // declared-domain floor. Any error is the fail-soft answer.
+    if matches!(session, Engine::Sat { .. }) {
+        let unbound: Vec<String> = roster
+            .iter()
+            .filter(|(facet, _)| {
+                !state.context_tags.contains_key(*facet) && !state.choices.contains_key(*facet)
+            })
+            .map(|(facet, _)| (*facet).to_string())
+            .collect();
+        let declared = |facet: &str, value: &str| {
+            roster.iter().any(|(f, values)| *f == facet && values.contains(value))
+        };
+        return match session.infer_forced(&unbound, declared) {
+            Ok(bindings) => bindings.into_iter().collect(),
+            Err(_) => none,
+        };
+    }
 
     let mut implied: BTreeMap<String, String> = BTreeMap::new();
     loop {
@@ -1310,8 +1349,8 @@ enum SatVerdict {
     /// A solver model was present and the committed selection is satisfiable.
     Satisfiable,
     /// A solver model was present and the committed selection is
-    /// unsatisfiable. Carries the first assignment the solver refused
-    /// (configflux-rzyd), which is the only name `resolve` has for the cause
+    /// unsatisfiable. Carries the first assignment the solver refused,
+    /// which is the only name `resolve` has for the cause
     /// when the compiler cannot see the contradiction for itself.
     Unsatisfiable { facet: String, option: String },
     /// The `.ccm` does not model a value the model sources DECLARE for a closed
@@ -1344,20 +1383,20 @@ fn solver_sat_gate(
     // Construct failures remain "no usable model" (ADR-0030 D1), distinct from
     // a query fault on an otherwise-usable model (D4) below; the empty-ref and
     // unreadable-artifact halves of that verdict now live in the caller.
-    let Ok(mut session) = Session::<CuddBackend>::new(ccm.clone()) else {
+    let Ok(mut session) = Engine::open(ccm.clone()) else {
         return SatVerdict::Unavailable;
     };
-    if session.ccm().symbols().is_none() {
+    if !session.has_model() {
         return SatVerdict::Unavailable;
     }
 
-    // The environment, through the ONE shared replay (configflux-bmjt). The
+    // The environment, through the ONE shared replay. The
     // gate used to see `choices` alone, which made it the only step in a
     // resolve reasoning about a different deployment than the inference
     // fixpoint two lines later. A typed rejection means the environment is
     // unsatisfiable; the compiler resolver renders that rejection wherever it
-    // can see the contradiction, and `resolve` renders it where it cannot
-    // (configflux-rzyd). A Backend/Invariant/Ccm fault on this solver-owned
+    // can see the contradiction, and `resolve` renders it where it cannot.
+    // A Backend/Invariant/Ccm fault on this solver-owned
     // query fails closed (ADR-0030 D4) — it is not masked as model absence.
     match apply_environment(&mut session, selection_state, closed) {
         EnvReplay::Accepted => SatVerdict::Satisfiable,
@@ -1505,8 +1544,8 @@ pub fn explain(request: ExplainRejectionRequest) -> ExplainRejectionResult {
 
     // The model's CLOSED facet declarations, read BEFORE the session: the replay
     // needs them to classify a refusal (Rule 2), and attribution needs them to
-    // complete a core clause that mentions a facet only negatively
-    // (configflux-pt6v). One load serves both.
+    // complete a core clause that mentions a facet only negatively.
+    // One load serves both.
     //
     // Fail SOFT, uniquely on this path. Every other load failure here is a
     // command error, but `legacy` above already ran the canonical request
@@ -1553,7 +1592,7 @@ pub fn explain(request: ExplainRejectionRequest) -> ExplainRejectionResult {
     // The declared-constraint roster the artifact itself carries (ADR-0054
     // §5.4). Read from the loaded `.ccm`, not from the model sources, so the
     // ids named in a core are the ids of the artifact that produced it.
-    let roster = session.ccm().constraint_roster();
+    let roster = session.constraint_roster();
 
     match session.explain_rejection(&facet, &option) {
         // Genuine conflict: the solver produced a labeled MUS. Map it onto the
@@ -1595,11 +1634,13 @@ pub fn explain(request: ExplainRejectionRequest) -> ExplainRejectionResult {
         // Internal solver / MUS fault or unmappable variable (ADR-0030/0031 D4).
         // A silently empty or guessed core is indistinguishable from rot; fail
         // closed. Never a partial core, never a raw index.
-        Err(_) => explain_command_error(
-            request,
-            E_SELECTION_ENGINE_DIVERGENCE,
-            "the solver faulted while extracting the rejection's minimal core",
-        ),
+        Err(err) => {
+            let (code, message) = solver_fault(
+                &err,
+                "the solver faulted while extracting the rejection's minimal core",
+            );
+            explain_command_error(request, code, message)
+        }
     }
 }
 
@@ -1617,7 +1658,7 @@ pub fn explain(request: ExplainRejectionRequest) -> ExplainRejectionResult {
 /// synthesized cardinality as the model being over-constrained rather than
 /// borrowing a constraint id it did not earn.
 ///
-/// **Public because it is the ONE conversion (configflux-ykae).** The runtime
+/// **Public because it is the ONE conversion.** The runtime
 /// binary's `explain-rejection` composes its own {parameter, value} envelope but
 /// must carry the same core inside it as `cfx` and the interpreter do. It used
 /// to convert the labeled MUS with a private copy of this function, which drifted
@@ -1627,8 +1668,8 @@ pub fn explain(request: ExplainRejectionRequest) -> ExplainRejectionResult {
 /// no second implementation to drift.
 ///
 /// `domains` carries the model's CLOSED facet declarations so a clause that
-/// mentions a facet only negatively can still be completed by entailment
-/// (configflux-pt6v). Pass an EMPTY map when they are not reachable: that is
+/// mentions a facet only negatively can still be completed by entailment.
+/// Pass an EMPTY map when they are not reachable: that is
 /// exactly the pre-entailment, asserted-only behavior, and it is what the
 /// runtime surface passes — a `RuntimeSnapshot` carries `model_hash` /
 /// `ccm_ref` / `resolve_hash` but no `ModelHandle`, so the runtime cannot open
@@ -1671,7 +1712,7 @@ pub fn labeled_core_to_unsat_core(
 /// text, not a parsed field) and survives only for a `Selection`; a
 /// `ModelRule`'s gloss is derived by the attribution from the declared
 /// constraint it names. The JSON→text presentation renderer is a separate,
-/// layered concern (configflux-9d28 / ADR-0031 D5).
+/// layered concern (ADR-0031 D5).
 fn constraint_to_core_clause(constraint: &LabeledConstraint) -> CoreClause {
     CoreClause {
         kind: kind_to_constraint_kind(constraint.kind),
@@ -1682,13 +1723,14 @@ fn constraint_to_core_clause(constraint: &LabeledConstraint) -> CoreClause {
             .iter()
             .map(|literal| (atom_to_facet(&literal.atom), literal.asserted))
             .collect(),
+        roster_index: constraint.roster_index,
     }
 }
 
 /// A deterministic one-line advisory gloss for a conflicting constraint, built
 /// from its labeled atoms (stable for a given shape so the envelope is
 /// reproducible). Style follows ADR-0031 D3/D5; the authoritative presentation
-/// layer is configflux-9d28.
+/// layer is the unsat-core renderer.
 fn summarize_constraint(constraint: &LabeledConstraint) -> String {
     let atoms: Vec<String> = constraint
         .atoms
@@ -1703,7 +1745,7 @@ fn summarize_constraint(constraint: &LabeledConstraint) -> String {
         // either the declared constraint's condition text or the
         // model-over-constrained sentence, so this is a fallback only. It no
         // longer embeds "blocked by model rule", which the renderer already
-        // prefixes — that duplication was configflux-hdgn.
+        // prefixes — that duplication was a past defect.
         CoreConstraintKind::ModelRule => format!("relating {}", atoms.join(", ")),
     }
 }
@@ -1851,7 +1893,7 @@ fn explain_error(
     }
 }
 
-// configflux-secb.3 (ADR-0057 §D6): the inference fixpoint's own suite. It
+// ADR-0057 §D6: the inference fixpoint's own suite. It
 // lives in this crate because this crate is where the decision is made — the
 // interpreter and `cfx` both reach it through `resolve`, so a test that drove
 // either binary would be testing the caller, not the rule.

@@ -57,8 +57,9 @@ A few terms used throughout ConfigFlux and its docs:
 - **Scenario packs.** Reusable product families under
   `compiler/scenarios/`, covering robotics, industrial, and building-systems
   examples with smoke, medium, and large gates.
-- **Bazel-only build.** One build system, one command,
-  hermetic targets. No mixed Cargo or CMake entry points.
+- **Hermetic Bazel build.** One command builds and tests the whole repository
+  from hermetic targets. The C++ SDK and the ROS 2 packages also build with
+  plain CMake and colcon against the release's SDK tarball.
 - **Staged pipeline.** Compile a model package (`compiler`), run guided
   late-binding selection and resolution (`interpreter`), and serve resolved
   configuration to a target (`runtime`, C++ SDK, ROS 2 adapters).
@@ -85,9 +86,31 @@ Pick the tarball for your platform from the
 - Linux x86_64 — `configflux-vX.Y.Z-x86_64-linux.tar.gz`
 - Linux aarch64 — `configflux-vX.Y.Z-aarch64-linux.tar.gz`
 
+To link the runtime into your own C++ program or build the ROS 2 packages,
+also download the SDK tarball for the same platform (see
+[Use the SDK](#4-use-the-sdk)):
+
+- Linux x86_64 — `configflux-sdk-vX.Y.Z-x86_64-linux.tar.gz`
+- Linux aarch64 — `configflux-sdk-vX.Y.Z-aarch64-linux.tar.gz`
+
 Each tarball is published with a `.sha256` checksum and a `.sig`/`.crt`
 signature pair. The release also carries a combined `SHA256SUMS` manifest that
 covers every tarball, signed as a single file.
+
+#### Beta builds
+
+Some releases are preceded by betas, tagged `vX.Y.Z-beta.N`. A beta is built,
+signed and published like a final release, and its asset names and every
+binary's `--version` carry the full beta version, so you download and verify
+one with the steps on this page, using the beta's version in place of `X.Y.Z`.
+On the releases page a beta is marked **Pre-release** and is never the latest
+release: `releases/latest` and the site's Download button always serve the
+last final release. Beta sources live on the `beta` branch, not on `main`.
+
+A beta carries no compatibility promise: a later beta or the final release may
+change anything in it. Report what you find with the
+[Beta feedback](https://github.com/configflux/configflux/issues/new?template=beta_feedback.md)
+issue template, or email hello@configflux.dev.
 
 ### 2. Verify
 
@@ -105,7 +128,36 @@ sha256sum -c --ignore-missing SHA256SUMS
 Optionally verify the signature as well. `SHA256SUMS` is signed with keyless
 [cosign](https://github.com/sigstore/cosign) using the release workflow's
 GitHub OIDC identity, so a good signature shows the checksums were produced by
-this project's release pipeline and not substituted afterwards:
+this project's release pipeline and not substituted afterwards.
+
+#### Getting cosign
+
+Use the cosign release pinned below; each release of this project is verified
+with it. Either install sigstore's release binary and check it against its
+published SHA-256 before you run it. On Linux x86_64:
+
+```bash
+curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-amd64 &&
+  echo "8b24b946dd5809c6bd93de08033bcf6bc0ed7d336b7785787c080f574b89249b  cosign" | sha256sum -c - &&
+  sudo install -m 0755 cosign /usr/local/bin/cosign
+```
+
+On Linux aarch64:
+
+```bash
+curl -fsSLo cosign https://github.com/sigstore/cosign/releases/download/v2.4.1/cosign-linux-arm64 &&
+  echo "3b2e2e3854d0356c45fe6607047526ccd04742d20bd44afb5be91fa2a6e7cb4a  cosign" | sha256sum -c - &&
+  sudo install -m 0755 cosign /usr/local/bin/cosign
+```
+
+Or install nothing and run cosign from sigstore's container image, which needs
+only Docker and no registry login. The container form is shown after the
+recipe below.
+
+#### Checking the signature
+
+Download `SHA256SUMS`, `SHA256SUMS.sig` and `SHA256SUMS.crt` from the same
+release into the directory that holds your tarball, and run this there:
 
 ```bash
 cosign verify-blob \
@@ -117,9 +169,27 @@ cosign verify-blob \
   SHA256SUMS
 ```
 
+Without a local cosign, run the same recipe from the container. It mounts the
+current directory, so run it from the same place:
+
+```bash
+docker run --rm -v "$PWD:/w" -w /w ghcr.io/sigstore/cosign/cosign:v2.4.1 verify-blob \
+  --certificate-identity-regexp '^https://github\.com/configflux/configflux/\.github/workflows/release\.yml@refs/tags/v.*$' \
+  --certificate-github-workflow-ref 'refs/tags/v<version>' \
+  --certificate-oidc-issuer https://token.actions.githubusercontent.com \
+  --certificate SHA256SUMS.crt \
+  --signature SHA256SUMS.sig \
+  SHA256SUMS
+```
+
 Replace `<version>` with the version you downloaded; the certificate is bound
 to that release's workflow run, so a signature from another release does not
-verify.
+verify. A good signature prints `Verified OK`. Then check your tarball against
+the manifest the signature covers:
+
+```bash
+sha256sum -c SHA256SUMS --ignore-missing
+```
 
 ### 3. Extract and run
 
@@ -143,6 +213,20 @@ From here the rest of this README applies unchanged, starting with
 [Resolve your first configuration](#resolve-your-first-configuration). One
 naming note: the compiler ships as `compiler` in the tarball, while the
 source-build walkthrough below exposes it as `configflux-compiler`.
+
+### 4. Use the SDK
+
+The SDK tarball is for programs that run the runtime in their own process
+instead of calling the `runtime` executable. It holds the runtime C ABI as a
+static library, its headers, and a CMake package that exports the target
+`configflux::runtime_c_abi`.
+
+- [docs/runtime-c-abi.md §8](docs/runtime-c-abi.md#8-obtaining-the-library)
+  lists what the tarball holds and shows how to link the library.
+- [sdk/cpp/README.md](sdk/cpp/README.md) builds the C++ SDK, `RuntimeSession`,
+  with plain CMake from a checkout of the release tag.
+- [sdk/ros2/README.md](sdk/ros2/README.md) builds and tests the ROS 2 packages
+  with plain colcon on ROS 2 Jazzy and Kilted.
 
 ## Quick Start
 
@@ -249,6 +333,8 @@ compiler/scenarios/
 
 ## Where to Find More
 
+- [`docs/README.md`](docs/README.md) — the documentation index: every guide,
+  contract, and reference, grouped by task, one line each.
 - [`docs/design.md`](docs/design.md) — architecture and semantics.
 - [`docs/model-spec.md`](docs/model-spec.md) — canonical end-to-end model
   specification across compiler, interpreter, and runtime.

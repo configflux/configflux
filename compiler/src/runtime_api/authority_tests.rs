@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Unit tests for the two-role authority split + act-now / ratify-later review
-// items (configflux-ccql.9, ADR-0037 Decision 5, design doc sec 7). Split out of
+// items (ADR-0037 Decision 5, design doc sec 7). Split out of
 // `authority.rs` so the production module stays under the 400-line file budget
 // (mirroring the runtime_api `tests.rs` split). Wired as a `#[cfg(test)]` module
 // from `mod.rs`; `super::*` reaches the flat `runtime_api` namespace the

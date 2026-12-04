@@ -1,5 +1,5 @@
-// 03-motor-controller — components + artifacts chunk (ADR-0027 E-5,
-// configflux-bmgy). Authored source for the CUE front-end; component params
+// 03-motor-controller — components + artifacts chunk (ADR-0027 E-5).
+// Authored source for the CUE front-end; component params
 // inherit type/unit/etc. from the sibling 00_definitions chunk during
 // whole-pack evaluation, and `cue export` emits the inheritance-resolved
 // 10_components.json the compiler ingests. `overrides` are opaque pass-through.

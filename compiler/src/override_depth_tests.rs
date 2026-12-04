@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-dw9i: the authored `overrides` chain stops at [`MAX_CHAIN_DEPTH`].
+//! The authored `overrides` chain stops at [`MAX_CHAIN_DEPTH`].
 //!
 //! `ConditionalBlock::payload` is a `Box<Parameter>` carrying its own
 //! `overrides`, so an override chain is a self-referential shape walked by
@@ -8,8 +8,7 @@
 //! (reached from `validate_facets`), `link_verify::validate_parameter_floats`
 //! (reached from `validate_parameter_values`) and
 //! `resolver::apply_overrides_recursive` (reached from `resolve`). None of them
-//! carried the ceiling the two sibling `inherits` / `depends_on` DFSes have had
-//! since configflux-xowl.5.
+//! carried the ceiling the two sibling `inherits` / `depends_on` DFSes have had.
 //!
 //! These tests enter through the three `pub(crate)`/`pub` validators rather
 //! than the private walks, because the ceiling is a property of what the
@@ -35,8 +34,7 @@ const CONDITION: &str = "region == 'eu'";
 
 /// The substring the two sibling ceilings already report. A depth refusal
 /// carries no diagnostic code of its own, which is how all three report the
-/// `E_COMPILE_INPUT_INVALID` the product mappers give an uncoded refusal
-/// (configflux-py7w).
+/// `E_COMPILE_INPUT_INVALID` the product mappers give an uncoded refusal.
 const CEILING_MESSAGE: &str = "exceeds the maximum supported depth";
 
 fn bare_parameter() -> Parameter {

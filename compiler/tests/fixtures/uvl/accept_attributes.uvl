@@ -1,0 +1,4 @@
+features
+    r {abstract, doc 'a {b}'}
+        optional
+            a {"k" 1, nested {x true}}

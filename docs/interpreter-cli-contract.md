@@ -1,6 +1,6 @@
 # Interpreter CLI Product Contract v1 (Frozen)
 
-Status: frozen and implemented
+Status: frozen
 Date: 2026-02-14
 Current status source: [CHANGELOG.md](../CHANGELOG.md)
 
@@ -39,8 +39,8 @@ Determinism rules:
 
 ### 3.1 Operator/Developer Command Examples (`configflux-interpreter`)
 Examples below use `schema_version = 5` (the current `PRODUCT_SCHEMA_VERSION`; `2 → 3` per ADR-0047, `3 → 4` per ADR-0054, `4 → 5` per ADR-0057 §D7). A request carrying an older version is rejected with `E_UNSUPPORTED_SCHEMA_VERSION`; there is no compatibility mode. JSON envelopes are from
-`docs/interface-contracts.md`.
-Use `docs/canonical-worked-example.md` for the canonical end-to-end operator
+[`docs/interface-contracts.md`](interface-contracts.md).
+Use [`docs/canonical-worked-example.md`](canonical-worked-example.md) for the canonical end-to-end operator
 flow, including the shipped helper for initial `selection_state` generation.
 
 1. `open` (stdin/stdout mode):
@@ -294,7 +294,7 @@ This list is frozen in both directions and mechanically held equal to the
 code the binary can emit without a bullet here, or a bullet here that no
 declaration backs, fails the repository lint at every gate scope. Membership is
 what this section freezes; per-code cause and remedy are in
-`docs/diagnostics.md`, and order is not part of the contract.
+[`docs/diagnostics.md`](diagnostics.md), and order is not part of the contract.
 
 ## 5. Request/Response Envelope Policy
 Mapping policy:
@@ -319,7 +319,7 @@ envelope rather than in a `provenance.json` sidecar (ADR-0044 D1). Because
 `tool_version` is a build constant, §6.7 deterministic replay is unaffected.
 
 Diagnostics shape is inherited from frozen product contracts in
-`docs/interface-contracts.md`.
+[`docs/interface-contracts.md`](interface-contracts.md).
 
 ## 6. Security Invariants (Mandatory)
 1. Fail-closed parsing:

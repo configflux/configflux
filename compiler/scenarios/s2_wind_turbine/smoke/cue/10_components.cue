@@ -4,7 +4,7 @@
 // `condition` strings and `overrides` blocks are opaque pass-through data here
 // (ADR 0021 decision 1): CUE types and emits them verbatim; the Rust resolver +
 // BDD solver own their late-binding semantics. The 0.08 pitch-trim-gain float is
-// the spike's existential float byte-equality target (configflux-7iuw).
+// the spike's existential float byte-equality target.
 //
 // See 00_definitions.cue for why there is no `import`.
 package configflux

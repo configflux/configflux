@@ -6,3 +6,6 @@ contact_links:
   - name: Documentation and worked examples
     url: https://github.com/configflux/configflux/blob/main/docs/design.md
     about: Browse the design docs and worked examples before filing.
+  - name: Email the maintainers
+    url: https://configflux.dev/
+    about: For beta feedback you would rather not post publicly, or anything else, email hello@configflux.dev.

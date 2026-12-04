@@ -1,0 +1,20 @@
+# SPDX-License-Identifier: BUSL-1.1
+#
+# CMake package config for the ConfigFlux C++ SDK (ADR-0065 D3), generated from
+# sdk/cpp/cmake/configflux_sdkConfig.cmake.in:
+#
+#   find_package(configflux_sdk CONFIG REQUIRED)
+#   target_link_libraries(your_program PRIVATE configflux::sdk_cpp)
+#
+# configflux::sdk_cpp links configflux::runtime_c_abi, the runtime C ABI from
+# the SDK tarball of the same release, so keep the unpacked tarball on
+# CMAKE_PREFIX_PATH.
+
+@PACKAGE_INIT@
+
+include(CMakeFindDependencyMacro)
+find_dependency(configflux_runtime CONFIG)
+
+include("${CMAKE_CURRENT_LIST_DIR}/configflux_sdkTargets.cmake")
+
+check_required_components(configflux_sdk)

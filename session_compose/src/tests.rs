@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-secb.3 / ADR-0057 §D6: solver-inferred binding at resolve.
+//! ADR-0057 §D6: solver-inferred binding at resolve.
 //!
 //! The contract these pin: after context tags and explicit choices are applied
 //! to the solver session, every still-unbound DECLARED CLOSED facet whose
@@ -23,35 +23,38 @@ use std::sync::atomic::{AtomicU64, Ordering};
 use solver::{CuddBackend, Session};
 
 use compiler::loader_api::{
-    apply_selection, canonical_selection_state, compute_selection_state_hash, explain_rejection,
+    apply_selection, canonical_selection_state, closed_facet_domains, compute_selection_state_hash, explain_rejection,
     get_selection_options, initialize_selection_state, open_model, resolve_from_selection,
     ApplySelectionRequest, ApplySelectionResult, ExplainRejectionRequest, ExplainRejectionResult,
     GetSelectionOptionsRequest, GetSelectionOptionsResult, InitializeSelectionStateRequest,
-    ModelHandle, OpenModelRequest, PrunedOptionReason, RejectionReason,
-    ResolveFromSelectionRequest, ResolveResult, SelectionDelta,
-    SelectionState, E_RESOLVE_FACET_UNBOUND, E_SELECTION_CONFLICT, E_SELECTION_ENGINE_DIVERGENCE,
-    E_SELECTION_INVALID_OPTION, E_SELECTION_STATE_INVALID, E_SELECTION_UNKNOWN_FACET,
-    E_SELECTION_UNSATISFIABLE, MODEL_OVER_CONSTRAINED_SUMMARY,
+    ModelHandle, OpenModelRequest, PrunedOptionReason, RejectionReason, ResolveFromSelectionRequest,
+    ResolveResult, SelectionDelta, SelectionState, E_RESOLVE_FACET_UNBOUND, E_SELECTION_CONFLICT,
+    E_SELECTION_ENGINE_DIVERGENCE, E_SELECTION_INVALID_OPTION, E_SELECTION_SOLVER_BUDGET_EXHAUSTED,
+    E_SELECTION_STATE_INVALID, E_SELECTION_UNKNOWN_FACET, E_SELECTION_UNSATISFIABLE, MODEL_OVER_CONSTRAINED_SUMMARY,
 };
 use compiler::product_api::{
     compile_model, CompileModelRequest, Diagnostic, DiagnosticSeverity, DiagnosticsReport,
     OperationStatus, SourceManifestEntry, PRODUCT_SCHEMA_VERSION,
 };
+use crate::engine::{fail_sat_inference, force_sat_engine, Engine};
+mod apply_empty_delta_tests;
+mod explain_restamp_tests;
+mod infer_zero_option_tests;
+mod options_prescreen_tests;
 
 // ---------------------------------------------------------------------------
 // Fixtures
 // ---------------------------------------------------------------------------
 
-/// The spec's two-facet model (T2/T2b). `site=factory_b` forces `container` to
-/// `c2` and nothing else does; with nothing selected, BOTH facets keep two
-/// valid values so neither is implied and both fall through to their defaults.
+/// The spec's two-facet model (T2/T2b). `site=factory_b` forces `container` to `c2` and
+/// nothing else does; with nothing selected, BOTH facets keep two valid values so
+/// neither is implied and both fall through to their defaults.
 ///
-/// This is the assessment's failing case in miniature: before ADR-0057 §D6,
-/// selecting only `site=factory_b` defaulted `container` to `c1`, violated
-/// `factory_b_uses_c2`, and exited with `E_SELECTION_CONFLICT` — while
-/// `cfx options` already reported `c2` as the only valid value.
+/// This is the assessment's failing case in miniature: before ADR-0057 §D6, selecting only
+/// `site=factory_b` defaulted `container` to `c1`, violated `factory_b_uses_c2`, and exited with
+/// `E_SELECTION_CONFLICT` — while `cfx options` already reported `c2` as the only valid value.
 const SITE_CONTAINER_FIXTURE: &str = r#"{
-    "package": "secb3_site_container",
+    "package": "inference_site_container",
     "version": "1.0.0",
     "facets": {
         "site":      { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -72,7 +75,7 @@ const SITE_CONTAINER_FIXTURE: &str = r#"{
 /// turn forces `tail=t2`. One resolve must bind BOTH, which is what makes this
 /// a fixpoint rather than a single pass over the roster.
 const CHAIN_FIXTURE: &str = r#"{
-    "package": "secb3_chain",
+    "package": "inference_chain",
     "version": "1.0.0",
     "facets": {
         "stage": { "values": ["s1", "s2"], "default": "s1" },
@@ -93,7 +96,7 @@ const CHAIN_FIXTURE: &str = r#"{
 /// unsatisfiable and NO facet has a valid option left. The model itself is
 /// satisfiable (`site=factory_a, container=c1`), so it compiles and links.
 const CONTRADICTION_FIXTURE: &str = r#"{
-    "package": "secb3_contradiction",
+    "package": "inference_contradiction",
     "version": "1.0.0",
     "facets": {
         "site":      { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -114,7 +117,7 @@ const CONTRADICTION_FIXTURE: &str = r#"{
 /// it. `tier` is never declared at all — it exists only because a component
 /// condition mentions it — so it is outside the roster for a different reason.
 const OPEN_AND_UNDECLARED_FIXTURE: &str = r#"{
-    "package": "secb3_open_undeclared",
+    "package": "inference_open_undeclared",
     "version": "1.0.0",
     "facets": {
         "site": { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -128,13 +131,12 @@ const OPEN_AND_UNDECLARED_FIXTURE: &str = r#"{
     }
 }"#;
 
-/// A one-value closed domain (T5b). ADR-0054 §5.2 lowers it to the bare root
-/// assertion `only == 'v1'` rather than an `exactly_one_of`, so the solver
-/// holds exactly one valid option for it from the start — it is IMPLIED, not
-/// defaulted, and it has no default to fall back on in any case. `other` keeps
-/// two values and is untouched by any rule, so it defaults.
+/// A one-value closed domain (T5b). ADR-0054 §5.2 lowers it to the bare root assertion
+/// `only == 'v1'` rather than an `exactly_one_of`, so the solver holds exactly one valid
+/// option for it from the start — it is IMPLIED, not defaulted, and has no default to fall
+/// back on in any case. `other` keeps two values, untouched by any rule, so it defaults.
 const SINGLE_VALUE_FIXTURE: &str = r#"{
-    "package": "secb3_single_value",
+    "package": "inference_single_value",
     "version": "1.0.0",
     "facets": {
         "only":  { "values": ["v1"] },
@@ -162,6 +164,17 @@ struct Compiled {
 /// binary is built against the same cudd-free `compiler_lib` this crate depends
 /// on — so the session the tests below drive is the product's session.
 fn compile_fixture(label: &str, source: &str) -> Compiled {
+    let sources = [("scenarios/inference/00_definitions.json", source)];
+    compile_sources(label, &sources, None)
+}
+
+/// Compile several inline chunks, split into clusters of at most `cluster_size`
+/// option symbols when given, into a real CMP + `.ccm` and open it.
+fn compile_sources(
+    label: &str,
+    sources: &[(&str, &str)],
+    cluster_size: Option<usize>,
+) -> Compiled {
     let seq = FIXTURE_SEQ.fetch_add(1, Ordering::Relaxed);
     let dir = std::env::temp_dir().join(format!(
         "session-compose-{label}-{}-{seq}",
@@ -172,12 +185,16 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
 
     let compiled = compile_model(CompileModelRequest {
         schema_version: PRODUCT_SCHEMA_VERSION,
-        source_manifest: vec![SourceManifestEntry {
-            source_id: "scenarios/secb3/00_definitions.json".to_string(),
-            inline_content: source.to_string(),
-        }],
+        source_manifest: sources
+            .iter()
+            .map(|(source_id, content)| SourceManifestEntry {
+                source_id: source_id.to_string(),
+                inline_content: content.to_string(),
+            })
+            .collect(),
         output_dir: Some(dir.to_string_lossy().into_owned()),
-        cluster_size: None,
+        cluster_size,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -207,18 +224,27 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
     }
 }
 
-/// Build a canonical `SelectionState` carrying `context_tags`, then apply each
-/// entry of `choices` through the compiler's own `apply_selection` so the
-/// state's hash stays canonical.
+/// Build a canonical `SelectionState` carrying `context_tags`, then apply each entry of
+/// `choices` through the compiler's own `apply_selection` so the state's hash stays canonical.
 fn selection(
     handle: &ModelHandle,
+    context_tags: &[(&str, &str)],
+    choices: &[(&str, &str)],
+) -> SelectionState {
+    selection_in(handle, "all", context_tags, choices)
+}
+
+/// `selection` under an explicit `scope`.
+fn selection_in(
+    handle: &ModelHandle,
+    scope: &str,
     context_tags: &[(&str, &str)],
     choices: &[(&str, &str)],
 ) -> SelectionState {
     let init = initialize_selection_state(InitializeSelectionStateRequest {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_handle: handle.clone(),
-        scope: "all".to_string(),
+        scope: scope.to_string(),
         context_tags: map(context_tags),
     });
     assert_eq!(
@@ -233,7 +259,7 @@ fn selection(
         let applied = apply_selection(ApplySelectionRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
             model_handle: handle.clone(),
-            scope: "all".to_string(),
+            scope: scope.to_string(),
             selection_state: state,
             selection_delta: SelectionDelta {
                 facet: (*facet).to_string(),
@@ -354,12 +380,19 @@ fn apply_request_scoped(
     }
 }
 
-/// A bare `Session<CuddBackend>` over the fixture's real `.ccm` — the same
+/// A bare diagram `Engine` over the fixture's real `.ccm` — the same
 /// artifact `session_from_handle` loads, with no environment replayed onto it.
-fn fixture_session(handle: &ModelHandle) -> Session<CuddBackend> {
-    let ccm = Session::<CuddBackend>::load_ccm(Path::new(handle.ccm_ref.trim()))
-        .expect("fixture .ccm loads");
+fn fixture_session(handle: &ModelHandle) -> Engine {
+    Engine::Bdd(fixture_bdd_session(handle))
+}
+
+fn fixture_bdd_session(handle: &ModelHandle) -> Session<CuddBackend> {
+    let ccm = fixture_ccm(handle);
     Session::<CuddBackend>::new(ccm).expect("session over the fixture .ccm")
+}
+
+fn fixture_ccm(handle: &ModelHandle) -> solver::Ccm {
+    Session::<CuddBackend>::load_ccm(Path::new(handle.ccm_ref.trim())).expect("fixture .ccm loads")
 }
 
 /// The declared-constraint ids an explain result blames.
@@ -574,7 +607,7 @@ fn a_single_value_closed_facet_is_implied_not_defaulted() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-bmjt — one environment, three surfaces
+// One environment, three surfaces
 // ---------------------------------------------------------------------------
 
 /// A context tag is part of the deployment environment, so every surface must
@@ -582,7 +615,7 @@ fn a_single_value_closed_facet_is_implied_not_defaulted() {
 /// `container`: `options` must offer only `c2`, `explain` must refuse `c1` and
 /// blame the tag that refuses it, and `resolve` must bind the same `c2`.
 ///
-/// Before configflux-bmjt only `resolve` saw the tag. `options` listed both
+/// Formerly only `resolve` saw the tag. `options` listed both
 /// values and `explain` called `c1` currently valid — the surface disagreement
 /// ADR-0054 was written to eliminate, reached through the one channel ADR-0057
 /// §D6 ranks directly below an explicit choice.
@@ -791,7 +824,7 @@ fn only_a_solver_fault_withholds_the_session() {
             super::model_from_replay(
                 fixture_session(&compiled.handle),
                 // The refused assignment the verdict now carries
-                // (configflux-rzyd) is irrelevant HERE — this asserts which
+                // is irrelevant HERE — this asserts which
                 // verdicts withhold the session, and only the variant decides
                 // that. It is named so the case reads as the same refusal the
                 // fixture's own constraint would produce.
@@ -833,7 +866,7 @@ fn only_a_solver_fault_withholds_the_session() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-kbue — the pre-existing contradiction rejections, unmoved
+// The pre-existing contradiction rejections, unmoved
 // ---------------------------------------------------------------------------
 
 /// A choice contradicting a context tag on the SAME facet is refused, and
@@ -845,7 +878,7 @@ fn only_a_solver_fault_withholds_the_session() {
 /// rather than a transcription of today's wording.
 #[test]
 fn a_choice_contradicting_its_context_tag_is_rejected_exactly_as_it_is_today() {
-    let compiled = compile_fixture("kbue-resolve", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("tag-choice-resolve", SITE_CONTAINER_FIXTURE);
     let state = canonical_selection_state(
         compiled.handle.model_hash.clone(),
         "all",
@@ -884,7 +917,7 @@ fn a_choice_contradicting_its_context_tag_is_rejected_exactly_as_it_is_today() {
 /// carries the compiler's `E_SELECTION_CONFLICT` bytes.
 #[test]
 fn selecting_against_an_immutable_context_tag_keeps_its_bytes() {
-    let compiled = compile_fixture("kbue-select", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("tag-choice-select", SITE_CONTAINER_FIXTURE);
     let state = selection(&compiled.handle, &[("site", "factory_b")], &[]);
     let delta = apply_request(&compiled.handle, &state, "site", "factory_a");
 
@@ -913,7 +946,7 @@ fn selecting_against_an_immutable_context_tag_keeps_its_bytes() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-q50t — a selection state the compiler calls invalid is refused on
+// A selection state the compiler calls invalid is refused on
 // the solver-ACCEPT path too.
 //
 // The whole `SelectionState` is caller-supplied at the SDK seam: `interpreter
@@ -923,7 +956,7 @@ fn selecting_against_an_immutable_context_tag_keeps_its_bytes() {
 // already assigned, so a state failing any of the six reached the solver, was
 // accepted, and came back as an Ok envelope carrying a freshly canonicalized
 // hash for a state the engine refuses. That is an engine refusal overridden by
-// a wrapper-composed OK — the class configflux-bmjt closed for the
+// a wrapper-composed OK — the class already closed for the
 // tag-versus-constraint case, here for state integrity.
 //
 // Each case below names ONE binding and holds the other five valid, so a
@@ -995,7 +1028,7 @@ fn assert_select_is_the_compilers_refusal(request: ApplySelectionRequest, bindin
 /// deployment the caller never coherently described.
 #[test]
 fn select_refuses_a_state_whose_tag_and_choice_disagree_about_one_facet() {
-    let compiled = compile_fixture("q50t-merge", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-merge", SITE_CONTAINER_FIXTURE);
     let state = canonical_selection_state(
         compiled.handle.model_hash.clone(),
         "all",
@@ -1015,7 +1048,7 @@ fn select_refuses_a_state_whose_tag_and_choice_disagree_about_one_facet() {
 /// other five are only as trustworthy as whoever wrote the JSON.
 #[test]
 fn select_refuses_a_forged_selection_state_hash() {
-    let compiled = compile_fixture("q50t-hash", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-hash", SITE_CONTAINER_FIXTURE);
     let mut state = selection(&compiled.handle, &[("site", "factory_b")], &[]);
     state.selection_state_hash = "0".repeat(64);
 
@@ -1030,7 +1063,7 @@ fn select_refuses_a_forged_selection_state_hash() {
 /// never reads `selection_state.model_hash` at all.
 #[test]
 fn select_refuses_a_state_sealed_against_another_model() {
-    let compiled = compile_fixture("q50t-model", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-model", SITE_CONTAINER_FIXTURE);
     let state = resealed(
         selection(&compiled.handle, &[("site", "factory_b")], &[]),
         |state| state.model_hash = "sha256:0000000000000000".to_string(),
@@ -1046,7 +1079,7 @@ fn select_refuses_a_state_sealed_against_another_model() {
 /// selections carried over from one deployment scope into another.
 #[test]
 fn select_refuses_a_state_scoped_to_another_scope() {
-    let compiled = compile_fixture("q50t-scope", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-scope", SITE_CONTAINER_FIXTURE);
     let state = resealed(
         selection(&compiled.handle, &[("site", "factory_b")], &[]),
         |state| state.scope = "staging".to_string(),
@@ -1063,7 +1096,7 @@ fn select_refuses_a_state_scoped_to_another_scope() {
 /// exactly the reach a caller writing the JSON by hand has.
 #[test]
 fn select_refuses_an_empty_scope() {
-    let compiled = compile_fixture("q50t-empty-scope", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-empty-scope", SITE_CONTAINER_FIXTURE);
     let state = canonical_selection_state(
         compiled.handle.model_hash.clone(),
         "",
@@ -1083,7 +1116,7 @@ fn select_refuses_an_empty_scope() {
 /// wrapper already checked, and checking it proved nothing about this one.
 #[test]
 fn select_refuses_a_state_declaring_an_unsupported_schema_version() {
-    let compiled = compile_fixture("q50t-schema", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-schema", SITE_CONTAINER_FIXTURE);
     let state = resealed(
         selection(&compiled.handle, &[("site", "factory_b")], &[]),
         |state| state.schema_version = PRODUCT_SCHEMA_VERSION - 1,
@@ -1108,7 +1141,7 @@ fn select_refuses_a_state_declaring_an_unsupported_schema_version() {
 /// hand `select` back to the engine ADR-0030 took it from.
 #[test]
 fn a_valid_state_still_takes_the_solver_accept_path() {
-    let compiled = compile_fixture("q50t-accept", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-accept", SITE_CONTAINER_FIXTURE);
     let state = selection(&compiled.handle, &[("site", "factory_b")], &[]);
 
     let applied = super::apply(apply_request(&compiled.handle, &state, "container", "c2"));
@@ -1149,7 +1182,7 @@ fn a_valid_state_still_takes_the_solver_accept_path() {
 /// same delegation, and an error envelope must not carry a payload.
 #[test]
 fn options_over_an_incoherent_state_is_the_compilers_envelope() {
-    let compiled = compile_fixture("q50t-options", SITE_CONTAINER_FIXTURE);
+    let compiled = compile_fixture("site-container-options", SITE_CONTAINER_FIXTURE);
     let state = canonical_selection_state(
         compiled.handle.model_hash.clone(),
         "all",
@@ -1187,7 +1220,7 @@ fn options_over_an_incoherent_state_is_the_compilers_envelope() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-vfh5 — a facet-equality constraint is named in every core it
+// A facet-equality constraint is named in every core it
 // makes unsatisfiable, not only in the cores whose clause happens to assert
 // both of its facets.
 //
@@ -1214,10 +1247,10 @@ fn options_over_an_incoherent_state_is_the_compilers_envelope() {
 ///
 /// Three is load-bearing. With a two-entry catalogue, ruling one value out
 /// leaves exactly one standing and the pre-existing closed-facet entailment
-/// (configflux-pt6v) already completes the assignment — the defect is invisible.
+/// already completes the assignment — the defect is invisible.
 /// A third entry is what leaves two values open and drops the constraint.
 const FACET_EQUALITY_FIXTURE: &str = r#"{
-    "package": "vfh5_facet_equality",
+    "package": "facet_equality",
     "version": "1.0.0",
     "facets": {
         "site": {
@@ -1317,7 +1350,7 @@ fn a_facet_equality_is_named_when_only_it_forbids_the_selection() {
     // `sorter_container=c3` — drop it from the model and the selection is
     // satisfiable. A core that omits it is not a minimal core of this
     // selection: it does not explain the conflict it was asked about.
-    let compiled = compile_fixture("vfh5-case1", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("facet-equality-case1", FACET_EQUALITY_FIXTURE);
     let explained = explain_first_refusal(
         &compiled,
         &[("site", "factory_a"), ("sorter_container", "c3")],
@@ -1341,7 +1374,7 @@ fn a_facet_equality_is_named_rather_than_reported_anonymous() {
     // constraint's clause DID reach the core, so §5.4's honest fallback fired
     // on a conflict that a declared constraint — by id, with a doc string —
     // plainly accounts for. The fallback must not be reachable on this core.
-    let compiled = compile_fixture("vfh5-case2", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("facet-equality-case2", FACET_EQUALITY_FIXTURE);
     let explained = explain_first_refusal(
         &compiled,
         &[
@@ -1377,7 +1410,7 @@ fn the_already_working_facet_equality_core_is_unchanged() {
     // facets, so it was attributed before this fix and must stay attributed
     // after it. A fix that only moved which clause shape gets named would pass
     // the two cases above and turn this one red.
-    let compiled = compile_fixture("vfh5-contrast", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("facet-equality-contrast", FACET_EQUALITY_FIXTURE);
     let explained = explain_first_refusal(
         &compiled,
         &[("line_container", "c2"), ("sorter_container", "c1")],
@@ -1404,7 +1437,7 @@ fn a_constraint_the_selection_does_not_break_is_never_named() {
     // LOWERED rules, so §5.4's anonymous fallback does not fire on this core —
     // it is not reachable through the authoring surface at all, and is pinned
     // by the unit suite in `loader_api/unsat_attribution_tests.rs` instead.
-    let compiled = compile_fixture("vfh5-anonymous", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("facet-equality-anonymous", FACET_EQUALITY_FIXTURE);
     let explained =
         explain_first_refusal(&compiled, &[("site", "factory_b"), ("line_container", "c3")]);
 
@@ -1416,7 +1449,7 @@ fn a_constraint_the_selection_does_not_break_is_never_named() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-rzyd — an unsatisfiable selection is never a usage error
+// An unsatisfiable selection is never a usage error
 // ---------------------------------------------------------------------------
 //
 // `E_RESOLVE_FACET_UNBOUND` carries a CLAIM, not just a name: ADR-0047 §6 and
@@ -1454,7 +1487,7 @@ fn a_constraint_the_selection_does_not_break_is_never_named() {
 /// closed domain to a bare root assertion, so inference would bind it and there
 /// would be no unbound facet left to assert about).
 const UNBOUND_REQUIREMENT_FIXTURE: &str = r#"{
-    "package": "rzyd_unbound_requirement",
+    "package": "unbound_requirement",
     "version": "1.0.0",
     "catalogues": {
         "containers": {
@@ -1507,7 +1540,7 @@ fn an_unsatisfiable_selection_is_a_conflict_even_when_it_empties_a_derived_bindi
     // The issue's model and the issue's selection. Under `site=factory_a` the
     // derive table forces `line_container=c1` and the equality forces
     // `sorter_container` to match it, so `sorter_container=c3` is unsatisfiable.
-    let compiled = compile_fixture("rzyd-derived", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("unsat-derived", FACET_EQUALITY_FIXTURE);
 
     // The other surfaces already agree, which is what makes resolve's verdict a
     // DISAGREEMENT rather than a judgement call: with the site fixed, `options`
@@ -1559,7 +1592,7 @@ fn a_facet_nothing_decides_is_still_unbound_when_the_selection_is_satisfiable() 
     // satisfiable once the facet is bound, which is exactly the claim
     // `E_RESOLVE_FACET_UNBOUND` makes. It must survive as a usage error
     // (cfx exit 2, ADR-0047 §6), message and all.
-    let compiled = compile_fixture("rzyd-unbound", UNBOUND_REQUIREMENT_FIXTURE);
+    let compiled = compile_fixture("unbound-requirement", UNBOUND_REQUIREMENT_FIXTURE);
     let state = selection(&compiled.handle, &[], &[]);
     let resolved = super::resolve(request(&compiled.handle, &state));
 
@@ -1583,7 +1616,7 @@ fn a_facet_nothing_decides_is_still_unbound_when_the_selection_is_satisfiable() 
 }
 
 // ---------------------------------------------------------------------------
-// configflux-eclx (ADR-0030 Amendment 2) — state admissibility (Rule 1), the
+// ADR-0030 Amendment 2 — state admissibility (Rule 1), the
 // classified replay verdict (Rule 2), and the solver's rejection of a STATE
 // rendered wherever the compiler cannot see it (Rule 3)
 // ---------------------------------------------------------------------------
@@ -1597,7 +1630,7 @@ fn a_facet_nothing_decides_is_still_unbound_when_the_selection_is_satisfiable() 
 /// which is the defect this block pins. A delta on a constrained facet would be
 /// adjudicated on its own merits and the state would never be reached.
 const THREE_FACET_FIXTURE: &str = r#"{
-    "package": "eclx_three_facet",
+    "package": "screen_three_facet",
     "version": "1.0.0",
     "facets": {
         "site":      { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -1618,12 +1651,12 @@ const THREE_FACET_FIXTURE: &str = r#"{
 /// A CLOSED facet the constraints force once another is chosen, beside a facet
 /// only a component CONDITION mentions (`region`, undeclared).
 ///
-/// This is S1's smoke shape in miniature (configflux-cy3k): the `.ccm` carries
+/// This is S1's smoke shape in miniature: the `.ccm` carries
 /// one `region.eu` symbol, so a `region=us` tag is a value the model does not
 /// model rather than one it forbids. Rule 2 skips it exactly as it skips a
 /// facet the `.ccm` omits entirely, and inference then still gets to run.
 const PARTIAL_FACET_FIXTURE: &str = r#"{
-    "package": "eclx_partial_facet",
+    "package": "screen_partial_facet",
     "version": "1.0.0",
     "facets": {
         "site":      { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -1641,7 +1674,7 @@ const PARTIAL_FACET_FIXTURE: &str = r#"{
     }
 }"#;
 
-/// configflux-im7s: a derive-only binding NOTHING requires and no component
+/// A derive-only binding NOTHING requires and no component
 /// condition reads, tied by a constraint to a facet the user selects.
 ///
 /// The difference from `FACET_EQUALITY_FIXTURE` is one line — no component
@@ -1651,7 +1684,7 @@ const PARTIAL_FACET_FIXTURE: &str = r#"{
 /// (ADR-0054 §2 — never a violation), and the compiler composes a full,
 /// successful snapshot for a deployment the solver has just proved impossible.
 const DERIVED_ONLY_FIXTURE: &str = r#"{
-    "package": "eclx_derived_only",
+    "package": "screen_derived_only",
     "version": "1.0.0",
     "facets": {
         "site": {
@@ -1698,7 +1731,7 @@ const DERIVED_ONLY_FIXTURE: &str = r#"{
 
 /// The skew pair, part one: the model the SOURCES describe.
 const SKEW_SOURCE_FIXTURE: &str = r#"{
-    "package": "eclx_skew",
+    "package": "screen_skew",
     "version": "1.0.0",
     "facets": {
         "container": { "values": ["c1", "c2", "c3"], "default": "c1" },
@@ -1717,7 +1750,7 @@ const SKEW_SOURCE_FIXTURE: &str = r#"{
 /// borrows the narrow model's artifact, which is exactly the state a stale
 /// `.ccm` beside recompiled sources leaves behind.
 const SKEW_CCM_FIXTURE: &str = r#"{
-    "package": "eclx_skew",
+    "package": "screen_skew",
     "version": "1.0.0",
     "facets": {
         "container": { "values": ["c1", "c2"], "default": "c1" },
@@ -1806,7 +1839,7 @@ fn explain_request(
 
 /// The contract Rule 1 states on all four surfaces at once: an inadmissible
 /// state is refused with `code`, and the refusal is the COMPILER'S whole
-/// envelope — not one the wrapper composed for itself (configflux-q50t's
+/// envelope — not one the wrapper composed for itself (the established
 /// convention, which is what keeps the bytes from drifting apart later).
 fn assert_every_surface_refuses(handle: &ModelHandle, state: &SelectionState, code: &str) {
     let apply_req = apply_request(handle, state, "site", "factory_b");
@@ -1855,12 +1888,12 @@ fn assert_every_surface_refuses(handle: &ModelHandle, state: &SelectionState, co
 }
 
 /// T1/T1b — a choice on a declared CLOSED facet carrying a value outside its
-/// domain. Every binding configflux-q50t added passes: the hash is canonical,
+/// domain. Every integrity binding passes: the hash is canonical,
 /// the model and scope match, tags and choices agree. Only the MODEL can refuse
 /// it, and before this task nothing asked the model.
 #[test]
 fn a_choice_outside_its_facets_domain_is_refused_on_every_surface() {
-    let compiled = compile_fixture("eclx-domain", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-domain", THREE_FACET_FIXTURE);
     let state = authored_state(&compiled.handle, &[], &[("container", "c9")]);
 
     assert_every_surface_refuses(&compiled.handle, &state, E_SELECTION_INVALID_OPTION);
@@ -1871,7 +1904,7 @@ fn a_choice_outside_its_facets_domain_is_refused_on_every_surface() {
 /// over a deployment naming a facet that does not exist.
 #[test]
 fn a_choice_on_an_unknown_facet_is_refused_on_every_surface() {
-    let compiled = compile_fixture("eclx-unknown", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-unknown", THREE_FACET_FIXTURE);
     let state = authored_state(&compiled.handle, &[], &[("nosuch", "x")]);
 
     assert_every_surface_refuses(&compiled.handle, &state, E_SELECTION_UNKNOWN_FACET);
@@ -1881,7 +1914,7 @@ fn a_choice_on_an_unknown_facet_is_refused_on_every_surface() {
 /// are screened, but only where the model actually declares the domain.
 #[test]
 fn a_context_tag_outside_a_closed_facets_declared_values_is_refused() {
-    let compiled = compile_fixture("eclx-tag-domain", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-tag-domain", THREE_FACET_FIXTURE);
     let state = authored_state(&compiled.handle, &[("container", "c9")], &[]);
 
     assert_every_surface_refuses(&compiled.handle, &state, E_SELECTION_INVALID_OPTION);
@@ -1897,7 +1930,7 @@ fn a_context_tag_outside_a_closed_facets_declared_values_is_refused() {
 /// one it forbids. Every surface answers normally.
 #[test]
 fn a_tag_on_a_condition_only_facet_is_never_screened_or_rejected() {
-    let compiled = compile_fixture("eclx-condition-only", PARTIAL_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-condition-only", PARTIAL_FACET_FIXTURE);
     let state = authored_state(&compiled.handle, &[("region", "us")], &[]);
 
     let applied = super::apply(apply_request(&compiled.handle, &state, "site", "factory_a"));
@@ -1933,13 +1966,13 @@ fn a_tag_on_a_condition_only_facet_is_never_screened_or_rejected() {
     );
 }
 
-/// T4 (configflux-oime) — an incoherent state under an unreachable `.ccm`
+/// T4 — an incoherent state under an unreachable `.ccm`
 /// reports the STATE. `resolve` used to reach `load_solver_ccm` first and blame
 /// the missing artifact, so a caller fixing what the diagnostic named still had
 /// an invalid state; `apply` and `options` already chose the other precedence.
 #[test]
 fn resolve_reports_an_incoherent_state_ahead_of_an_unreachable_ccm() {
-    let compiled = compile_fixture("eclx-oime", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-incoherent-state", THREE_FACET_FIXTURE);
     let mut handle = compiled.handle.clone();
     handle.ccm_ref = String::new();
     // A hash that is not the canonical hash of the state it seals — the
@@ -1992,7 +2025,7 @@ fn expected_conflict_diagnostic(facet: &str, option: &str) -> Diagnostic {
 /// so Rule 1 admits it; the solver proves the pair impossible.
 #[test]
 fn select_refuses_a_state_the_solver_proves_unsatisfiable() {
-    let compiled = compile_fixture("eclx-unsat-select", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-unsat-select", THREE_FACET_FIXTURE);
     let state = authored_state(
         &compiled.handle,
         &[],
@@ -2041,7 +2074,7 @@ fn select_refuses_a_state_the_solver_proves_unsatisfiable() {
 /// already refused — so it needs a case where the compiler genuinely cannot
 /// see the contradiction.
 ///
-/// configflux-im7s's shape supplies one. `sorter_container == line_container`
+/// A past defect's shape supplies one. `sorter_container == line_container`
 /// ties the choice to a derive-only binding nothing requires, so at selection
 /// time the compiler evaluates it `Unknown` (ADR-0054 §2 — never a violation)
 /// and accepts. The total BDD does not: no site leaves `line_container` at
@@ -2053,7 +2086,7 @@ fn select_refuses_a_state_the_solver_proves_unsatisfiable() {
 /// leave the caller holding the same impossible deployment.
 #[test]
 fn select_renders_the_state_conflict_the_compiler_cannot_see() {
-    let compiled = compile_fixture("eclx-unsat-select-rendered", DERIVED_ONLY_FIXTURE);
+    let compiled = compile_fixture("screen-unsat-select-rendered", DERIVED_ONLY_FIXTURE);
     // Built through the compiler's own `apply_selection`, so this is a state a
     // well-behaved client really holds — nothing here is hand-authored.
     let state = selection(&compiled.handle, &[], &[("sorter_container", "c3")]);
@@ -2106,7 +2139,7 @@ fn select_renders_the_state_conflict_the_compiler_cannot_see() {
 /// deployment the engine has just called impossible.
 #[test]
 fn options_refuses_a_state_the_solver_proves_unsatisfiable() {
-    let compiled = compile_fixture("eclx-unsat-options", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-unsat-options", THREE_FACET_FIXTURE);
     let state = authored_state(
         &compiled.handle,
         &[],
@@ -2139,7 +2172,7 @@ fn options_refuses_a_state_the_solver_proves_unsatisfiable() {
 /// cannot run at all, which is the exit-2 class.
 #[test]
 fn explain_cannot_run_over_a_state_the_solver_proves_unsatisfiable() {
-    let compiled = compile_fixture("eclx-unsat-explain", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-unsat-explain", THREE_FACET_FIXTURE);
     let state = authored_state(
         &compiled.handle,
         &[],
@@ -2176,15 +2209,15 @@ fn explain_cannot_run_over_a_state_the_solver_proves_unsatisfiable() {
     );
 }
 
-/// T6 (configflux-im7s) — `resolve` composed a full snapshot for an impossible
+/// T6 — `resolve` composed a full snapshot for an impossible
 /// deployment. The contradiction runs through a derive-only binding NOTHING
-/// requires, so the compiler never even reaches the unbound-facet complaint
-/// configflux-rzyd rewrote: it evaluates the tying constraint `Unknown`, sees
+/// requires, so the compiler never even reaches the rewritten unbound-facet
+/// complaint: it evaluates the tying constraint `Unknown`, sees
 /// no violation, and composes `Ok` — over a selection the solver has already
 /// proved unsatisfiable and which `options` and `explain` both refuse.
 #[test]
 fn resolve_refuses_a_selection_the_solver_proves_unsatisfiable_with_no_unbound_complaint() {
-    let compiled = compile_fixture("eclx-im7s", DERIVED_ONLY_FIXTURE);
+    let compiled = compile_fixture("screen-unsat-resolve", DERIVED_ONLY_FIXTURE);
 
     // The premise, so the case cannot pass for an unrelated reason: with the
     // site fixed, `c3` is already unavailable to the sorter.
@@ -2239,7 +2272,7 @@ fn resolve_refuses_a_selection_the_solver_proves_unsatisfiable_with_no_unbound_c
 /// arm — same fixture, same request, the decided expectation.
 #[test]
 fn select_reports_a_delta_the_solver_refuses_as_a_conflict_not_a_divergence() {
-    let compiled = compile_fixture("eclx-delta", FACET_EQUALITY_FIXTURE);
+    let compiled = compile_fixture("screen-delta", FACET_EQUALITY_FIXTURE);
     let state = selection(&compiled.handle, &[], &[("site", "factory_a")]);
 
     let req = apply_request(&compiled.handle, &state, "sorter_container", "c3");
@@ -2272,14 +2305,14 @@ fn select_reports_a_delta_the_solver_refuses_as_a_conflict_not_a_divergence() {
     );
 }
 
-/// T8 (configflux-cy3k's symptom) — one partially modelled facet used to
+/// T8 (the unmodelled-tag symptom) — one partially modelled facet used to
 /// disable inference for the whole model. The replay met `region=us`, reported
 /// a flat rejection, and `infer_forced_bindings` abandoned every entailment the
 /// constraints held — so a resolve over a perfectly ordinary deployment lost
 /// the binding the model itself decides.
 #[test]
 fn a_partially_modelled_facet_no_longer_disables_inference() {
-    let compiled = compile_fixture("eclx-cy3k", PARTIAL_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-partial-inference", PARTIAL_FACET_FIXTURE);
     let state = authored_state(&compiled.handle, &[("region", "us")], &[("site", "factory_b")]);
 
     let resolved = super::resolve(request(&compiled.handle, &state));
@@ -2306,8 +2339,8 @@ fn a_partially_modelled_facet_no_longer_disables_inference() {
 /// message says which value is missing rather than "recompile something".
 #[test]
 fn a_declared_value_the_ccm_does_not_model_is_reported_as_skew() {
-    let sources = compile_fixture("eclx-skew-sources", SKEW_SOURCE_FIXTURE);
-    let narrow = compile_fixture("eclx-skew-ccm", SKEW_CCM_FIXTURE);
+    let sources = compile_fixture("screen-skew-sources", SKEW_SOURCE_FIXTURE);
+    let narrow = compile_fixture("screen-skew-ccm", SKEW_CCM_FIXTURE);
 
     let mut skewed = sources.handle.clone();
     skewed.ccm_ref = narrow.handle.ccm_ref.clone();
@@ -2352,7 +2385,7 @@ fn a_declared_value_the_ccm_does_not_model_is_reported_as_skew() {
 /// client does and what all three rules must leave alone.
 #[test]
 fn chained_selects_over_an_admissible_state_still_answer_ok() {
-    let compiled = compile_fixture("eclx-accept", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-accept", THREE_FACET_FIXTURE);
     let mut state = selection(&compiled.handle, &[], &[]);
     let mut seen = vec![state.selection_state_hash.clone()];
 
@@ -2420,7 +2453,7 @@ fn assert_select_refuses(
 /// a state made inadmissible somewhere else entirely.
 #[test]
 fn an_idempotent_delta_over_an_inadmissible_state_is_still_refused() {
-    let compiled = compile_fixture("eclx-idempotent", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-idempotent", THREE_FACET_FIXTURE);
 
     // The delta's own facet is the unknown one.
     let ghost = authored_state(&compiled.handle, &[], &[("nosuch", "x")]);
@@ -2487,7 +2520,7 @@ fn an_idempotent_delta_over_an_inadmissible_state_is_still_refused() {
 /// the caller holding the same unusable state.
 #[test]
 fn a_delta_the_state_alone_could_answer_still_reports_the_state() {
-    let compiled = compile_fixture("eclx-adjudicated", THREE_FACET_FIXTURE);
+    let compiled = compile_fixture("screen-adjudicated", THREE_FACET_FIXTURE);
 
     // Already chosen, different value.
     let already_chosen = authored_state(
@@ -2521,7 +2554,7 @@ fn a_delta_the_state_alone_could_answer_still_reports_the_state() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-tsuf — a refused `options` request reports no options.
+// A refused `options` request reports no options.
 //
 // `options` asks the compiler for the envelope and overrides `valid_options`
 // with the solver's decision. On a REFUSAL the compiler's envelope carries an
@@ -2549,7 +2582,7 @@ fn a_delta_the_state_alone_could_answer_still_reports_the_state() {
 /// BDD root (ADR-0054 §5.1), so the solver holds `eu` VALID — a populated list
 /// arriving at the merge beside the compiler's refusal.
 const SELECTOR_ONLY_NE_FIXTURE: &str = r#"{
-    "package": "tsuf_selector_only_ne",
+    "package": "selector_only_ne",
     "version": "1.0.0",
     "facets": {
         "site":      { "values": ["factory_a", "factory_b"], "default": "factory_a" },
@@ -2687,7 +2720,7 @@ fn the_merge_overrides_the_option_list_and_carries_the_declaration_annotations()
 ///
 /// `region` is named by one component selector and declared nowhere. The
 /// emitter lands BOTH `==` and `!=` atoms in the `.ccm` symbol table
-/// (configflux-9xxq / ADR-0054 §5.1), so the solver models `region` and
+/// (ADR-0054 §5.1), so the solver models `region` and
 /// enumerates it; the loader widens `facet_domains` from `==` atoms only, so the
 /// compiler has no domain for it and refuses with `E_SELECTION_UNKNOWN_FACET` —
 /// the unconstrained-facet diagnostic it permanently owns (ADR-0030 D5). That
@@ -2699,7 +2732,7 @@ fn the_merge_overrides_the_option_list_and_carries_the_declaration_annotations()
 /// either.
 #[test]
 fn options_over_a_facet_the_compiler_cannot_enumerate_is_the_compilers_envelope() {
-    let compiled = compile_fixture("tsuf-selector-only", SELECTOR_ONLY_NE_FIXTURE);
+    let compiled = compile_fixture("selector-only-ne", SELECTOR_ONLY_NE_FIXTURE);
     let state = selection(&compiled.handle, &[], &[]);
 
     // Premise: the solver holds an option for `region`, so the merge had
@@ -2747,4 +2780,234 @@ fn options_over_a_facet_the_compiler_cannot_enumerate_is_the_compilers_envelope(
              (include_pruned_reasons={include_pruned_reasons})"
         );
     }
+}
+
+// ---------------------------------------------------------------------------
+// Engine dispatch (ADR-0077 D6, D8)
+// ---------------------------------------------------------------------------
+
+const MUS_DEFINITIONS: &str = include_str!("../../compiler/scenarios/s_labeled_mus/00_definitions.json");
+const MUS_COMPONENTS: &str = include_str!("../../compiler/scenarios/s_labeled_mus/10_components.json");
+
+/// `compiler/scenarios/s_labeled_mus`, compiled with `cluster_size`.
+fn compile_labeled_mus(label: &str, cluster_size: Option<usize>) -> Compiled {
+    let sources = [
+        ("scenarios/s_labeled_mus/00_definitions.json", MUS_DEFINITIONS),
+        ("scenarios/s_labeled_mus/10_components.json", MUS_COMPONENTS),
+    ];
+    compile_sources(label, &sources, cluster_size)
+}
+
+/// Run `body` with the SAT engine forced on, and off again after it.
+fn under_forced_sat<T>(body: impl FnOnce() -> T) -> T {
+    force_sat_engine(true);
+    let out = body();
+    force_sat_engine(false);
+    out
+}
+
+/// The `options` answers of every facet of `s_labeled_mus` after `cpu=highperf`.
+fn options_after_highperf(handle: &ModelHandle) -> Vec<GetSelectionOptionsResult> {
+    let state = selection(handle, &[], &[("cpu", "highperf")]);
+    ["cpu", "cooling", "psu"]
+        .iter()
+        .map(|facet| super::options(options_request(handle, &state, facet)))
+        .collect()
+}
+
+/// REQ-SEL-017 (ADR-0077 D6, D8): a solver search that ran out of budget is
+/// reported under a code of its own, not as the internal-fault code.
+#[test]
+fn req_sel_017_solver_budget_exhaustion_is_its_own_selection_diagnostic() {
+    let compiled = compile_fixture("sel-017", SITE_CONTAINER_FIXTURE);
+    let state = selection(&compiled.handle, &[], &[]);
+    let request = options_request(&compiled.handle, &state, "site");
+
+    let exhausted = super::options_fault(
+        request.clone(),
+        &solver::Error::SolverBudgetExhausted,
+        "a fault",
+    );
+    assert_eq!(exhausted.status, OperationStatus::Error);
+    assert_eq!(exhausted.diagnostics.diagnostics.len(), 1);
+    assert_eq!(options_code(&exhausted), E_SELECTION_SOLVER_BUDGET_EXHAUSTED);
+    assert_eq!(
+        exhausted.diagnostics.diagnostics[0].message,
+        "the solver reached its search budget before a verdict"
+    );
+
+    let other = super::options_fault(
+        request,
+        &solver::Error::Backend(solver::BackendError::Invariant("x")),
+        "a fault",
+    );
+    assert_eq!(options_code(&other), E_SELECTION_ENGINE_DIVERGENCE);
+}
+
+#[test]
+fn forced_sat_engine_gives_the_same_options_as_the_diagram() {
+    let compiled = compile_labeled_mus("sat-options", None);
+    let from_diagram = options_after_highperf(&compiled.handle);
+    let from_sat = under_forced_sat(|| options_after_highperf(&compiled.handle));
+    assert!(
+        from_diagram.iter().all(|r| r.status == OperationStatus::Ok),
+        "premise: the diagram answers: {from_diagram:?}"
+    );
+    assert_eq!(from_sat, from_diagram);
+}
+
+/// Explain `psu=bronze` after `cpu=highperf` on `handle`.
+fn explain_bronze_after_highperf(handle: &ModelHandle) -> ExplainRejectionResult {
+    let state = selection(handle, &[], &[("cpu", "highperf")]);
+    super::explain(explain_request(handle, &state, "psu", "bronze"))
+}
+
+#[test]
+fn forced_sat_engine_explains_with_the_same_constraint_ids() {
+    let compiled = compile_labeled_mus("sat-explain", None);
+    let from_diagram = explain_bronze_after_highperf(&compiled.handle);
+    let from_sat = under_forced_sat(|| explain_bronze_after_highperf(&compiled.handle));
+    for (engine, explained) in [("diagram", &from_diagram), ("sat", &from_sat)] {
+        assert_eq!(explained.status, OperationStatus::Ok, "{engine}: {explained:?}");
+        assert!(
+            blamed_constraints(explained).contains(&"highperf_requires_gold".to_string()),
+            "{engine}: {explained:?}"
+        );
+        assert_eq!(
+            explained.rejection.blocking_choices.get("cpu").map(String::as_str),
+            Some("highperf"),
+            "{engine}: {explained:?}"
+        );
+    }
+}
+
+#[test]
+fn a_multi_partition_model_is_served_by_the_sat_engine() {
+    let single = compile_labeled_mus("sat-single", None);
+    let split = compile_labeled_mus("sat-split", Some(3));
+    assert_eq!(
+        fixture_ccm(&split.handle).serving_engine(),
+        solver::ServingEngine::Sat,
+        "premise: a cluster size of 3 names the SAT engine"
+    );
+    let from_single = options_after_highperf(&single.handle);
+    let from_split = options_after_highperf(&split.handle);
+    assert!(
+        from_split.iter().all(|r| r.status == OperationStatus::Ok),
+        "the split model is served: {from_split:?}"
+    );
+    let valid: Vec<_> = from_split.iter().map(|r| r.valid_options.clone()).collect();
+    let expected: Vec<_> = from_single.iter().map(|r| r.valid_options.clone()).collect();
+    assert_eq!(valid, expected);
+}
+
+// ---------------------------------------------------------------------------
+// Forced-binding inference on either engine (ADR-0077 D6, D10)
+// ---------------------------------------------------------------------------
+
+const EQUALITY_DEFINITIONS: &str =
+    include_str!("../../compiler/scenarios/s_facet_equality/00_definitions.json");
+const EQUALITY_COMPONENTS: &str =
+    include_str!("../../compiler/scenarios/s_facet_equality/10_components.json");
+
+/// One parity case: a compiled model and a resolve request over it.
+struct ParityCase {
+    compiled: Compiled,
+    request: ResolveFromSelectionRequest,
+}
+
+/// A resolve request under `scope` with `choices` selected.
+fn scoped_request(
+    handle: &ModelHandle,
+    scope: &str,
+    choices: &[(&str, &str)],
+) -> ResolveFromSelectionRequest {
+    ResolveFromSelectionRequest {
+        scope: scope.to_string(),
+        ..request(handle, &selection_in(handle, scope, &[], choices))
+    }
+}
+
+/// `s_facet_equality` with `line_container=c2`, and `s_labeled_mus` with
+/// `cpu=highperf` in the scope `component:rig`. Both are served by a diagram.
+fn parity_cases(label: &str) -> [ParityCase; 2] {
+    let sources = [
+        ("scenarios/s_facet_equality/00_definitions.json", EQUALITY_DEFINITIONS),
+        ("scenarios/s_facet_equality/10_components.json", EQUALITY_COMPONENTS),
+    ];
+    let equality = compile_sources(&format!("{label}-equality"), &sources, None);
+    let mus = compile_labeled_mus(&format!("{label}-mus"), None);
+    [(equality, "all", ("line_container", "c2")), (mus, "component:rig", ("cpu", "highperf"))].map(
+        |(compiled, scope, choice)| {
+            assert_eq!(
+                fixture_ccm(&compiled.handle).serving_engine(),
+                solver::ServingEngine::Bdd,
+                "premise: the model is served by a diagram"
+            );
+            let request = scoped_request(&compiled.handle, scope, &[choice]);
+            ParityCase { compiled, request }
+        },
+    )
+}
+
+/// The bindings `infer_forced_bindings` returns for `case`, in order.
+fn forced_bindings(case: &ParityCase) -> Vec<(String, String)> {
+    let closed = closed_facet_domains(&case.compiled.handle).expect("closed facet domains");
+    super::infer_forced_bindings(fixture_ccm(&case.compiled.handle), &closed, &case.request)
+        .into_iter()
+        .collect()
+}
+
+/// REQ-SEL-018 (ADR-0077 D6, D10): the resolve response, `resolve_hash`
+/// included, does not depend on the engine.
+#[test]
+fn req_sel_018_resolve_is_identical_under_the_forced_sat_engine() {
+    for (index, case) in parity_cases("sel-018").iter().enumerate() {
+        let from_diagram = super::resolve(case.request.clone());
+        let from_sat = under_forced_sat(|| super::resolve(case.request.clone()));
+        assert_eq!(
+            from_diagram.status,
+            OperationStatus::Ok,
+            "premise: the diagram resolves: {:?}",
+            from_diagram.diagnostics
+        );
+        assert!(from_diagram.resolve_hash.is_some(), "premise: a resolve hash");
+        assert!(!from_diagram.implied_choices.is_empty(), "premise: a forced choice");
+        assert_eq!(from_sat, from_diagram);
+        if index == 0 {
+            for resolved in [&from_diagram, &from_sat] {
+                assert_eq!(resolved.implied_choices, map(&[("sorter_container", "c2")]));
+            }
+        }
+    }
+}
+
+/// REQ-SEL-019 (ADR-0077 D6, D10): forced-binding inference returns the
+/// same bindings, in the same order, on either engine.
+#[test]
+fn req_sel_019_forced_bindings_are_identical_under_the_forced_sat_engine() {
+    for case in &parity_cases("sel-019") {
+        let from_diagram = forced_bindings(case);
+        let from_sat = under_forced_sat(|| forced_bindings(case));
+        assert!(!from_diagram.is_empty(), "premise: the diagram binds a facet");
+        assert_eq!(from_sat, from_diagram);
+    }
+}
+
+/// An inference the SAT engine cannot finish costs the resolve nothing: it
+/// succeeds with no implied choice and no diagnostic of its own.
+#[test]
+fn sat_inference_failure_is_soft() {
+    let [_, mus] = parity_cases("sat-soft");
+    let from_diagram = super::resolve(mus.request.clone());
+    let failed = under_forced_sat(|| {
+        fail_sat_inference(true);
+        let resolved = super::resolve(mus.request.clone());
+        fail_sat_inference(false);
+        resolved
+    });
+    assert!(!from_diagram.implied_choices.is_empty(), "premise: a forced choice");
+    assert_eq!(failed.status, OperationStatus::Ok, "{:?}", failed.diagnostics);
+    assert!(failed.implied_choices.is_empty(), "{:?}", failed.implied_choices);
+    assert_eq!(failed.diagnostics, from_diagram.diagnostics);
 }

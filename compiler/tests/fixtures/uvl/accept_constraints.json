@@ -1,0 +1,61 @@
+{
+  "constraints": {
+    "ctc_1": {
+      "condition": "a == 'on' && b == 'on' || c == 'on'"
+    },
+    "ctc_2": {
+      "condition": "!(!(a == 'on')) || (((!(b == 'on') || (c == 'on')) && (!(c == 'on') || (b == 'on'))))"
+    },
+    "ctc_3": {
+      "condition": "!(!(a == 'on') || (b == 'on')) || (c == 'on')"
+    },
+    "root_on": {
+      "condition": "r == 'on'"
+    },
+    "tree_a": {
+      "condition": "!(a == 'on') || r == 'on'"
+    },
+    "tree_b": {
+      "condition": "!(b == 'on') || r == 'on'"
+    },
+    "tree_c": {
+      "condition": "!(c == 'on') || r == 'on'"
+    }
+  },
+  "facets": {
+    "a": {
+      "default": "off",
+      "doc": "a",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "b": {
+      "default": "off",
+      "doc": "b",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "c": {
+      "default": "off",
+      "doc": "c",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "r": {
+      "default": "off",
+      "doc": "r",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_constraints",
+  "version": "0.0.0"
+}

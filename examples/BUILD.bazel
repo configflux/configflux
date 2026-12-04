@@ -2,20 +2,26 @@ load("@rules_shell//shell:sh_test.bzl", "sh_test")
 
 package(default_visibility = ["//visibility:public"])
 
-# configflux-x5gb.9 (ADR-0061 D3/D4): the hero example's README embeds a
+# ADR-0061 D3/D4: the hero example's README embeds a
 # byte-exact transcript, replayed by //tools:replay_example_00_readme_test. That
 # target lives in another package, so the README and the four files its stage
 # hook needs to reproduce `out/cmp/` have to be reachable as labels — being data
-# of an in-package sh_test is not enough.
+# of an in-package sh_test is not enough. Example 07's README
+# is replayed the same way, by //tools:replay_example_07_readme_test, whose stage
+# hook lays out run.sh and the two chunks it compiles.
 exports_files([
     "00-service-multi-env/00_definitions.json",
     "00-service-multi-env/10_components.json",
     "00-service-multi-env/README.md",
     "00-service-multi-env/environments.json",
     "00-service-multi-env/run.sh",
+    "07-runtime-lifecycle/00_definitions.json",
+    "07-runtime-lifecycle/10_components.json",
+    "07-runtime-lifecycle/README.md",
+    "07-runtime-lifecycle/run.sh",
 ])
 
-# configflux-p0jz.2 (review finding 3): every JSON file inside an example, for
+# Every JSON file inside an example, for
 # //compiler:link_oracle_test's corpus-coverage guard. Globbed and not listed on
 # purpose — the guard's whole claim is that an example added here and to no
 # CORPUS row fails the oracle, and a hand-written list would have to be edited
@@ -140,8 +146,21 @@ sh_test(
     },
 )
 
+# ADR-0065 D6: example 03 as it ships, for
+# //sdk/ros2:colcon_conformance_test. The ROS 2 link proof generates its
+# runtime-open request from this directory at colcon test time, so the colcon
+# workspace that test builds carries the example beside sdk/, as a checkout
+# does. `out/` is excluded for the reason :shipped_runner_inputs gives.
+filegroup(
+    name = "03_motor_controller_files",
+    srcs = glob(
+        ["03-motor-controller/**"],
+        exclude = ["03-motor-controller/out/**"],
+    ),
+)
+
 # The runtime v2 SESSION LIFECYCLE driven through the runtime BINARY
-# (configflux-x5gb.6, ADR-0061 D3) — the "Pattern 2" flow of
+# (ADR-0061 D3) — the "Pattern 2" flow of
 # docs/service-integration-guide.md: a technician writes a runtime parameter,
 # sees it go dirty, rolls it back, writes it again, commits it, is refused a
 # jointly invalid batch, and re-times the auto-reset policy.
@@ -180,12 +199,12 @@ sh_test(
 )
 
 # Canonical end-to-end test for example 03 on the solver-wired stack
-# (configflux-g3f.4). Drives compiler -> interpreter -> runtime through the
+# Drives compiler -> interpreter -> runtime through the
 # real binaries with TWO facet applies, asserts the resolve result against a
 # byte-stable golden, and exercises a runtime set/get round-trip. It then
 # confirms BOTH runtime refusal routes on one session: a write to
 # encoder_interface.encoder_mode — the declared handle of the encoder_type
-# facet (configflux-05hm, ADR-0064) — is refused as a policy violation naming
+# facet (ADR-0064) — is refused as a policy violation naming
 # the constraint it breaks, while a write to a path that is not a parameter at
 # all is refused earlier, by the compiler's own path validation. Uses python3
 # (not jq) for JSON shaping/assertions so it has no extra host-PATH dependency.
@@ -212,8 +231,8 @@ sh_test(
     },
 )
 
-# SOFTWARE BOM EXPORT through the interpreter BINARY (configflux-x5gb.7,
-# ADR-0061 D3). `export-software-bom` is the interpreter's compliance surface,
+# SOFTWARE BOM EXPORT through the interpreter BINARY (ADR-0061 D3).
+# `export-software-bom` is the interpreter's compliance surface,
 # and until now it was exercised only IN PROCESS and only as a misuse case
 # (interpreter/src/tests.rs int_006) - nothing ran the command as a subprocess,
 # so nothing pinned that the payload docs/software-bom-schema.md freezes is what
@@ -368,7 +387,7 @@ sh_test(
     },
 )
 
-# Stdin-safety regression for examples/resolve_environment.sh (configflux-f3uf).
+# Stdin-safety regression for examples/resolve_environment.sh.
 # Drives the resolver under a stdin-DRAINING interpreter stub that mimics a
 # `docker run -i` wrapper (ADR-0033): it attaches and consumes stdin, which a
 # leaky select/matrix loop would feed its loop input from. Asserts that a
@@ -441,7 +460,7 @@ sh_test(
 )
 
 # Parity between `cfx resolve --manifest ... --all` and the reference envelope
-# path (configflux-dkmm.4, ADR-0059 D2/D6/M1). ADR-0059 keeps
+# path (ADR-0059 D2/D6/M1). ADR-0059 keeps
 # examples/resolve_environment.sh as the ENVELOPE-PATH ORACLE, so the new
 # in-process matrix must land the same cells, in the same relative places, with
 # byte-identical snapshots; `diff -r` over the two trees must be clean once the
@@ -475,7 +494,7 @@ sh_test(
 )
 
 # The `cfx diff` review journey — "Reviewing a change before it ships" from
-# docs/service-integration-guide.md (configflux-x5gb.5, ADR-0059 D4, ADR-0061
+# docs/service-integration-guide.md (ADR-0059 D4, ADR-0061
 # D3). Until this target, `cfx diff` was covered only in process by
 # cfx/src/diff_tests.rs. It compiles TWO models per pack from the shipped
 # examples/05-compose-fleet and examples/00-service-multi-env sources — the
@@ -511,8 +530,8 @@ sh_test(
     },
 )
 
-# Example 06 is the multi-repository composition example (configflux-dkmm.6,
-# extended by configflux-secb.7 for ADR-0057): ONE model composed from chunks
+# Example 06 is the multi-repository composition example (extended for
+# ADR-0057): ONE model composed from chunks
 # kept in FOUR separate repository directories — a shared catalogue of physical
 # containers authored once as data with two bindings over it, plus three
 # services that declare what they `requires` from those bindings, one of which
@@ -524,7 +543,7 @@ sh_test(
 # scopes matrix resolve with each service's delivered `requires` block,
 # `cfx options` pruning, three forced conflicts each named by `cfx explain` (the
 # derive table, an `accepts` list, a facet-equality constraint), the
-# double-binding usage error, resolve determinism, and (configflux-p0jz.5, for
+# double-binding usage error, resolve determinism, and (for
 # ADR-0058) the separate-compilation flow: one object per repository, a link
 # that reproduces step 1's package file by file and writes the lockfile, and the
 # two faults only a link can name — an import no linked object declares, and a
@@ -553,6 +572,38 @@ sh_test(
         "CFX_RLOCATION": "$(rootpath //cfx:cfx)",
         "COMPILER_RLOCATION": "$(rootpath //compiler:compiler)",
         "EXAMPLE_RUN_RLOCATION": "$(rootpath 06-catalogue-polyrepo/run.sh)",
+    },
+)
+
+# Example 07 is the runtime WRITE LIFECYCLE a customer reads and runs from the
+# release binaries (ADR-0061 amendment, ADR-0065 D8): open,
+# set, list dirty, rollback-dirty, commit-configuration, a refused atomic batch
+# (exit 2, nothing applied), get/set/get auto-reset policy, and a re-open from
+# the committed overlay whose identity is byte-identical. It is the shipped
+# counterpart of :runtime_session_lifecycle_test, which stays the Bazel-only
+# regression for REQ-RUN-061..063; this one is what run_shipped_examples and the
+# customer seat run against a tarball. run.sh self-checks every step with
+# python3 (no jq) and needs the compiler, cfx and runtime binaries.
+sh_test(
+    name = "07_runtime_lifecycle_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["run_example_test.sh"],
+    data = [
+        "07-runtime-lifecycle/00_definitions.json",
+        "07-runtime-lifecycle/10_components.json",
+        "07-runtime-lifecycle/cue/00_definitions.cue",
+        "07-runtime-lifecycle/cue/10_components.cue",
+        "07-runtime-lifecycle/run.sh",
+        "//cfx:cfx",
+        "//compiler:compiler",
+        "//runtime:runtime",
+    ],
+    env = {
+        "CFX_RLOCATION": "$(rootpath //cfx:cfx)",
+        "COMPILER_RLOCATION": "$(rootpath //compiler:compiler)",
+        "EXAMPLE_RUN_RLOCATION": "$(rootpath 07-runtime-lifecycle/run.sh)",
+        "RUNTIME_RLOCATION": "$(rootpath //runtime:runtime)",
     },
 )
 
@@ -601,7 +652,7 @@ sh_test(
     },
 )
 
-# Relocation guard for export_pack_test above (configflux-k5gt). This tree is
+# Relocation guard for export_pack_test above. This tree is
 # redistributed by copying the package wholesale into another directory, where it
 # becomes a package of its own and its runfiles no longer contain _main/examples.
 # A drift guard that resolves its data against the workspace root passes here and
@@ -622,7 +673,7 @@ sh_test(
     },
 )
 
-# configflux-x5gb.10 (ADR-0061 D5): the shipped-tarball conformance runner
+# ADR-0061 D5: the shipped-tarball conformance runner
 # //tools:run_shipped_examples drives every example's run.sh against the
 # RELEASED binaries, so it needs the whole example corpus reachable as one label
 # from another package. Example 05 additionally resolves
@@ -640,10 +691,10 @@ filegroup(
         "resolve_environment.sh",
         "verify_bundle.sh",
     ],
-    visibility = ["//tools:__pkg__"],
+    visibility = ["//acceptance:__pkg__", "//tools:__pkg__"],
 )
 
-# configflux-ulbg: the shell/python sources //tools:schema_version_lint_test
+# The shell/python sources //tools:schema_version_lint_test
 # scans for stale product `schema_version` literals. Bazel globs stop at package
 # boundaries, so each owning package has to hand its own scripts over; the test
 # cross-checks the union against tools/publishignore_manifest.txt and fails when

@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Unit tests for the v2 multi-part wire-format emitter
-//! (configflux-vmlb, ADR-0012 §4 + ADR-0005 Amendment 1 §11–§16).
+//! (ADR-0012 §4 + ADR-0005 Amendment 1 §11–§16).
 //!
 //! Sibling-from-parent layout per `bdd.rs` + `tests.rs` and
 //! `partitioner.rs` + `partitioner_tests.rs`. Heavier scenarios
@@ -109,7 +109,7 @@ fn top_level_manifest_carries_partition_manifest_field() {
     emit_ccm_dir(&small_model(), &dir).expect("emit");
 
     let top = parse_json(&fs::read(dir.join("ccm.manifest.json")).unwrap());
-    assert_eq!(top["schema_version"], 2);
+    assert_eq!(top["schema_version"], 3);
     assert_eq!(
         top["partition_manifest"].as_str(),
         Some("partition-manifest.json")
@@ -153,7 +153,7 @@ fn top_level_ccm_hash_duplicated_between_top_manifest_and_partition_manifest() {
 }
 
 #[test]
-fn schema_version_two_in_every_manifest() {
+fn schema_version_three_at_the_top_level_and_two_in_every_other_file() {
     let dir = tempdir_for("schema_two_everywhere").join("ccm");
     emit_ccm_dir(&small_model(), &dir).expect("emit");
 
@@ -167,7 +167,7 @@ fn schema_version_two_in_every_manifest() {
         &fs::read(dir.join("partition-0000").join("ccm.symbols.json")).unwrap(),
     );
 
-    assert_eq!(top["schema_version"], 2);
+    assert_eq!(top["schema_version"], 3);
     assert_eq!(per["schema_version"], 2);
     assert_eq!(pm["schema_version"], 2);
     assert_eq!(top_sym["schema_version"], 2);
@@ -186,11 +186,14 @@ fn canonical_json_field_order_in_top_level_manifest() {
         "algorithm_params",
         "bound_model_hash",
         "ccm_hash",
+        "clause_sha256",
         "construction_wall_time_us",
         "emitted_at",
         "node_count",
         "partition_manifest",
         "schema_version",
+        "serving_engine",
+        "symbols_sha256",
         "var_count",
     ];
     let mut prev_idx: i32 = -1;
@@ -331,12 +334,15 @@ fn canonical_json_field_order_holds_with_the_roster_present() {
         "\"algorithm_params\":",
         "\"bound_model_hash\":",
         "\"ccm_hash\":",
+        "\"clause_sha256\":",
         "\"constraints\":",
         "\"construction_wall_time_us\":",
         "\"emitted_at\":",
         "\"node_count\":",
         "\"partition_manifest\":",
         "\"schema_version\":",
+        "\"serving_engine\":",
+        "\"symbols_sha256\":",
         "\"var_count\":",
     ];
     let mut prev_idx: i32 = -1;

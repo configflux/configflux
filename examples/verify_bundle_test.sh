@@ -112,8 +112,8 @@ echo "  -> resolve.result.json + ccm/ produced"
 # The snapshot's scope is component:runtime_tuner and the example selects all
 # three facets, so the standard per-scope snapshot name joins EVERY choice in
 # sorted-facet order: resolve_result.runtime_tuner.gateway-eu-canary.json, which
-# is what the service-integration guide's replayed transcript shows (configflux-882z
-# corrected an earlier name here that was built from the update channel alone).
+# is what the service-integration guide's replayed transcript shows (an earlier
+# name here was built from the update channel alone).
 # verify_bundle.sh globs resolve_result.*.json, so the name is this test's own
 # choice of a conforming one rather than something the script depends on.
 step "assemble standard-layout bundle"
@@ -213,7 +213,7 @@ echo "  -> mismatched model_hash/bound_model_hash rejected (exit ${BAD_PAIR_RC})
 # ---------------------------------------------------------------------------
 # 6) A `cfx resolve --out` directory + a copied ccm/ IS a bundle, unassembled
 # ---------------------------------------------------------------------------
-# The point of configflux-dkmm.1: `--out` now writes the resolved snapshot
+# The point of this section: `--out` now writes the resolved snapshot
 # itself, under the standard resolve_result.<root>.<selection>.json name, so the
 # manual rename-and-place step section 2 performs is no longer necessary. Drop
 # the model's ccm/ beside the output directory and it verifies as it stands.

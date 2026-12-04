@@ -1,0 +1,7 @@
+// head comment
+features /* inline */
+    r // tail
+        optional
+            /* block
+               comment */
+            a {note 'x // y'}

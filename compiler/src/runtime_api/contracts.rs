@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// configflux-y2ai: the resolve-hash pre-image lives in the leaf
+// The resolve-hash pre-image lives in the leaf
 // `crate::resolve_hash` module, which `loader_api` imports too. This module used
 // to carry a transcribed copy of it whose comments told the next editor to keep
 // the two in lockstep by hand; there is now one pre-image and nothing to keep in
@@ -13,7 +13,7 @@ pub const E_RUNTIME_UNSUPPORTED_SCHEMA_VERSION: &str = "E_RUNTIME_UNSUPPORTED_SC
 pub const E_RUNTIME_OPEN_INVALID: &str = "E_RUNTIME_OPEN_INVALID";
 // ADR-0030 D2 frozen code: `runtime-open` fails closed when `ccm_ref` does not
 // resolve to a usable solver model (empty reference, unloadable artifact,
-// symbol-less stub) or — since configflux-nnwa — resolves to one bound to a
+// symbol-less stub) or resolves to one bound to a
 // different model than the snapshot's `model_hash`; one code covers both, the
 // model asked for being unavailable either way. Enforced by the runtime wrapper
 // (which may import `solver`), defined here to keep the family in one place.
@@ -29,6 +29,8 @@ pub const E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE: &str =
 // attribution (D7); only a table the model cannot account for is.
 /// registry: cause = the open request supplies a closed-facet domain table naming a facet or value that the solver model bound to this session does not carry, so the table describes a different model than the one that will decide writes; remedy = project the table from the same resolve result the rest of the open request came from, and open against the solver model that resolve was compiled with
 pub const E_RUNTIME_OPEN_FACET_DOMAIN_UNKNOWN: &str = "E_RUNTIME_OPEN_FACET_DOMAIN_UNKNOWN";
+/// registry: cause = the model's artifact names the SAT engine, and the runtime checks constraints only against a decision diagram; remedy = compile the model so that it keeps its decision diagram (a larger --bdd-node-budget, or a model that fits one partition) and open that artifact.
+pub const E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED: &str = "E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED";
 /// registry: cause = the resolve hash recomputed at open time does not match the hash supplied with the request, so the selection fields and the hash no longer agree; remedy = pass the resolve result through to open unmodified: dropping or editing the choices, context tags, or defaulted choices invalidates the hash
 pub const E_RUNTIME_HASH_MISMATCH: &str = "E_RUNTIME_HASH_MISMATCH";
 /// registry: cause = the scope root is blank, or it is not present in the resolved output the session was opened with; remedy = use a scope root that appears in the opened snapshot, or re-open the session against a resolve that covers the scope you need
@@ -84,9 +86,9 @@ pub struct DirtyEntryMetadata {
     pub reset_deadline_unix_ms: Option<u64>,
     /// The **hard-cap** deadline (ADR-0037 Decision 3): the long bound
     /// (`<= HARD_CAP_MAX_MS`, ≤ 1 year). Persisted alongside the session-lease
-    /// deadline so the active driver (configflux-ccql.4) can classify which
+    /// deadline so the active driver can classify which
     /// terminal event is due — a lease expiry vs. a hard-cap escalation — purely
-    /// from state, without a caller-supplied selector (configflux-h6wc).
+    /// from state, without a caller-supplied selector.
     ///
     /// `#[serde(default)]` so snapshots serialized before this field existed
     /// round-trip and load with `None` (no hard cap scheduled): pre-existing
@@ -132,8 +134,8 @@ impl Default for AutoResetPolicy {
     }
 }
 
-/// Which terminal-event bound a scheduled entry represents (ADR-0037 Decision 3,
-/// configflux-h6wc). A `DirtyEntryMetadata` now carries two deadlines — a
+/// Which terminal-event bound a scheduled entry represents (ADR-0037 Decision 3).
+/// A `DirtyEntryMetadata` now carries two deadlines — a
 /// session-lease and a hard-cap — and a schedule entry is built per bound, so
 /// the active driver can self-classify the due terminal event from the entry's
 /// own `kind` rather than from a caller-supplied selector.
@@ -165,8 +167,8 @@ pub struct AutoResetScheduleEntry {
     pub generation: u64,
     pub deadline_unix_ms: u64,
     /// Which bound this entry represents (session-lease vs. hard-cap), so the
-    /// active driver classifies the due terminal event from persisted state
-    /// (configflux-h6wc). `#[serde(default)]` keeps pre-discriminator schedule
+    /// active driver classifies the due terminal event from persisted state.
+    /// `#[serde(default)]` keeps pre-discriminator schedule
     /// entries loading as [`AutoResetDeadlineKind::LeaseExpiry`].
     #[serde(default)]
     pub kind: AutoResetDeadlineKind,
@@ -186,6 +188,22 @@ impl Default for AutoResetSchedulerState {
     }
 }
 
+/// One auto-reset a call applied (ADR-0066 D1), listed in the top-level
+/// `applied_resets` of that call's result. `scope_root`, `path`, `generation`
+/// and `deadline_unix_ms` come from the schedule entry that fired; `cause` and
+/// `event_id` from the `reset_applied` event it left in the returned snapshot.
+#[derive(Debug, Clone, PartialEq, Eq, Serialize, Deserialize)]
+pub struct AppliedReset {
+    pub scope_root: String,
+    pub path: String,
+    /// The event's `payload.cause`. The lazy reset pass records `timeout`; a
+    /// rollback reports its own reverts in `rolled_back_paths` instead.
+    pub cause: String,
+    pub event_id: String,
+    pub generation: u64,
+    pub deadline_unix_ms: u64,
+}
+
 #[derive(Debug, Clone, PartialEq, Eq, PartialOrd, Ord, Serialize, Deserialize)]
 #[serde(rename_all = "snake_case")]
 pub enum RuntimeEventKind {
@@ -201,7 +219,7 @@ pub enum RuntimeEventKind {
     SyncApplyCompleted,
     /// The active cap/lease driver reached a terminal event for a compensating
     /// override and escalated it instead of silently reverting (ADR-0037
-    /// Decision 2, configflux-ccql.4). Pairs with the durable
+    /// Decision 2). Pairs with the durable
     /// `RuntimeAuditEventKind::Escalation`. Additive variant.
     OverrideEscalated,
 }
@@ -257,8 +275,8 @@ pub enum RuntimeEventPayload {
         conflict_paths: Vec<String>,
     },
     /// A compensating override was escalated by the active cap/lease driver at a
-    /// terminal event rather than silently reverted (ADR-0037 Decision 2,
-    /// configflux-ccql.4). Carries which override and which terminal event
+    /// terminal event rather than silently reverted (ADR-0037 Decision 2).
+    /// Carries which override and which terminal event
     /// triggered the escalation, plus the intent (always `compensating`) so the
     /// brought-home event is self-describing. Additive variant.
     OverrideEscalated {
@@ -322,7 +340,7 @@ pub enum RuntimeAuditEventKind {
     /// A compensating override reached a terminal event (hard cap or
     /// session-lease expiry) but was NOT silently reverted: the active
     /// cap/lease driver surfaced it as an observable, state-gated decision
-    /// instead (ADR-0037 Decision 2, configflux-ccql.4). A compensating
+    /// instead (ADR-0037 Decision 2). A compensating
     /// override is a proxy for an unresolved physical condition, so its
     /// termination is always brought home as an audit event rather than a
     /// silent reset. Additive variant: old snapshots never contain it.
@@ -396,13 +414,16 @@ impl Default for SyncApplySource {
     }
 }
 
+// ADR-0066 D4: every request envelope, one per runtime command, refuses a field
+// it does not declare; the rationale is recorded on `AtomicParameterWrite`.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeOpenRequest {
     pub schema_version: u32,
     pub model_hash: String,
     /// Optional path to the `.ccm` artifact directory the model was compiled
-    /// to (configflux-9hi2). When supplied it is recorded on the resulting
-    /// `RuntimeSnapshot` so a future solver-backed `set_parameter` (g3f.3) can
+    /// to. When supplied it is recorded on the resulting
+    /// `RuntimeSnapshot` so a future solver-backed `set_parameter` can
     /// load it. Optional/defaulted to keep every existing open payload valid.
     #[serde(default)]
     pub ccm_ref: String,
@@ -440,8 +461,7 @@ pub struct RuntimeOpenRequest {
     // the chunk set the `facets:` declarations live in, so this field is the
     // only way closed-ness reaches the runtime — and it is what lets a rejection
     // whose core mentions a closed facet ONLY negatively name the constraint it
-    // breaks instead of reporting the model as over-constrained
-    // (configflux-pt6v, configflux-tkwt).
+    // breaks instead of reporting the model as over-constrained.
     //
     // `#[serde(default)]` so every pre-ADR-0060 open payload stays valid and
     // keeps today's asserted-only attribution (D7). An absent table is honest
@@ -478,17 +498,20 @@ pub struct RuntimeOpenRequest {
     pub persistence_journal_sequence: u64,
 }
 
+// Deliberately tolerant of an undeclared field (ADR-0066 D4): a caller hands the
+// snapshot back from a previous response, so one from a newer runtime must still
+// round-trip. The state structs it nests are tolerant for the same reason.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RuntimeSnapshot {
     pub schema_version: u32,
     pub model_hash: String,
     /// Path to the `.ccm` artifact directory this snapshot's model was
-    /// compiled to (configflux-9hi2). Round-tripped through the runtime open
-    /// envelope so a future solver-backed `set_parameter` (g3f.3) can
+    /// compiled to. Round-tripped through the runtime open
+    /// envelope so a future solver-backed `set_parameter` can
     /// `Session::<CuddBackend>::load_ccm(ccm_ref)` and re-derive the session
     /// per ADR-0017 §3. Empty when the opener did not supply one; this field
     /// only *surfaces* the path — no runtime constraint wiring consumes it yet
-    /// (that is g3f.3's scope).
+    /// (that is later work).
     #[serde(default)]
     pub ccm_ref: String,
     pub resolve_hash: String,
@@ -506,7 +529,7 @@ pub struct RuntimeSnapshot {
     ///
     /// Read by `runtime::explain_rejection` and `runtime::write_enforcement` so
     /// a core clause mentioning a closed facet only negatively is completed by
-    /// entailment and names the constraint it breaks (configflux-pt6v). Empty
+    /// entailment and names the constraint it breaks. Empty
     /// when the opener supplied none, which is byte-for-byte the asserted-only
     /// attribution this surface had before (D7).
     ///
@@ -558,6 +581,15 @@ pub struct RuntimeOpenResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// Every auto-reset this call applied, empty when none was due (ADR-0066
+    /// D1). Present on every result, success or not.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
+    /// The policy the opened session runs under: the request's, or the shipped
+    /// default when it named none (ADR-0066 D5). A refused open echoes the
+    /// policy it was asked to use.
+    #[serde(default)]
+    pub auto_reset_policy: AutoResetPolicy,
     pub error_count: u32,
     pub warning_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -573,6 +605,7 @@ pub struct ScopeMetadata {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetScopeMetadataRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -662,6 +695,7 @@ pub struct RuntimeRequirementBinding {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetParameterRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -686,6 +720,7 @@ pub struct GetParameterResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListParametersRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -708,7 +743,7 @@ pub struct ListParametersResult {
     pub diagnostics: DiagnosticsReport,
 }
 
-// configflux-8zcp: refuses an undeclared field, for the reason recorded on
+// Refuses an undeclared field, for the reason recorded on
 // `AtomicParameterWrite` below. This operation declares no compare-and-swap
 // field of any name, so a caller who believes one guards the write gets none.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
@@ -719,7 +754,7 @@ pub struct SetParameterRequest {
     pub path: String,
     pub value: crate::schema::Value,
     /// Governance intent the operator declares for this override (ADR-0037
-    /// Decision 1, design doc sec 6/sec 7, configflux-irid). Threaded into the
+    /// Decision 1, design doc sec 6/sec 7). Threaded into the
     /// persisted `DirtyEntryMetadata.intent` so a technician can declare a
     /// `compensating` override at write time and have the never-silently-reverted
     /// invariant govern it end to end. Optional with a serde default so existing
@@ -727,12 +762,12 @@ pub struct SetParameterRequest {
     /// defaulting to `experimental` — preserving today's exact behavior.
     #[serde(default = "default_override_intent")]
     pub intent: OverrideIntent,
-    /// Operator identity for this write (configflux-irid). When omitted the write
+    /// Operator identity for this write. When omitted the write
     /// falls back to the default dirty actor, exactly as before. Optional with a
     /// serde default for backward compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
     pub actor: Option<String>,
-    /// Operator-supplied reason for this write (configflux-irid). Persisted onto
+    /// Operator-supplied reason for this write. Persisted onto
     /// the dirty metadata so a declared compensating override carries its
     /// justification. Optional with a serde default for backward compatibility.
     #[serde(default, skip_serializing_if = "Option::is_none")]
@@ -749,6 +784,9 @@ pub struct SetParameterResult {
     pub path: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub parameter: Option<RuntimeParameterPayload>,
     /// The labeled unsat core of a constraint rejection (ADR-0017 amendment D4).
@@ -769,8 +807,8 @@ pub struct SetParameterResult {
     pub diagnostics: DiagnosticsReport,
 }
 
-/// Request envelope for the runtime `explain-rejection` command (ADR-0031 D1,
-/// configflux-3b5y). Asks why setting parameter `path` to `value` would be
+/// Request envelope for the runtime `explain-rejection` command (ADR-0031 D1).
+/// Asks why setting parameter `path` to `value` would be
 /// rejected against the current `runtime_snapshot`. The request vocabulary is
 /// the runtime's native **{parameter, value}** (a `component.<id>.param.<key>`
 /// write path and its candidate scalar), exactly the shape `SetParameterRequest`
@@ -778,6 +816,7 @@ pub struct SetParameterResult {
 /// calling `solver::Session::explain_rejection` (see
 /// `runtime::explain_rejection` for the documented mapping).
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RuntimeExplainRejectionRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -790,8 +829,8 @@ pub struct RuntimeExplainRejectionRequest {
     pub value: crate::schema::Value,
 }
 
-/// Result envelope for the runtime `explain-rejection` command (ADR-0031 D2/D3,
-/// configflux-3b5y). Mirrors `loader_api::ExplainRejectionResult` but carries
+/// Result envelope for the runtime `explain-rejection` command (ADR-0031 D2/D3).
+/// Mirrors `loader_api::ExplainRejectionResult` but carries
 /// the runtime's **{parameter, value}** identity (`path`/`value`) rather than
 /// `{facet, option}`, so the response is self-describing in the caller's own
 /// vocabulary. The `rejection` payload — including the labeled `unsat_core` — is
@@ -822,20 +861,22 @@ pub struct RuntimeExplainRejectionResult {
     pub diagnostics: DiagnosticsReport,
 }
 
-// configflux-8gah, extended by configflux-8zcp: the five contract structs that
-// refuse an undeclared field, and the only five. The two compare-and-swap
-// expectations are named differently and live on different operations, so an
-// expected id aimed at the wrong one was dropped by serde and the write
-// proceeded with no guard enforced, status ok — a mis-aimed guard was
-// indistinguishable from no guard. The same guard aimed at the wrong DEPTH,
-// nested inside the write entry it was meant to guard, was dropped just as
-// silently (8zcp), so the three write shapes a caller authors by hand are strict
-// too: this struct, `PullUpdateWrite`, and `SetParameterRequest`, which declares
-// no compare-and-swap field of any name at all.
+// The compare-and-swap hardening, extended by ADR-0066 D4: which contract
+// structs refuse an undeclared field. The two compare-and-swap expectations are
+// named differently and live on different operations, so an expected id aimed
+// at the wrong one was dropped by serde and the write proceeded with no guard
+// enforced, status ok — a mis-aimed guard was indistinguishable from no guard.
+// The same guard aimed at the wrong DEPTH, nested inside the write entry it was
+// meant to guard, was dropped just as silently, so the write entries a
+// caller authors by hand are strict too: this struct and `PullUpdateWrite`.
+// ADR-0066 D4 then made every top-level request struct strict, one per command,
+// because any ignored field is one the caller believes is honoured:
+// `runtime-open` accepted an undeclared `persistence_root` and did nothing with
+// it.
 //
-// Strictness stops there, and the line is authorship. A caller hand-writes a
-// write entry, so an undeclared key in one is a mistake worth reporting;
-// `RuntimeSnapshot` is handed back from a previous response and must stay
+// The line is authorship. A caller hand-writes a request and its write entries,
+// so an undeclared key in one is a mistake worth reporting; `RuntimeSnapshot`
+// and the state it nests are handed back from a previous response and must stay
 // tolerant so a caller can round-trip a payload from a newer runtime.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -844,7 +885,7 @@ pub struct AtomicParameterWrite {
     pub value: crate::schema::Value,
 }
 
-// configflux-8gah: refuses an undeclared field, for the reason recorded on
+// Refuses an undeclared field, for the reason recorded on
 // `AtomicParameterWrite` above.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -859,7 +900,7 @@ pub struct SetParametersAtomicallyRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub expected_working_configuration_id: Option<String>,
     /// Governance intent the operator declares for every write in this atomic
-    /// batch (ADR-0037 Decision 1, configflux-irid). Threaded into each written
+    /// batch (ADR-0037 Decision 1). Threaded into each written
     /// path's persisted `DirtyEntryMetadata.intent`. `actor`/`reason` are already
     /// carried by this request; this adds the intent axis. Optional with a serde
     /// default so existing payloads round-trip backward-compatibly, defaulting to
@@ -877,6 +918,9 @@ pub struct SetParametersAtomicallyResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     pub applied_count: u32,
     #[serde(default)]
     pub rejected_paths: Vec<String>,
@@ -896,6 +940,7 @@ pub struct SetParametersAtomicallyResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ListDirtyParametersRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -913,6 +958,11 @@ pub struct ListDirtyParametersResult {
     #[serde(default)]
     pub dirty_paths: Vec<String>,
     pub dirty_count: u32,
+    /// The dirty paths whose auto-reset deadline has passed (ADR-0066 D2). A
+    /// read applies no reset, so each stays in `dirty_paths` until the next
+    /// call that applies resets reverts it and reports it in `applied_resets`.
+    #[serde(default)]
+    pub expired_paths: Vec<String>,
     pub error_count: u32,
     pub warning_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -921,6 +971,7 @@ pub struct ListDirtyParametersResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetDirtyMetadataRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -936,6 +987,11 @@ pub struct GetDirtyMetadataResult {
     pub scope: String,
     pub path: String,
     pub dirty: bool,
+    /// Whether the dirty write's auto-reset deadline has passed (ADR-0066 D2);
+    /// `false` when the path is not dirty. See
+    /// `ListDirtyParametersResult::expired_paths`.
+    #[serde(default)]
+    pub expired: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub scope_root: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -948,6 +1004,7 @@ pub struct GetDirtyMetadataResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SetAutoResetPolicyRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -963,6 +1020,9 @@ pub struct SetAutoResetPolicyResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub auto_reset_policy: Option<AutoResetPolicy>,
     pub error_count: u32,
@@ -973,6 +1033,7 @@ pub struct SetAutoResetPolicyResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetAutoResetPolicyRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -995,10 +1056,12 @@ pub struct GetAutoResetPolicyResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct CheckForUpdatesRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
-    #[serde(default = "default_backend_connected")]
+    // ADR-0073 D1: required. A request that omits it is refused, so only an
+    // explicit `true` stands for a backend this host has reached.
     pub backend_connected: bool,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub pending_update_summary: Option<String>,
@@ -1013,6 +1076,9 @@ pub struct CheckForUpdatesResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub sync_status: Option<RuntimeSyncStatus>,
     pub error_count: u32,
@@ -1022,7 +1088,7 @@ pub struct CheckForUpdatesResult {
     pub diagnostics: DiagnosticsReport,
 }
 
-// configflux-8zcp: refuses an undeclared field, for the reason recorded on
+// Refuses an undeclared field, for the reason recorded on
 // `AtomicParameterWrite` above. Its two leaf hashes decide whether an incoming
 // update conflicts with a local edit, so one under a key this struct does not
 // declare is no conflict check at all.
@@ -1038,13 +1104,15 @@ pub struct PullUpdateWrite {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PullUpdatesRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
     pub actor: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub reason: Option<String>,
-    #[serde(default = "default_backend_connected")]
+    // ADR-0073 D1: required. A request that omits it is refused, so only an
+    // explicit `true` stands for a backend this host has reached.
     pub backend_connected: bool,
     #[serde(default)]
     pub source: SyncApplySource,
@@ -1069,6 +1137,9 @@ pub struct PullUpdatesResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     #[serde(default)]
     pub applied_paths: Vec<String>,
     #[serde(default)]
@@ -1081,6 +1152,12 @@ pub struct PullUpdatesResult {
     pub sync_status: Option<RuntimeSyncStatus>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub audit_event_id: Option<String>,
+    /// The labeled unsat core of a constraint rejection (ADR-0074 D2).
+    /// See `SetParameterResult::unsat_core`; on this envelope a `Some(..)` is
+    /// accompanied by no snapshot, empty applied and conflict paths, and no
+    /// configuration ids, `sync_status` or `audit_event_id`.
+    #[serde(default, skip_serializing_if = "Option::is_none")]
+    pub unsat_core: Option<crate::loader_api::UnsatCore>,
     pub error_count: u32,
     pub warning_count: u32,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1089,6 +1166,7 @@ pub struct PullUpdatesResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetSyncStatusRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -1111,10 +1189,12 @@ pub struct GetSyncStatusResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct PushAuditEventsRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
-    #[serde(default = "default_backend_connected")]
+    // ADR-0073 D1: required. A request that omits it is refused, so only an
+    // explicit `true` stands for a backend this host has reached.
     pub backend_connected: bool,
     #[serde(default = "default_push_audit_max_events")]
     pub max_events: u32,
@@ -1156,6 +1236,7 @@ pub struct OfflineReconciliationBundle {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct ExportPendingSyncBundleRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -1241,8 +1322,8 @@ pub struct ProvenanceLineageEntry {
     /// When this state was recorded, unix milliseconds.
     pub timestamp_unix_ms: u64,
     /// Governance intent of the unit's active override layer at the time this
-    /// state was recorded (ADR-0037; threaded from the device report in
-    /// configflux-ts7z). It is the report-level (sticky-Compensating-aggregated)
+    /// state was recorded (ADR-0037; threaded from the device report).
+    /// It is the report-level (sticky-Compensating-aggregated)
     /// classification — `compensating` if ANY active override path was
     /// compensating, else `experimental` — so a report consumer can distinguish
     /// a compensating deviation from an experimental one.
@@ -1272,6 +1353,7 @@ pub struct ProvenanceLineage {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct GetConfigurationIdentityRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -1294,6 +1376,7 @@ pub struct GetConfigurationIdentityResult {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct SubscribeEventsRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -1358,7 +1441,7 @@ pub struct RuntimeDeltaManifest {
     pub reason: Option<String>,
 }
 
-// configflux-8gah: refuses an undeclared field, for the reason recorded on
+// Refuses an undeclared field, for the reason recorded on
 // `AtomicParameterWrite` above.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 #[serde(deny_unknown_fields)]
@@ -1383,6 +1466,9 @@ pub struct CommitConfigurationResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub commit_id: Option<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1416,6 +1502,7 @@ pub enum RollbackMode {
 }
 
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
+#[serde(deny_unknown_fields)]
 pub struct RollbackDirtyRequest {
     pub schema_version: u32,
     pub runtime_snapshot: RuntimeSnapshot,
@@ -1427,6 +1514,13 @@ pub struct RollbackDirtyRequest {
     pub reason: Option<String>,
 }
 
+/// `RollbackDirtyResult::outcome` when the rollback reverted at least one path
+/// (ADR-0066 D3).
+pub const ROLLBACK_OUTCOME_ROLLED_BACK: &str = "rolled_back";
+/// `RollbackDirtyResult::outcome` when the rollback reverted none: nothing it
+/// selected was dirty once the call's reset pass had run, or it was refused.
+pub const ROLLBACK_OUTCOME_NOTHING_DIRTY: &str = "nothing_dirty";
+
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct RollbackDirtyResult {
     pub schema_version: u32,
@@ -1436,6 +1530,15 @@ pub struct RollbackDirtyResult {
     pub scope: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub runtime_snapshot: Option<RuntimeSnapshot>,
+    /// What the rollback itself did after the call's reset pass (ADR-0066 D3):
+    /// [`ROLLBACK_OUTCOME_ROLLED_BACK`] when it reverted a path, listed in
+    /// `rolled_back_paths`, else [`ROLLBACK_OUTCOME_NOTHING_DIRTY`]. A path the
+    /// reset pass reverted first is reported in `applied_resets` instead.
+    #[serde(default)]
+    pub outcome: String,
+    /// See `RuntimeOpenResult::applied_resets`.
+    #[serde(default)]
+    pub applied_resets: Vec<AppliedReset>,
     pub rolled_back_paths: Vec<String>,
     pub remaining_dirty_paths: Vec<String>,
     #[serde(skip_serializing_if = "Option::is_none")]
@@ -1477,10 +1580,6 @@ fn default_runtime_sync_state() -> RuntimeSyncState {
 
 fn default_audit_next_sequence() -> u64 {
     1
-}
-
-fn default_backend_connected() -> bool {
-    true
 }
 
 fn default_push_audit_max_events() -> u32 {

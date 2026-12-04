@@ -1,8 +1,8 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Unit tests for `is_sha256_hex`, the runtime's only format gate on hash-shaped
-// input, and for the five call-site families that depend on it (configflux-07t1
-// for the first three, configflux-11wx for the two compare-and-swap fields at the
+// input, and for the five call-site families that depend on it (the first
+// three, then the two compare-and-swap fields at the
 // foot of this file). Split into its own `#[cfg(test)]` module because `tests.rs`
 // sits at its line budget (mirroring the `authority_tests.rs` split); `super::*`
 // reaches the flat `runtime_api` namespace the `include!`d `shared_ops.rs`
@@ -24,7 +24,7 @@ use super::*;
 
 /// A real digest, as `sha256_hex` renders it. Lowercase by construction.
 fn a_digest() -> String {
-    sha256_hex(b"configflux-07t1")
+    sha256_hex(b"configflux-compiler-hash-format")
 }
 
 /// The same digest with every hex letter upper-cased: still 64 characters, still
@@ -201,19 +201,19 @@ fn a_snapshot_carrying_an_uppercase_model_hash_is_refused() {
 
 #[test]
 fn pull_updates_refuses_an_uppercase_base_configuration_id() {
-    // This is the field where admitting uppercase did the most damage: the
-    // request cleared the format check and failed the equality check, telling
-    // the operator the configuration had diverged when the real fault was the
-    // case of a hex string. Both ids are supplied so the delta payload reaches
-    // the format gate rather than the full-snapshot precondition ahead of it.
+    // This is the field where admitting uppercase did the most damage: the request cleared
+    // the format check and failed the equality check, telling the operator the configuration
+    // had diverged when the real fault was the case of a hex string. Both ids are supplied so
+    // the delta payload reaches the format gate, not the full-snapshot precondition before it.
     let request: PullUpdatesRequest = serde_json::from_value(serde_json::json!({
         "schema_version": PRODUCT_SCHEMA_VERSION,
         "runtime_snapshot": snapshot(&a_digest(), &a_digest()),
         "actor": "operator",
+        "backend_connected": true,
         "base_configuration_id": an_uppercase_digest(),
         "target_configuration_id": a_digest(),
     }))
-    .expect("a five-field pull_updates payload deserializes");
+    .expect("a six-field pull_updates payload deserializes");
 
     let result = pull_updates(request);
 
@@ -230,7 +230,7 @@ fn pull_updates_refuses_an_uppercase_base_configuration_id() {
     );
 }
 
-// --- the two compare-and-swap fields (configflux-11wx) ------------------------
+// --- the two compare-and-swap fields ------------------------------------------
 //
 // `commit_configuration.expected_base_configuration_id` and
 // `set_parameters_atomically.expected_working_configuration_id` are the last two
@@ -238,7 +238,7 @@ fn pull_updates_refuses_an_uppercase_base_configuration_id() {
 // no shape check at all: each is trimmed, treated as absent when blank, and then
 // compared for exact equality, so a string of any length arrived at the
 // comparison and came back as a configuration mismatch. That is the same
-// mis-attribution 07t1 removed from `pull_updates`, here on a compare-and-swap
+// mis-attribution already removed from `pull_updates`, here on a compare-and-swap
 // guard: the caller is told the configuration moved under it when the
 // configuration did not move and the fault was the value it sent. The write was
 // refused either way, so the gate changes no outcome — only which fault is
@@ -281,7 +281,7 @@ fn malformed_ids() -> Vec<(&'static str, String)> {
 /// read, an empty environment variable. The fourth is the sharp one: the
 /// session's OWN id with padding around it, which the filter trimmed back to an
 /// exact match, so the write went through with the caller none the wiser that
-/// the value it sent was not the value that was compared (configflux-8gah).
+/// the value it sent was not the value that was compared.
 fn blank_and_padded_ids(current: &str) -> Vec<(&'static str, String)> {
     vec![
         ("an empty string", String::new()),
@@ -359,7 +359,7 @@ fn commit_configuration_refuses_a_malformed_expected_base_id() {
 fn commit_configuration_still_reports_a_well_formed_expected_base_id_as_a_mismatch() {
     // A canonical digest that is simply not this session's. The gate must let it
     // through to the comparison, or every real divergence would be reported as an
-    // input error — and configflux-3d8y's pin, which hands section 6.5's own
+    // input error — and the section-6 pin, which hands section 6.5's own
     // documented request (a canonical id of exactly this kind) to this operation
     // and asserts the mismatch, would go red.
     let current = cas_identity().committed_configuration_id;
@@ -410,8 +410,8 @@ fn commit_configuration_accepts_the_expected_base_id_it_computes() {
 
 #[test]
 fn commit_configuration_refuses_a_blank_or_padded_expected_base_id() {
-    // A field the caller SENT is an expectation, whatever it carries
-    // (configflux-8gah). The trim/blank filter that used to sit ahead of the gate
+    // A field the caller SENT is an expectation, whatever it carries.
+    // The trim/blank filter that used to sit ahead of the gate
     // made a blank mean "no expectation at all", so a request assembled from an
     // unset variable came back as a committed configuration with status ok and no
     // compare-and-swap enforced — the one outcome the guard exists to prevent.
@@ -475,7 +475,7 @@ fn set_parameters_atomically_refuses_a_malformed_expected_working_id() {
 #[test]
 fn set_parameters_atomically_still_reports_a_well_formed_expected_working_id_as_a_mismatch() {
     // The atomic half of the same guarantee: a canonical digest reaches the
-    // comparison, so configflux-3d8y's pin on section 6.1's documented request
+    // comparison, so the section-6 pin on section 6.1's documented request
     // stays green.
     let current = cas_identity().working_configuration_id;
     let other = a_digest();
@@ -533,7 +533,7 @@ fn set_parameters_atomically_refuses_a_blank_or_padded_expected_working_id() {
     // shows what the trim cost: this fixture's own working id, surrounded by
     // whitespace, used to be trimmed back to an exact match and pass the
     // comparison. A value that is not the id is now refused rather than silently
-    // rewritten into one (configflux-8gah).
+    // rewritten into one.
     let current = cas_identity().working_configuration_id;
     for (label, value) in blank_and_padded_ids(&current) {
         let result = set_parameters_atomically(atomic_request(Some(&value)));

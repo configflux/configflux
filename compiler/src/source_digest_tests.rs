@@ -113,7 +113,7 @@ fn inspect_item_output_is_invariant_under_source_path_spelling() {
 /// ADR-0056 A9, over the value Amendment 2 gave the field.
 ///
 /// `VerifyReport.model_hash` kept its name through §9.2 while carrying the
-/// source-manifest digest; Amendment 2 (configflux-3ukw) made it the CMP model
+/// source-manifest digest; Amendment 2 made it the CMP model
 /// IDENTITY — the same hash `compile` emits for the same sources — and made it
 /// absent when no index was built. A9's guarantee survives the change and is
 /// asserted here over the new value: the identity is invariant under path
@@ -144,12 +144,13 @@ fn verify_model_identity_is_invariant_under_source_path_spelling() {
         "verify model identity differs between repo-relative and absolute source ids"
     );
 
-    let out = unique_temp_dir("cfx-3ukw", "verify-equals-compile").expect("temp dir");
+    let out = unique_temp_dir("cfx-source-digest", "verify-equals-compile").expect("temp dir");
     let compiled = compile_model(CompileModelRequest {
         schema_version: PRODUCT_SCHEMA_VERSION,
         source_manifest: manifest(&RELATIVE),
         output_dir: Some(out.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });

@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # End-to-end check that a component's `requires` / `accepts` and a binding's
-# `derive` table reach the operator as rules with names — configflux-secb.5 /
+# `derive` table reach the operator as rules with names —
 # ADR-0057 §D4.
 #
 # Three claims, and the feature is worthless without any of them:

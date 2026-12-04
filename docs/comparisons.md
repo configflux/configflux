@@ -1,5 +1,7 @@
 # ConfigFlux Compared to Adjacent Tools
 
+Status: guide
+
 ConfigFlux is a deterministic configuration compiler for software product line
 engineering. It resolves an exact, validated configuration for one product from
 a family-wide model and emits a byte-reproducible result. That places it

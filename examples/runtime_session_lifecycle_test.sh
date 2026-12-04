@@ -1,12 +1,13 @@
 #!/usr/bin/env bash
 # Process-level test for the runtime v2 SESSION LIFECYCLE — the "Pattern 2"
 # flow of docs/service-integration-guide.md — driven through the runtime
-# BINARY (configflux-x5gb.6, ADR-0061 D3).
+# BINARY (ADR-0061 D3).
 #
 # The journey a technician performs in the field: resolve a configuration, open
 # a session over it, trim a gain (the write goes DIRTY), inspect and attribute
 # the deviation, roll it back, trim again for keeps, commit it, be refused a
-# jointly invalid batch, and re-time the abandoned-experiment sweep.
+# jointly invalid batch, re-time the abandoned-experiment sweep, and watch it
+# reset a write left past its deadline.
 #
 # WHY THIS EXISTS: all 14 v2 commands were covered only IN PROCESS, from
 # runtime/src/tests.rs. That misses the one property the CLI alone has to hold
@@ -332,6 +333,8 @@ if dirty["dirty_diff_hash"] == base["dirty_diff_hash"]:
   pycheck "rollback must name what it reverted and leave nothing behind" '
 import json,sys
 d=json.load(open(sys.argv[1]))
+if d.get("outcome") != "rolled_back":
+    sys.exit("outcome %r, expected rolled_back" % (d.get("outcome"),))
 if d["rolled_back_paths"] != [sys.argv[2]]:
     sys.exit("rolled_back_paths %r, expected [%r]" % (d["rolled_back_paths"], sys.argv[2]))
 if d["remaining_dirty_paths"] != []:
@@ -490,6 +493,48 @@ if policy["policy_revision"] <= before:
 ' "${OUT}/policy_get1.res.json" "${REV0}"
 echo "  -> policy re-timed to 60000 ms; revision advanced from ${REV0}"
 
+# Expiry (ADR-0066 D1, D2): under a 1000 ms policy a write left alone for 1.1 s
+# is past its deadline, and no process ran in between to reset it. The read must
+# report it expired AND still dirty; the next call that applies resets resets it
+# first and says so in applied_resets, leaving the rollback nothing to discard.
+# The sleep is a lower bound and every assertion after it needs the deadline
+# passed, so load can only make them hold more surely, never less.
+req_from "${OUT}/policy_set.res.json" "${OUT}/policy_short.req.json" \
+  "{'auto_reset_policy': {'enabled': True, 'default_timeout_ms': 1000,
+                          'per_path_overrides': {}}}"
+rt set-auto-reset-policy "${OUT}/policy_short.req.json" "${OUT}/policy_short.res.json" 0
+assert_status "set-auto-reset-policy (1000 ms)" "${OUT}/policy_short.res.json" ok
+req_from "${OUT}/policy_short.res.json" "${OUT}/set_expiring.req.json" \
+  "{'path': '${PID_PATH}', 'value': 0.5}"
+rt set-parameter "${OUT}/set_expiring.req.json" "${OUT}/set_expiring.res.json" 0
+assert_status "set-parameter (expiring write)" "${OUT}/set_expiring.res.json" ok
+sleep 1.1
+list_dirty "${OUT}/set_expiring.res.json" expired
+pycheck "list-dirty-parameters must report the expired write and still list it dirty" '
+import json,sys
+d=json.load(open(sys.argv[1]))
+for field in ("dirty_paths", "expired_paths"):
+    if d[field] != [sys.argv[2]]:
+        sys.exit("%s %r, expected [%r]" % (field, d[field], sys.argv[2]))
+' "${OUT}/dirty_expired.res.json" "${CANONICAL_PID_PATH}"
+req_from "${OUT}/set_expiring.res.json" "${OUT}/rollback_expired.req.json" \
+  "{'mode': 'all', 'actor': '${ACTOR}'}"
+rt rollback-dirty "${OUT}/rollback_expired.req.json" "${OUT}/rollback_expired.res.json" 0
+assert_status "rollback-dirty (after expiry)" "${OUT}/rollback_expired.res.json" ok
+pycheck "the reset, not the rollback, must discard the expired write and report it" '
+import json,sys
+d=json.load(open(sys.argv[1]))
+if d.get("outcome") != "nothing_dirty":
+    sys.exit("outcome %r, expected nothing_dirty" % (d.get("outcome"),))
+resets=[(r["scope_root"], r["path"], r["cause"]) for r in d["applied_resets"]]
+if resets != [(sys.argv[2], sys.argv[3], "timeout")]:
+    sys.exit("applied_resets %r, expected one timeout reset of %s" % (resets, sys.argv[3]))
+if d["rolled_back_paths"] != [] or d["remaining_dirty_paths"] != []:
+    sys.exit("rolled_back_paths %r / remaining %r, expected both []"
+             % (d["rolled_back_paths"], d["remaining_dirty_paths"]))
+' "${OUT}/rollback_expired.res.json" "${SCOPE_ROOT}" "${PID_PATH}"
+echo "  -> a write left 1.1 s under a 1000 ms policy: expired, then reset and reported"
+
 # ---------------------------------------------------------------------------
 # S9) determinism — the same resolve yields the same identity, byte for byte.
 # ---------------------------------------------------------------------------
@@ -506,4 +551,4 @@ fi
 echo "  -> identity byte-identical across two independent opens"
 
 step "DONE — runtime v2 session lifecycle green through the binary"
-echo "dirty -> rollback -> commit -> atomic-reject -> policy -> determinism"
+echo "dirty -> rollback -> commit -> atomic-reject -> policy -> expiry -> determinism"

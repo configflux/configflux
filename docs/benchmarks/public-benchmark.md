@@ -1,5 +1,7 @@
 # ConfigFlux — Solver Performance
 
+Status: guide
+
 This page reports the measured read-side query latency of the ConfigFlux
 solver on two public feature-model benchmarks: the FAMA feature-model
 corpus and the named SPLOT *eShop* model. The numbers below are what an

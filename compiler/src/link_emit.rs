@@ -139,6 +139,7 @@ pub(crate) fn emit_ccm_sibling(
     cmp_output_dir: &Path,
     model: &ConditionModel,
     cluster_size: Option<usize>,
+    bdd_node_budget: Option<usize>,
     budget: Option<&ResourceBudget>,
     progress: Option<&mut ProgressTracker>,
 ) -> Result<(PathBuf, EmitBudgetOutcome)> {
@@ -171,11 +172,12 @@ pub(crate) fn emit_ccm_sibling(
             cluster.unwrap_or(usize::MAX),
             cap,
             rss_budget_kib,
+            bdd_node_budget,
             tracker,
         ),
-        // No progress, no partitioning override, no memo cap, no RSS budget:
-        // the exact pre-budget single-partition path (byte-identical).
-        (None, None, None) if rss_budget_kib.is_none() => {
+        // No progress, no partitioning override, no memo cap, no RSS budget,
+        // the default node budget: the exact pre-budget single-partition path.
+        (None, None, None) if rss_budget_kib.is_none() && bdd_node_budget.is_none() => {
             emit_ccm_dir(model, &ccm_dir).map(|()| EmitBudgetOutcome::default())
         }
         (None, cluster, cap) => emit_ccm_dir_with_budget(
@@ -186,6 +188,7 @@ pub(crate) fn emit_ccm_sibling(
             cluster.unwrap_or(usize::MAX),
             cap,
             rss_budget_kib,
+            bdd_node_budget,
         ),
     }
     .with_context(|| format!("Failed to emit .ccm artifact at '{}'", ccm_dir.display()))?;

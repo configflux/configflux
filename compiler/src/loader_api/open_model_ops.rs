@@ -205,7 +205,7 @@ pub fn open_model(request: OpenModelRequest) -> OpenModelResult {
         }
     }
 
-    // configflux-9hi2: advertise the sibling `.ccm` artifact directory the
+    // Advertise the sibling `.ccm` artifact directory the
     // product compile path now emits (ADR-0005 Amendment 1 §11 v2 multi-part;
     // ADR-0017 §2 load path). It is a sibling of the CMP manifest, mirroring
     // how `index_ref` / `chunk_set_ref` resolve relative to `manifest_dir`.

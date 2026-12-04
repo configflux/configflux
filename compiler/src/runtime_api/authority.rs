@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 // Two-role authority split + act-now / ratify-later review items
-// (configflux-ccql.9, ADR-0037 Decision 5, design doc sec 7 "Authority model").
+// (ADR-0037 Decision 5, design doc sec 7 "Authority model").
 //
 // This is pure access-control decision logic, layered as a NEW governance axis
 // — exactly as `OverrideIntent` (override_intent.rs) was layered on top of the

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! ADR-0063 / configflux-mrm6: the authored symbol charset, re-validated on the
+//! ADR-0063: the authored symbol charset, re-validated on the
 //! Rust ingest path.
 //!
 //! `compile --source` ingests JSON directly and never evaluates CUE, so the
@@ -13,13 +13,12 @@
 //! oracle, never a validity one) returned `None`, and a corrupted model was
 //! emitted at `status=ok`.
 //!
-//! The three cases at the top of this file are the reproducers configflux-mrm6
+//! The three cases at the top of this file are the grammar-injection reproducers,
 //! MEASURED against freshly built binaries: an injected disjunction that made a
 //! valid selection unsatisfiable, a phantom value injected into a CLOSED facet's
 //! domain, and a declared value silently truncated. Each is asserted through
 //! BOTH `verify_model` and `compile_model`, because the whole point of putting
-//! the rule in `link_verify` rather than at emit time is that the two agree
-//! (configflux-8o20 fact 2).
+//! the rule in `link_verify` rather than at emit time is that the two agree.
 //!
 //! Black-box: everything below drives the public product API, never the
 //! validators directly. The predicate's accept/reject table against the
@@ -48,13 +47,13 @@ use compiler::product_api::{
 /// A minimal model carrying one extra facet, built from an authored key, an
 /// authored value domain and a default.
 ///
-/// `environment` is the closed facet the mrm6 reproducers inject INTO, so it is
+/// `environment` is the closed facet the reproducers inject INTO, so it is
 /// present in every fixture and the component condition references it — that is
 /// what makes a phantom value in its domain observable.
 fn facet_model(key: &str, values: &str, default: &str) -> String {
     format!(
         r#"{{
-    "package": "mrm6_symbol_charset",
+    "package": "symbol_charset",
     "version": "1.0.0",
     "facets": {{
         "environment": {{ "values": ["dev", "prod"], "default": "dev" }},
@@ -76,7 +75,7 @@ fn legal_model() -> String {
 fn catalogue_model(catalogue_id: &str, entry_id: &str, binding_id: &str) -> String {
     format!(
         r#"{{
-    "package": "mrm6_symbol_charset",
+    "package": "symbol_charset",
     "version": "1.0.0",
     "facets": {{
         "environment": {{ "values": ["dev", "prod"], "default": "dev" }}
@@ -121,6 +120,7 @@ fn compile(label: &str, source: &str) -> (CompileResult, PathBuf) {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -143,7 +143,7 @@ fn sole_diagnostic(report: &VerifyReport, case: &str) -> Diagnostic {
 ///
 /// Asserted as ONE helper rather than as two tests, because the claim is that
 /// the two AGREE — a pair of separate assertions can both pass while the
-/// answers differ (configflux-8o20 fact 2).
+/// answers differ.
 fn refused_by_both(label: &str, source: &str) -> Diagnostic {
     let verified = sole_diagnostic(&verify(source), &format!("{label}/verify"));
 
@@ -192,7 +192,7 @@ fn accepted_by_both(label: &str, source: &str) {
 }
 
 // ---------------------------------------------------------------------------
-// The three configflux-mrm6 reproducers
+// The three grammar-injection reproducers
 // ---------------------------------------------------------------------------
 
 /// Reproducer 1. The key closes its literal and continues with a disjunction,
@@ -348,7 +348,7 @@ fn a_clean_catalogue_and_binding_still_compile() {
 }
 
 // ---------------------------------------------------------------------------
-// The CONSUMPTION path (ADR-0063 Amendment 1, configflux-h3rm)
+// The CONSUMPTION path (ADR-0063 Amendment 1)
 // ---------------------------------------------------------------------------
 
 /// A package whose symbols violate the rule is refused when it is LOADED, not
@@ -361,10 +361,10 @@ fn a_clean_catalogue_and_binding_still_compile() {
 /// `PRODUCT_SCHEMA_VERSION` at 5, so a package built before the rule existed is
 /// accepted on its version alone. Either way the loader re-derives condition
 /// text from the package's own catalogue entry ids through the same bare
-/// interpolation configflux-mrm6 measured.
+/// interpolation the injection audit measured.
 ///
 /// So this case builds the clean package with the real compiler, rewrites ONE
-/// entry id into the mrm6 shape, and RE-ADDRESSES the package around the edit —
+/// entry id into the attack shape, and RE-ADDRESSES the package around the edit —
 /// the chunk is renamed to the hash of its new content, the index follows it,
 /// `config_hash` is recomputed and the manifest is rewritten from the index.
 /// Nothing is left for an integrity check to catch, which is what makes the
@@ -542,10 +542,10 @@ fn rewrite_entry_id(dir: &Path, from: &str, to: &str) {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
 fn tempdir_for(test_name: &str) -> PathBuf {
-    temp_dirs::unique_temp_dir("configflux-mrm6", test_name)
+    temp_dirs::unique_temp_dir("configflux-compiler-symbol-charset", test_name)
 }

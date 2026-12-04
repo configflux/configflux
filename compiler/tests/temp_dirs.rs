@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // Collision-proof temp-dir naming for the `compiler/tests/` integration
-// crates. configflux-rvpb.
+// crates.
 //
 // The in-crate unit tests get this from `compiler::scenario_test_support`,
 // but that module is `#[cfg(test)]` and `pub(crate)`, so the integration
@@ -29,7 +29,7 @@ static TEMP_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 /// Create a temp dir that cannot collide with any other path this process
 /// hands out, and return it.
 ///
-/// Determinism (configflux-q5rr, configflux-rvpb): the old name was
+/// Determinism: the old name was
 /// `<prefix>-<label>-<pid>-<nanos>`. `<pid>` is constant inside one test
 /// binary and the Rust harness runs `#[test]` functions on parallel threads,
 /// so the name was unique only when the caller happened to pass a distinct

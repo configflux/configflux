@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! FORCE-specific unit tests (configflux-pqi4, rung 2.5a).
+//! FORCE-specific unit tests (rung 2.5a).
 //!
 //! Split out of `var_order.rs` so the implementation file stays
 //! within the 400-line lint budget. These tests pin three properties
@@ -17,7 +17,7 @@
 //!       produce an order whose total clause span is no worse than
 //!       the seed `clause-grouped-dfs` order. This is the falsifiable
 //!       property; if it fails, FORCE has no chance of reducing the
-//!       BDD `unique`-table peak on the gf2o workload.
+//!       BDD `unique`-table peak on the large benchmark workload.
 
 use super::{
     collect_predicates_btree, compute_variable_order, ConditionExpr, VarOrderHeuristic,
@@ -166,7 +166,7 @@ fn force_does_not_worsen_span_vs_adversarial_input_order() {
     // must produce an order whose total clause span is no worse than
     // the seed order. If FORCE cannot at least preserve the seed span
     // on a deliberately bad input, it has no chance of reducing peak
-    // unique on the gf2o workload — that is the rung 2.5a falsification
+    // unique on the large benchmark workload — that is the rung 2.5a falsification
     // chain.
     //
     // The clauses below pair variables that the input order separates:

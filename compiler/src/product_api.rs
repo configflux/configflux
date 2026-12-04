@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// configflux-9pjy.3 / ADR-0039 §7 + ADR-0005 Amendment 2: the compile-time
+// ADR-0039 §7 + ADR-0005 Amendment 2: the compile-time
 // progress signal. `compile_model_with_progress` accepts a `ProgressSink`;
 // the summary rides on `CompileResult`. Progress is a SEPARATE stream and
 // never enters the byte-stable artifact — the default `compile_model` path
@@ -17,7 +17,7 @@ use sha2::{Digest, Sha256};
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 use std::path::Path;
 
-// Bumped 1 -> 2 (configflux-ts7z, ADR-0038 amendment Decision A.5): threading
+// Bumped 1 -> 2 (ADR-0038 amendment Decision A.5): threading
 // `override_intent` into the signed device-report payload is a wire-format change,
 // so the report envelope (`SIGNED_REPORT_SCHEMA_VERSION`, which aliases this)
 // advances. The version is the tamper-protected discriminator that selects the
@@ -105,13 +105,13 @@ pub const E_COMPONENT_DEP_DIAMOND: &str = "E_COMPONENT_DEP_DIAMOND";
 pub const E_COMPILE_INPUT_INVALID: &str = "E_COMPILE_INPUT_INVALID";
 /// registry: cause = the model verified successfully but its artifacts could not be written, which is almost always a permissions or filesystem problem on the output directory; remedy = choose a writable output directory and check its ownership and mount options; the diagnostic's hint names the specific filesystem condition
 pub const E_COMPILE_EMIT_FAILED: &str = "E_COMPILE_EMIT_FAILED";
-// configflux-p0jz.1 / ADR-0058 §D1: one object is exactly one unit, so the
+// ADR-0058 §D1: one object is exactly one unit, so the
 // chunks of one `compile-object` call must agree on `package`. Its own family
 // rather than a `COMPILE` code: the fault is in how the sources were grouped on
 // the command line, not in any of them.
 /// registry: cause = the chunks given to one `compile-object` call do not all declare the same `package`, and one object is exactly one unit; remedy = compile each unit into its own object and pass the others with --interface
 pub const E_OBJECT_UNIT_MISMATCH: &str = "E_OBJECT_UNIT_MISMATCH";
-// configflux-p0jz.2 / ADR-0058 §D4: the link-stage family. Their own family
+// ADR-0058 §D4: the link-stage family. Their own family
 // rather than COMPILE codes because each one is a fault BETWEEN objects — a
 // linked set that is wrong, not a chunk that is — and because the fix is always
 // to change which objects were linked or to recompile one of them.
@@ -125,7 +125,7 @@ pub const E_LINK_UNRESOLVED_IMPORT: &str = "E_LINK_UNRESOLVED_IMPORT";
 pub const E_LINK_INTERFACE_MISMATCH: &str = "E_LINK_INTERFACE_MISMATCH";
 /// registry: cause = a linked object holds a chunk file that is missing, unreadable, does not match the header that names it, or no longer hashes to the name it is filed under, or a header that does not match the chunk files it names, so the object cannot be trusted to carry the unit its header describes; remedy = recompile the object with `compile-object`; a linked object is a build product and is never repaired by hand
 pub const E_LINK_OBJECT_CORRUPT: &str = "E_LINK_OBJECT_CORRUPT";
-// configflux-p0jz.3 / ADR-0058 §D5: the lockfile family. A lock pins, per unit,
+// ADR-0058 §D5: the lockfile family. A lock pins, per unit,
 // the object hash an integration expects; the linker CHECKS those pins and
 // never fetches anything. The three codes separate the three questions a lock
 // can answer badly: the file is not a lock, the build is not the reviewed one,
@@ -193,20 +193,23 @@ pub struct CompileModelRequest {
     #[serde(skip_serializing_if = "Option::is_none")]
     pub output_dir: Option<String>,
     /// Target maximum number of distinct variables per BDD partition —
-    /// configflux-vmlb / ADR-0012 §2. When `None`, the partitioner
+    /// ADR-0012 §2. When `None`, the partitioner
     /// collapses to a single partition (`usize::MAX` default,
     /// preserving FAMA/SPLOT fixtures' single-partition layout). The
     /// CLI surfaces this via `--cluster-size`; the field is plumbed
     /// here so the compile API surface is self-describing for
-    /// downstream callers (`configflux-dpst` 4 GB bench,
-    /// `configflux-4fu0` fixture rotation). As of configflux-9hi2 the
+    /// downstream callers (the 4 GB bench,
+    /// the fixture rotation). The
     /// `compile_model` product path emits the `.ccm` artifact itself when
     /// `output_dir` is set, and this field is the partitioning input for
     /// that emission (it also remains the canonical wiring point for
     /// out-of-band emitters such as `tools/gen_synthetic`).
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cluster_size: Option<usize>,
-    /// Soft resource budget for the compile — configflux-9pjy.2 / ADR-0039.
+    /// Decision-diagram node budget (ADR-0077 D4); `None` is the default.
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bdd_node_budget: Option<usize>,
+    /// Soft resource budget for the compile — ADR-0039.
     /// `None` (the default) is byte-for-byte identical to today: no memo
     /// cap is applied and no `cluster_size` is derived. When set, the
     /// budget derives an apply-memo cap (byte-neutral cache lever) and,
@@ -218,7 +221,7 @@ pub struct CompileModelRequest {
     /// entirely (mirrors `cluster_size`).
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub budget: Option<ResourceBudget>,
-    /// ADR-0044 D1 (`configflux-pq2w.1`): when `true`, the emitted
+    /// ADR-0044 D1: when `true`, the emitted
     /// provenance sidecars carry a wall-clock `stamped_at`. Default `false`
     /// keeps compile output byte-stable (same inputs → same bytes, sidecar
     /// included). `serde(default)` keeps pre-field requests deserializing
@@ -303,7 +306,7 @@ pub struct CompileStats {
 }
 
 /// Next-run advisory that the effective `cluster_size` was too large for
-/// the soft budget (configflux-9pjy.4 / ADR-0039 §5). Recorded only when a
+/// the soft budget (ADR-0039 §5). Recorded only when a
 /// partition's post-build RSS approached the budget. The compiler does
 /// **not** re-partition mid-run — the partition layout is part of the
 /// byte-stable pre-image (ADR-0012 determinism) — so this is purely a hint
@@ -319,8 +322,8 @@ pub struct ClusterSizeAdvisory {
     pub message: String,
 }
 
-/// Soft-budget adaptation report for a compile (configflux-9pjy.4 /
-/// ADR-0039 §5). Populated on [`CompileResult`] only when a
+/// Soft-budget adaptation report for a compile
+/// (ADR-0039 §5). Populated on [`CompileResult`] only when a
 /// [`ResourceBudget`] with an `max_rss_mb` drove the adaptive path;
 /// `None`/absent otherwise so the default wire form is unchanged
 /// (`skip_serializing_if`). Surfaces how far the byte-neutral live
@@ -354,7 +357,7 @@ pub struct CompileResult {
     pub diagnostics_ref: Option<String>,
     pub stats: CompileStats,
     pub verify_report: VerifyReport,
-    /// Compile-time progress summary (configflux-9pjy.3 / ADR-0039 §7).
+    /// Compile-time progress summary (ADR-0039 §7).
     /// Populated only when a [`ProgressSink`] is wired
     /// (`compile_model_with_progress`); `None` for the default
     /// `compile_model` path, which keeps the wire form byte-identical to
@@ -364,7 +367,7 @@ pub struct CompileResult {
     /// result, not in any `ccm.*` file.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub progress_summary: Option<ProgressSummary>,
-    /// Soft-budget adaptation report (configflux-9pjy.4 / ADR-0039 §5).
+    /// Soft-budget adaptation report (ADR-0039 §5).
     /// Populated only when a [`ResourceBudget`] with `max_rss_mb` drove the
     /// adaptive path; `None`/absent otherwise so the default (unbudgeted)
     /// wire form is byte-identical to today. Carries the live memo-cap
@@ -372,7 +375,7 @@ pub struct CompileResult {
     /// SEPARATE summary on the result — never in any `ccm.*` artifact file.
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub budget_report: Option<BudgetReport>,
-    /// Tool-identity stamp (ADR-0044 D1 / `configflux-pq2w.1`). The
+    /// Tool-identity stamp (ADR-0044 D1). The
     /// workspace `tool_version` (from `/VERSION`), populated by the product
     /// compile path so any consumer holding this envelope can answer "which
     /// tool version produced this". Additive + optional (serde
@@ -654,6 +657,8 @@ pub struct LinkModelRequest {
     pub output_dir: String,
     #[serde(skip_serializing_if = "Option::is_none")]
     pub cluster_size: Option<usize>,
+    #[serde(skip_serializing_if = "Option::is_none")]
+    pub bdd_node_budget: Option<usize>,
     #[serde(skip_serializing_if = "Option::is_none", default)]
     pub budget: Option<ResourceBudget>,
     #[serde(default, skip_serializing_if = "is_false")]
@@ -842,6 +847,7 @@ pub fn link_model_with_progress(
         output_dir,
         &ccm_model,
         request.cluster_size,
+        request.bdd_node_budget,
         request.budget.as_ref(),
         tracker.as_mut(),
     );
@@ -932,7 +938,7 @@ pub fn compile_model(request: CompileModelRequest) -> CompileResult {
 }
 
 /// As [`compile_model`], plus an optional compile-time progress sink
-/// (configflux-9pjy.3 / ADR-0039 §7). When `sink` is `Some`, the compile
+/// (ADR-0039 §7). When `sink` is `Some`, the compile
 /// emits a weighted-phase progress stream to it (ingest → merge → link →
 /// var-order → BDD apply loop → serialize) and the returned
 /// [`CompileResult::progress_summary`] is populated; when `None`, this is
@@ -1037,7 +1043,7 @@ pub fn compile_model_with_progress(
 
     let mut compiled_model_package_ref = None;
     let mut progress_summary = None;
-    // configflux-9pjy.4 / ADR-0039 §5: the soft-budget adaptation report,
+    // ADR-0039 §5: the soft-budget adaptation report,
     // populated from the emitter's `EmitBudgetOutcome` when a budget with
     // an RSS target drove the adaptive path. Stays `None` (absent from the
     // wire form) on the unbudgeted default path.
@@ -1065,7 +1071,7 @@ pub fn compile_model_with_progress(
                 );
                 verify_report.model_hash = Some(model_hash.clone());
 
-                // configflux-9pjy.3: ingest, merge, and link are complete by
+                // Ingest, merge, and link are complete by
                 // the time we reach the .ccm emit, so mark those phase
                 // boundaries on the tracker before the emitter drives the
                 // var-order → apply → serialize band. The tracker is built
@@ -1078,10 +1084,10 @@ pub fn compile_model_with_progress(
                     t.emit_phase_complete(Phase::Link, 0);
                 }
 
-                // configflux-9hi2: additively emit the v2 multi-part `.ccm`
+                // Additively emit the v2 multi-part `.ccm`
                 // sibling so the solver has a real artifact to load (ADR-0005
                 // Amendment 1, ADR-0017 §2); bound to the CMP model_hash (§9).
-                // configflux-p0jz.2 / ADR-0058 §D4 stage 2: the model is built
+                // ADR-0058 §D4 stage 2: the model is built
                 // from the merged object headers, in the canonical clause
                 // order, by the same function the linker calls.
                 let model = link::link_stage_model(&model_hash, &merged);
@@ -1089,13 +1095,14 @@ pub fn compile_model_with_progress(
                     Path::new(&output_dir),
                     &model,
                     request.cluster_size,
+                    request.bdd_node_budget,
                     request.budget.as_ref(),
                     tracker.as_mut(),
                 ) {
                     Ok((ccm_dir, outcome)) => {
                         budget_report =
                             budget_report_from_outcome(request.budget.as_ref(), &outcome);
-                        // ADR-0044 D1 (configflux-pq2w.1): write the
+                        // ADR-0044 D1: write the
                         // deterministic, non-hashed provenance sidecars next
                         // to the two file-writing artifact sets — the CMP dir
                         // and its sibling CCM dir. Atomic temp+rename; no
@@ -1132,7 +1139,7 @@ pub fn compile_model_with_progress(
                     }
                 }
 
-                // configflux-9pjy.3: emit the terminal Serialize completion
+                // Emit the terminal Serialize completion
                 // (overall pct == 1.0) and capture the summary. `total_clauses`
                 // is unknown here (it lives in the emitter), but the emitter
                 // already reported the apply band; `finish` only needs it to
@@ -1227,7 +1234,7 @@ const DIAGNOSTIC_ECHO_LIMIT: usize = 128;
 
 /// One author-controlled identifier, made safe to put in a diagnostic message.
 ///
-/// configflux-7xsy security screen. Nothing on the JSON ingest path bounds the
+/// Found by a security screen. Nothing on the JSON ingest path bounds the
 /// length or the charset of a facet key or a declared value, so echoing one
 /// raw let a 200 KB key become a 600 KB message, and let a raw newline or the
 /// ESC that opens an ANSI sequence through to whatever renders the
@@ -1253,7 +1260,7 @@ pub(crate) fn echo_identifier(raw: &str) -> String {
 
 /// A `.ccm` emit failure as a diagnostic, classified by what actually failed.
 ///
-/// configflux-7xsy. The emitter parses the clauses this crate synthesizes for
+/// The emitter parses the clauses this crate synthesizes for
 /// the declared facets BEFORE it creates any directory, so a facet whose name
 /// or declared value cannot be written as a condition token fails here with
 /// nothing written and no filesystem involved. `E_COMPILE_EMIT_FAILED` sent
@@ -1326,7 +1333,7 @@ fn ccm_emit_report(
 }
 
 /// Build the [`BudgetReport`] from the emitter's [`EmitBudgetOutcome`]
-/// (configflux-9pjy.4 / ADR-0039 §5). Returns `None` — keeping the report
+/// (ADR-0039 §5). Returns `None` — keeping the report
 /// absent from the wire form — on the unbudgeted path (no budget, or a
 /// budget with no `max_rss_mb`), so the default compile is byte-identical
 /// to today. When the adaptive path ran, surfaces the live memo-cap shrink
@@ -1370,7 +1377,7 @@ fn budget_report_from_outcome(
     })
 }
 
-/// ADR-0044 D1 (`configflux-pq2w.1`): write the deterministic, non-hashed
+/// ADR-0044 D1: write the deterministic, non-hashed
 /// provenance sidecars for the two file-writing artifact sets emitted by a
 /// compile — the CMP directory (`<out>/provenance.json`) and its sibling CCM
 /// directory (`<out>/ccm/provenance.json`). Each sidecar records the tool
@@ -1401,7 +1408,7 @@ fn write_compile_provenance(cmp_dir: &Path, ccm_dir: &Path, stamp_time: bool) ->
         .write_to_dir(cmp_dir)?;
 
     // CCM sidecar: sibling of the top-level `ccm.manifest.json`. Record the
-    // three top-level files the multi-part emitter always writes.
+    // four top-level files the multi-part emitter always writes.
     let mut ccm_schema_versions = BTreeMap::new();
     ccm_schema_versions.insert(
         "ccm".to_string(),
@@ -1412,7 +1419,12 @@ fn write_compile_provenance(cmp_dir: &Path, ccm_dir: &Path, stamp_time: bool) ->
         crate::ccm_emitter::CCM_PARTITION_MANIFEST_SCHEMA_VERSION,
     );
     let mut ccm_artifacts = BTreeMap::new();
-    for name in ["ccm.manifest.json", "ccm.symbols.json", "partition-manifest.json"] {
+    for name in [
+        "ccm.cnf.bin",
+        "ccm.manifest.json",
+        "ccm.symbols.json",
+        "partition-manifest.json",
+    ] {
         let path = ccm_dir.join(name);
         if path.exists() {
             ccm_artifacts.insert(name.to_string(), hash_file(&path)?);
@@ -2034,7 +2046,7 @@ fn apply_definition_to_parameter(
 
     // The inspect-path twin of `link_verify::detect_definition_cycle`'s ceiling,
     // and it must stop at the same number — one ceiling per shape, or the two
-    // sides disagree about which models can be inspected (configflux-l4e7).
+    // sides disagree about which models can be inspected.
     //
     // `visiting` holds exactly the chain walked to get here (both callers start
     // it empty), so its length after the insert above IS the current depth — the
@@ -2042,11 +2054,11 @@ fn apply_definition_to_parameter(
     // alone does not bound anything: an ACYCLIC chain inserts a new id every hop
     // and recurses once per definition. No parser limit covers this shape either,
     // because a definition chain is a FLAT map of string pointers rather than
-    // nested structure (configflux-jz33), so without this the walk was bounded
+    // nested structure, so without this the walk was bounded
     // only by the stack — measured to abort at ~30_000 definitions.
     //
     // Codeless `bail!`, matching the twin: a refusal with no code of its own
-    // lands on the product mappers' generic bucket (configflux-py7w). The
+    // lands on the product mappers' generic bucket. The
     // inspect item builder wraps it into its own query diagnostic from there.
     if visiting.len() > crate::link_verify::MAX_CHAIN_DEPTH {
         bail!(
@@ -2274,7 +2286,7 @@ fn summary_for_diagnostic_code(code: &str) -> &'static str {
         E_LINK_LOCK_INVALID => "Lockfile could not be read as a lockfile",
         E_REQUIRES_INVALID => "Component requirement does not resolve",
         E_BINDING_NO_ACCEPTABLE_ENTRY => "No catalogue entry every requirement accepts",
-        // Covers both rules this code carries (configflux-6j91): a value outside
+        // Covers both rules this code carries: a value outside
         // a closed facet's declared domain, and a constraint naming a facet that
         // is not declared at all. The per-diagnostic message says which.
         E_FACET_VALUE_UNDECLARED => "Undeclared facet or facet value",
@@ -2297,7 +2309,7 @@ fn summary_for_diagnostic_code(code: &str) -> &'static str {
 /// already passed — but that alone does not make every later failure a write
 /// failure, because the `.ccm` emitter still parses the clauses this crate
 /// synthesizes from the declared facets, and a facet no condition token can
-/// name fails there with nothing written (configflux-7xsy).
+/// name fails there with nothing written.
 /// [`ccm_emit_diagnostic`] peels that case off first, so what reaches this hint
 /// really is about writing the output package, which is almost always a
 /// filesystem or permissions problem on the `--out` path (most commonly a
@@ -2339,7 +2351,7 @@ fn emit_failure_hint(err: &anyhow::Error) -> String {
 
 /// The diagnostic a link/verify refusal reaches the caller as.
 ///
-/// `pub(crate)` since configflux-p0jz.1: `object_compile` raises the same
+/// `pub(crate)` because `object_compile` raises the same
 /// link/verify failures over one unit, and a second mapper would let one refusal
 /// carry two codes depending on which entry point saw it.
 pub(crate) fn map_graph_error(err: &anyhow::Error) -> Diagnostic {
@@ -2360,7 +2372,7 @@ pub(crate) fn map_compile_input_error(
     diagnostic_for(err, source_id, Some(HINT_INGEST_GENERIC))
 }
 
-/// Read the diagnostic code off the refusal itself (configflux-py7w).
+/// Read the diagnostic code off the refusal itself.
 ///
 /// Both mappers used to recover the code by sniffing the message for one of nine
 /// substrings, while nearly every validator message interpolates an authored id
@@ -2399,8 +2411,8 @@ fn diagnostic_for(
 }
 
 /// The remedy for a rule that shares `E_FACET_VALUE_UNDECLARED` with the
-/// closed-domain rule: a constraint asserting over a facet nothing declares
-/// (configflux-6j91). Its message already carries the remedy verbatim, so the
+/// closed-domain rule: a constraint asserting over a facet nothing declares.
+/// Its message already carries the remedy verbatim, so the
 /// hint states the RULE instead of repeating it.
 pub(crate) const HINT_CONSTRAINT_FACET_UNDECLARED: &str =
     "A constraint asserts over a declared domain, never one inferred from conditions; declare \
@@ -2628,7 +2640,7 @@ mod tests {
 
     #[test]
     fn map_graph_error_prefers_the_rules_own_remedy_over_the_codes() {
-        // configflux-6j91 shares E_FACET_VALUE_UNDECLARED with the closed-domain
+        // The undeclared-facet rule shares E_FACET_VALUE_UNDECLARED with the closed-domain
         // rule above and carries its own remedy. The end-to-end guards are
         // //compiler:constraint_facet_diagnostic_test and
         // //compiler:diagnostic_code_routing_test, which drive the real compile
@@ -2651,7 +2663,7 @@ mod tests {
 
     #[test]
     fn neither_mapper_can_be_steered_by_message_text() {
-        // configflux-py7w: every phrase either mapper ever routed on, in ONE
+        // Every phrase either mapper ever routed on, in ONE
         // uncoded message. A surviving substring arm — in either mapper, for any
         // one of them — turns this red, which is the property the fix rests on:
         // an authored id lands inside a message, so a prose sniff anywhere is
@@ -3070,6 +3082,7 @@ mod tests {
             ],
             output_dir: Some(output_dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -3137,6 +3150,7 @@ mod tests {
             ],
             output_dir: Some(output_dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -3163,7 +3177,7 @@ mod tests {
         std::fs::remove_dir_all(&base).ok();
     }
 
-    // ---- configflux-7xsy: a facet the condition grammar cannot express ----
+    // ---- A facet the condition grammar cannot express ---------------------
 
     /// The shipped hero example with `00_definitions.json` rewritten by one
     /// `needle` -> `patch` substitution, compiled into a fresh temp directory.
@@ -3177,7 +3191,7 @@ mod tests {
             1,
             "needle {needle:?} must identify exactly one field to edit"
         );
-        let output_dir = unique_temp_path("configflux-7xsy", label);
+        let output_dir = unique_temp_path("configflux-compiler-facet-symbol", label);
         let result = compile_model(CompileModelRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
             source_manifest: vec![
@@ -3192,6 +3206,7 @@ mod tests {
             ],
             output_dir: Some(output_dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -3246,7 +3261,7 @@ mod tests {
     /// what the two cases assert — it names the owning facet and echoes the
     /// value, so the author can find the field they wrote.
     ///
-    /// The both-quote case is kept because it is configflux-mrm6 case 3: the
+    /// The both-quote case is kept because it is grammar-injection case 3: the
     /// exact class the emitter's old hint text told the author was refused,
     /// while the compiler accepted it and silently truncated the value. The
     /// control is a value the token rule keeps legal, which is what stops this
@@ -3293,7 +3308,7 @@ mod tests {
         }
     }
 
-    /// configflux-7xsy security screen. A facet key is author-controlled and
+    /// Found by a security screen. A facet key is author-controlled and
     /// unbounded — nothing on the JSON ingest path limits its length — so the
     /// echo must not grow with it. Ten kilobytes of key still has to produce a
     /// message an author can read, carrying enough of the key to recognise it
@@ -3364,7 +3379,7 @@ mod tests {
     fn compile_emit_failure_with_declared_facets_still_blames_the_filesystem() {
         use std::os::unix::fs::PermissionsExt;
 
-        let base = unique_temp_path("configflux-7xsy", "ro");
+        let base = unique_temp_path("configflux-compiler-facet-symbol", "ro");
         let ro_parent = base.join("ro");
         std::fs::create_dir_all(&ro_parent).expect("create ro parent");
         std::fs::set_permissions(&ro_parent, std::fs::Permissions::from_mode(0o555))
@@ -3394,6 +3409,7 @@ mod tests {
             ],
             output_dir: Some(ro_parent.join("cmp").to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -3414,12 +3430,12 @@ mod tests {
 
     #[test]
     fn budget_report_absent_for_unbudgeted_compile() {
-        // configflux-9pjy.4 / ADR-0039 §5: the default (unbudgeted) compile
+        // ADR-0039 §5: the default (unbudgeted) compile
         // must carry NO budget_report — the field is absent from the wire
         // form, keeping the default result byte-identical to today.
         let defs = include_str!("../scenarios/s1_water_pump/smoke/cue/00_definitions.json");
         let comps = include_str!("../scenarios/s1_water_pump/smoke/cue/10_components.json");
-        let output_dir = unique_temp_path("configflux-9pjy4", "unbudgeted");
+        let output_dir = unique_temp_path("configflux-compiler-budget-report", "unbudgeted");
         let result = compile_model(CompileModelRequest {
             schema_version: PRODUCT_SCHEMA_VERSION,
             source_manifest: vec![
@@ -3434,6 +3450,7 @@ mod tests {
             ],
             output_dir: Some(output_dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });
@@ -3453,7 +3470,7 @@ mod tests {
 
     #[test]
     fn budget_report_from_outcome_shapes_advisory_correctly() {
-        // configflux-9pjy.4 / ADR-0039 §5 (AC2): the report exists only for
+        // ADR-0039 §5 (AC2): the report exists only for
         // an RSS-bearing budget, and the cluster-size advisory appears ONLY
         // when the emitter flagged `cluster_size_too_large`.
         use crate::ccm_emitter::EmitBudgetOutcome;
@@ -3469,6 +3486,7 @@ mod tests {
             min_final_memo_cap: Some(8192),
             cluster_size_too_large: false,
             effective_cluster_size: Some(usize::MAX),
+            allocated_nodes: 0,
         };
         let report = budget_report_from_outcome(Some(&rss_budget), &calm)
             .expect("an RSS budget yields a report");
@@ -3485,6 +3503,7 @@ mod tests {
             min_final_memo_cap: Some(4096),
             cluster_size_too_large: true,
             effective_cluster_size: Some(2048),
+            allocated_nodes: 0,
         };
         let report = budget_report_from_outcome(Some(&rss_budget), &tight)
             .expect("an RSS budget yields a report");
@@ -3509,7 +3528,7 @@ mod tests {
 
     #[test]
     fn budget_derived_cluster_size_matches_explicit_cluster_size_bytes() {
-        // configflux-9pjy.4 / ADR-0039 §5/§8 (AC2): a budget that derives a
+        // ADR-0039 §5/§8 (AC2): a budget that derives a
         // cluster_size must produce the SAME partition-layout bytes as the
         // operator passing that effective cluster_size explicitly with no
         // budget. The budget additionally sets a byte-neutral memo cap, so
@@ -3528,7 +3547,7 @@ mod tests {
                 inline_content: comps.to_string(),
             },
         ];
-        let base = unique_temp_path("configflux-9pjy4", "clustermatch");
+        let base = unique_temp_path("configflux-compiler-budget-report", "clustermatch");
 
         // A tiny budget: below the 64 MiB overhead floor, so derive_knobs
         // partitions every nontrivial model (effective cluster_size = 1).
@@ -3538,6 +3557,7 @@ mod tests {
             source_manifest: manifest.clone(),
             output_dir: Some(budget_dir.to_string_lossy().into_owned()),
             cluster_size: None,
+            bdd_node_budget: None,
             budget: Some(ResourceBudget {
                 max_rss_mb: Some(1),
                 max_threads: None,
@@ -3562,6 +3582,7 @@ mod tests {
             source_manifest: manifest,
             output_dir: Some(explicit_dir.to_string_lossy().into_owned()),
             cluster_size: Some(effective.max(1) as usize),
+            bdd_node_budget: None,
             budget: None,
             stamp_time: false,
         });

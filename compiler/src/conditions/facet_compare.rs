@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Expansion of the facet-to-facet comparison form into the core grammar —
-//! configflux-secb.2, ADR-0057 §D5 (an amendment to ADR-0006's grammar).
+//! ADR-0057 §D5 (an amendment to ADR-0006's grammar).
 //!
 //! `a == b` says the two facets are bound to the same value. Its meaning is a
 //! pairwise equivalence over the union of the two DECLARED domains:
@@ -202,7 +202,7 @@ pub(crate) enum ConditionOperand<'a> {
 /// One walk rather than two, because callers that report the FIRST violation
 /// need the two node kinds interleaved in source order — with separate walks
 /// the reported violation would depend on which walk ran first rather than on
-/// what the author wrote (configflux-secb.2).
+/// what the author wrote.
 pub(crate) fn for_each_condition_operand<F: FnMut(ConditionOperand<'_>)>(
     expr: &ConditionExpr,
     mut sink: F,

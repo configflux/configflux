@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Unit tests for the rung-3 scope partitioner — configflux-0qo3.
+//! Unit tests for the rung-3 scope partitioner.
 //!
 //! Lives as a sibling of `partitioner.rs` so `partitioner.rs` itself
 //! stays under the 400-line lint budget (the same codebase convention
@@ -19,7 +19,7 @@ use super::ConditionExpr;
 use crate::conditions::parse_condition_expr;
 
 /// Parse a slice of clause strings using the same parser the full
-/// compiler path uses (configflux-lz70's `parse_condition_model`
+/// compiler path uses (`parse_condition_model`
 /// delegates here for each clause). Test-helper only.
 fn parse(clauses: &[&str]) -> Vec<ConditionExpr> {
     clauses
@@ -273,8 +273,8 @@ fn determinism_clause_order_does_change_plan_but_same_order_is_stable() {
 
 // ----------------------------------------------------------------------------
 // Acceptance bar 5 — CLI flag presence is pinned in `main.rs`'s test
-// module (configflux-0qo3 wiring is intentionally a no-op end-to-end
-// per ADR-0012 §2 — emission integration is configflux-vmlb's scope).
+// module (the partitioner wiring is intentionally a no-op end-to-end
+// per ADR-0012 §2 — emission integration is the multi-part emitter's scope).
 // ----------------------------------------------------------------------------
 
 // ----------------------------------------------------------------------------
@@ -355,8 +355,8 @@ fn bool_literal_clause_attaches_to_first_cluster() {
     // A `true`/`false` literal clause references no variables; it
     // must still appear in the plan (clause indices are not silently
     // dropped). Our convention attaches such clauses to cluster 0
-    // deterministically; the partition manifest emission in
-    // configflux-vmlb relies on every input clause being assigned.
+    // deterministically; the partition manifest emission
+    // relies on every input clause being assigned.
     let clauses = parse(&[
         "left_a == 'x' && left_b == 'y' && left_c == 'z'",
         "right_a == 'x' && right_b == 'y' && right_c == 'z'",

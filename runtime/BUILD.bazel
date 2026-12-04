@@ -14,7 +14,7 @@ filegroup(
 
 COMMON_DEPS = [
     "//compiler:compiler_lib",
-    # configflux-ykae: the ONE `solver::LabeledCore` -> `compiler::UnsatCore`
+    # The ONE `solver::LabeledCore` -> `compiler::UnsatCore`
     # conversion (ADR-0031 D3 + the ADR-0054 §5.4 constraint attribution) lives
     # in the shared composition seam, so the runtime `explain-rejection`
     # envelope carries the same core `cfx`/interpreter do. `session_compose`
@@ -31,12 +31,15 @@ RUNTIME_BINARY_SRCS = [
     "src/main.rs",
     "src/cli_adapter.rs",
     "src/explain_rejection.rs",
-    # configflux-9d28 (ADR-0031 D5): pure human-readable unsat-core renderer.
+    # ADR-0031 D5: pure human-readable unsat-core renderer.
     # CLI-only — deliberately absent from RUNTIME_C_ABI_STATIC_SRCS below.
     "src/explain_renderer.rs",
+    "src/request_diagnostic.rs",
     "src/runtime_c_abi.rs",
+    "src/runtime_c_abi/session_snapshot.rs",
+    "src/sat_engine_refusal.rs",
     "src/solver_validation.rs",
-    # configflux-jraj (ADR-0017 amendment): write-path constraint enforcement.
+    # ADR-0017 amendment: write-path constraint enforcement.
     # Shared with the staticlib below — the C ABI must enforce identically to the
     # CLI, and the wrappers cannot live in the clap-based `cli_adapter`.
     "src/write_enforcement.rs",
@@ -44,9 +47,11 @@ RUNTIME_BINARY_SRCS = [
 
 RUNTIME_TEST_SRCS = RUNTIME_BINARY_SRCS + [
     "src/tests.rs",
+    "src/tests/c_abi_snapshot_tests.rs",
+    "src/tests/pull_write_enforcement_tests.rs",
 ]
 
-# configflux-u32v: the runtime C ABI staticlib the C++/ROS2 SDKs link against.
+# The runtime C ABI staticlib the C++/ROS2 SDKs link against.
 # It moved here from the compiler crate (was //compiler:runtime_c_abi_static) so
 # the open entrypoint can enforce the ADR-0030 D2 `.ccm` solver-model
 # precondition, which needs `//solver:solver` — a dependency the compiler crate
@@ -55,9 +60,13 @@ RUNTIME_TEST_SRCS = RUNTIME_BINARY_SRCS + [
 # clap-based CLI shell (no clap dep here).
 RUNTIME_C_ABI_STATIC_SRCS = [
     "src/c_abi_lib.rs",
+    # ADR-0066 D4: the request-parse diagnostic the ABI shares with the CLI.
+    "src/request_diagnostic.rs",
     "src/runtime_c_abi.rs",
+    "src/runtime_c_abi/session_snapshot.rs",
+    "src/sat_engine_refusal.rs",
     "src/solver_validation.rs",
-    # configflux-jraj (ADR-0017 amendment D7): the ABI's three write arms now
+    # ADR-0017 amendment D7: the ABI's three write arms now
     # dispatch to the same wrappers the CLI uses instead of the raw
     # `compiler::runtime_api` functions, so an SDK write can no longer bypass the
     # constraint check. This is why the wrappers are their own module rather than
@@ -84,7 +93,7 @@ SCENARIO_COMPILE_DATA = [
     "//compiler:scenarios/s4_mobile_robot/smoke/cue/10_components.json",
     "//compiler:scenarios/s4_mobile_robot/medium/cue/00_definitions.json",
     "//compiler:scenarios/s4_mobile_robot/medium/cue/10_components.json",
-    # configflux-vwhj: committed synthetic THREE-facet cross-facet-`requires`
+    # Committed synthetic THREE-facet cross-facet-`requires`
     # fixture, include_str!'d by the labeled-MUS exit-criterion E2E test.
     "//compiler:scenarios/s_labeled_mus/00_definitions.json",
     "//compiler:scenarios/s_labeled_mus/10_components.json",
@@ -99,7 +108,7 @@ rust_binary(
     # src/cli_adapter.rs resolves `--version` to the workspace release
     # version. rules_rust defaults CARGO_PKG_VERSION to "0.0.0" when this
     # attr is absent, so it must mirror /VERSION (lint_repo.py enforces this).
-    version = "0.4.0",
+    version = "0.5.0-beta.1",
     deps = COMMON_DEPS,
 )
 
@@ -111,7 +120,7 @@ rust_static_library(
     edition = "2021",
     deps = [
         "//compiler:compiler_lib",
-        # configflux-jraj (ADR-0017 amendment D4/D7): the write wrappers the ABI
+        # ADR-0017 amendment D4/D7: the write wrappers the ABI
         # now dispatches to build their rejection envelope from the SHARED
         # `session_compose::labeled_core_to_unsat_core`, so the ABI and the CLI
         # name one constraint with one wording. `session_compose` depends only on
@@ -268,7 +277,7 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# Solver-backed option validation on set_parameter — configflux-g3f.3 /
+# Solver-backed option validation on set_parameter —
 # ADR-0017 (B.1). Compiles the product scenario, loads the real `.ccm`
 # sibling through `solver::Session::<CuddBackend>`, and proves that a
 # constraint-violating selection write is rejected with the `E_SELECTION_*`
@@ -297,7 +306,7 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# Solver-backed `explain-rejection` — configflux-3b5y / ADR-0031 D1–D4.
+# Solver-backed `explain-rejection` — ADR-0031 D1–D4.
 # Compiles the mutually-exclusive solver fixture, opens a runtime session,
 # and proves: (a) explaining a constraint-violating value returns a labeled
 # `unsat_core` with `{facet}.{option}` names at exit 0, naming the facet the
@@ -352,8 +361,8 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-vwhj — labeled-MUS exit-criterion E2E on the runtime
-# `explain-rejection` path (configflux-osp M4 hard exit criterion). Compiles
+# labeled-MUS exit-criterion E2E on the runtime
+# `explain-rejection` path (the M4 hard exit criterion). Compiles
 # the committed THREE-facet cross-facet-`requires` fixture, opens under the
 # prior `cpu=highperf` selection, and asserts the returned `unsat_core` carries
 # NO raw BDD variable index (a bare integer) in any facet/option position
@@ -384,7 +393,7 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-ykae — explain-surface parity. Drives the SAME conflict on the
+# Explain-surface parity. Drives the SAME conflict on the
 # committed labeled-MUS fixture through both surfaces — the runtime binary's
 # `explain-rejection` and `session_compose::explain` (what `cfx` and the
 # interpreter call) — and asserts the two carry one identical `unsat_core`: the
@@ -413,16 +422,17 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-jraj — write-path constraint enforcement over the session's total
+# Write-path constraint enforcement over the session's total
 # known assignment (ADR-0017 amendment 2026-08-03, with D2's facet<->parameter
 # bridge replaced by ADR-0064). One target for the whole group: every case
 # shares the `write_enforcement` name infix, so the substring filter selects
-# exactly these ten and nothing else. They cover the three write commands, both
-# transports (CLI and C ABI), D1's precondition ordering, D3's
-# partial-assignment semantics, ADR-0064 D5.1's declared binding (a same-named
-# unbound parameter is not enforced) and D5.2's fail-closed response to two
-# binders, all on the committed `s_labeled_mus` fixture already carried by
-# SCENARIO_COMPILE_DATA. E2E impact: regression.
+# exactly these twenty and nothing else. They cover the four write commands
+# (ADR-0074 added `pull_updates`), both transports (CLI and
+# C ABI), D1's precondition ordering, D3's partial-assignment semantics,
+# ADR-0064 D5.1's declared binding (a same-named unbound parameter is not
+# enforced) and D5.2's fail-closed response to two binders, all on the
+# committed `s_labeled_mus` fixture already carried by SCENARIO_COMPILE_DATA.
+# E2E impact: regression.
 rust_test(
     name = "runtime_write_constraint_enforcement_test",
     size = "small",
@@ -443,12 +453,12 @@ rust_test(
     deps = COMMON_DEPS,
 )
 
-# configflux-tkwt — closed-facet domain entailment on the RUNTIME explain and
+# Closed-facet domain entailment on the RUNTIME explain and
 # write surfaces (ADR-0060). One target for the whole group: every case shares
 # the `closed_facet_domain` name infix, so the substring filter selects exactly
 # these and nothing else. They drive an inline two-facet fixture through the
 # real runtime path (`runtime-open` -> `explain-rejection` / `set-parameter`)
-# for the pt6v regression pins (closed `[a9, x200]`, closed `[x200, a9]`, open
+# for the regression pins (closed `[a9, x200]`, closed `[x200, a9]`, open
 # both), the producer-reachability pin that builds the open payload from the
 # `ResolveResult` JSON alone, the absent-table degradation contract (D7), the
 # fail-closed symbol-table validation at both entrypoints (D6), and the
@@ -581,6 +591,33 @@ rust_test(
         "v2",
     ],
     deps = COMMON_DEPS,
+)
+
+# ADR-0067 D3: section 2 of docs/runtime-cli-contract.md is
+# the command index an integrator lands on, and it had drifted from the binary
+# in both directions. This runs the real `runtime --help` and holds the index to
+# it, exactly the listed subcommands less clap's `help`, and resolves every
+# row's link to the explicit heading anchor of that command's worked request and
+# response, in this document's section 10 or the v2 contract's section 6. A
+# subprocess rather than clap's command tree in process, because `--help` is
+# what an integrator compares against. E2E impact: none.
+rust_test(
+    name = "cli_contract_command_parity_test",
+    size = "small",
+    timeout = "short",
+    srcs = ["tests/cli_contract_command_parity_test.rs"],
+    compile_data = [
+        "//:docs/runtime-cli-contract.md",
+        "//:docs/runtime-v2-contract.md",
+    ],
+    data = [":runtime"],
+    edition = "2021",
+    env = {"RUNTIME_RLOCATION": "$(rootpath :runtime)"},
+    tags = [
+        "ci",
+        "owner:runtime",
+        "runtime",
+    ],
 )
 
 test_suite(

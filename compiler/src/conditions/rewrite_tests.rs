@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Unit tests for the condition identifier-rewrite and -enumeration entry
-//! points (configflux-p2sz.4 / ADR-0034 D3). These prove that the scrubber's
+//! points (ADR-0034 D3). These prove that the scrubber's
 //! mandated parse → substitute → re-serialize transform preserves the
 //! constraint structure exactly: every rewritten condition re-parses to an AST
 //! isomorphic to the substituted one, and the enumerator derives the complete
@@ -134,7 +134,7 @@ fn malformed_condition_surfaces_parse_error() {
         "unexpected error: {err}"
     );
     // `a == b` is no longer malformed — an unquoted right-hand side is a
-    // facet-to-facet comparison (configflux-secb.2 / ADR-0057 §D5). A
+    // facet-to-facet comparison (ADR-0057 §D5). A
     // right-hand side that is neither a literal nor an identifier still is.
     let err2 = rewrite_condition_identifiers("a == 3", &id_tag, &id_lit).unwrap_err();
     assert!(!format!("{err2}").is_empty());
@@ -145,7 +145,7 @@ fn facet_comparison_round_trips_with_an_unquoted_right_hand_side() {
     // The serializer must NOT quote the right-hand side: quoting it would turn
     // a comparison between two facets into a comparison against the literal
     // `b`, silently changing what the scrubbed model means
-    // (configflux-secb.2 / ADR-0057 §D5).
+    // (ADR-0057 §D5).
     for src in [
         "a == b",
         "a != b",

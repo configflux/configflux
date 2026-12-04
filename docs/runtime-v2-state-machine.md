@@ -2,14 +2,14 @@
 
 Status: frozen
 Date: 2026-02-14
-Depends on: `docs/runtime-v2-contract.md`, `docs/runtime-v2-hash-delta-protocol.md`
+Depends on: [`docs/runtime-v2-contract.md`](runtime-v2-contract.md), [`docs/runtime-v2-hash-delta-protocol.md`](runtime-v2-hash-delta-protocol.md)
 
 ## 1. State Model
 
 Runtime state is represented by:
 
 1. `baseline_snapshot` (immutable for session)
-2. `committed_overlay` (persisted local approved overrides)
+2. `committed_overlay` (committed local overrides, carried in `runtime_snapshot`)
 3. `dirty_overlay` (uncommitted writes with metadata)
 4. `sync_state` (`idle|checking|pulling|applying|error|offline`)
 5. `event_sequence` (monotonic global sequence)
@@ -34,16 +34,14 @@ Effective value:
 | `runtime_open` | Valid snapshot + hashes | Initialize overlays and metadata | `runtime_opened` |
 | `set_parameter` | Path exists, lifecycle mutable, value valid | Update `dirty_overlay[path]`, assign metadata and deadline | `parameter_changed`, `dirty_state_changed` |
 | `set_parameters_atomically` | All writes valid | Apply all dirty entries or none | `parameter_changed*`, `dirty_state_changed` |
-| `timer_expiry(path, gen)` | Path dirty and `gen == current_generation(path)` | Remove dirty entry for path | `auto_reset`, `dirty_state_changed` |
-| `rollback_dirty(all)` | Any dirty entries exist | Clear all dirty entries | `rollback_applied`, `dirty_state_changed` |
-| `rollback_dirty(subset)` | Paths subset valid | Clear selected dirty entries | `rollback_applied`, `dirty_state_changed` |
+| `timer_expiry(path, gen)` | Path dirty and `gen == current_generation(path)` | Remove dirty entry for path | `reset_applied` (cause `timeout`), `dirty_state_changed` |
+| `rollback_dirty(all)` | Any dirty entries exist | Clear all dirty entries | `reset_applied` (cause `rollback`) and `dirty_state_changed` per path, then `rollback_applied` |
+| `rollback_dirty(subset)` | Each path dirty, or reset by the call's reset pass | Clear selected dirty entries | `reset_applied` (cause `rollback`) and `dirty_state_changed` per path, then `rollback_applied` |
 | `commit_configuration` | Runtime not applying another commit/sync | Move effective changed values into committed overlay, clear covered dirty entries, update IDs | `commit_applied`, `dirty_state_changed` |
 | `check_for_updates` | Sync enabled | `sync_state = checking` | `sync_state_changed` |
 | `pull_updates` | Update metadata available | `sync_state = pulling` | `sync_state_changed` |
 | `apply_delta` | Base/hash preconditions pass | Apply changed keys, preserve unchanged keys, update commit IDs | `sync_apply_started`, `sync_apply_completed` |
 | `apply_delta_conflict` | Local dirty on changed key | Upstream value wins for changed key | `sync_conflict_resolved` |
-| `startup_recover` | Journal exists | Replay committed journal order, reconstruct timers and dirty metadata | `recovery_completed` |
-| `startup_recover_corrupt` | Corrupt journal segment detected | Fail closed for segment, keep last known-good prefix | `recovery_warning` |
 
 ## 4. Deterministic Ordering Rules
 
@@ -73,19 +71,12 @@ Rollback vs write race:
 
 ## 6. Crash Window Semantics
 
-Mutating operations follow write-ahead behavior:
-
-1. Append intent to journal.
-2. Fsync journal according to durability profile.
-3. Apply mutation in memory.
-4. Emit events and update metadata.
-5. Persist compacted overlay snapshot asynchronously or on configured threshold.
-
-Crash behavior:
-
-1. Crash before step 2: mutation absent after recovery.
-2. Crash after step 2 and before step 3: recovery replays intent.
-3. Crash after step 3 and before overlay compaction: recovery replays idempotently.
+The runtime keeps no journal and writes no state. A mutation is applied in
+memory and returned in the response's `runtime_snapshot`. A crash before the
+caller durably stores that snapshot loses the mutation, and the caller
+continues from its previous stored snapshot. The
+[snapshot durability guide](runtime-v2-persistence.md) describes how to store
+it.
 
 ## 7. Event Invariants
 

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Compile-time progress signal — configflux-9pjy.3, per ADR-0039 §7 and
+//! Compile-time progress signal, per ADR-0039 §7 and
 //! ADR-0005 Amendment 2.
 //!
 //! A **weighted phase model** for a product compile: each phase carries a

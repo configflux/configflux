@@ -1,7 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! Requirement delivery in the resolved snapshot (ADR-0057 §D7,
-//! configflux-secb.6).
+//! Requirement delivery in the resolved snapshot (ADR-0057 §D7).
 //!
 //! The claim under test is the one the whole feature exists for: a service
 //! reads its OWN configuration. Before this, a component that needed a shared

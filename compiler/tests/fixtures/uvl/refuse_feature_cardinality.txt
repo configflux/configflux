@@ -1,0 +1,1 @@
+refuse_feature_cardinality.uvl:4: unsupported UVL construct 'feature cardinality'

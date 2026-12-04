@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 use super::*;
-// configflux-y2ai: the resolve-hash pre-image moved to the leaf
+// The resolve-hash pre-image moved to the leaf
 // `crate::resolve_hash` module so the loader and the runtime share one copy.
 // `resolve_hash_selection_fields_const_matches_preimage` below still asserts
 // the const against the struct itself, now at its new home.
@@ -263,7 +263,7 @@ fn initialize_selection_state_rejects_invalid_model_handle_artifacts() {
     std::fs::remove_dir_all(&temp_dir).ok();
 }
 
-// --- configflux-47ni: UnsatCore type + unsat_core field on RejectionReason ---
+// --- UnsatCore type + unsat_core field on RejectionReason --------------------
 // These are pure serde/contract tests for the ADR-0031 D3 unsat-core schema.
 // They exercise the additive `RejectionReason.unsat_core` field shape only; the
 // solver-decided content (the labeled MUS) is produced under separate issues.
@@ -435,7 +435,7 @@ fn rejection_reason_unchanged_fields_survive_the_additive_field() {
 
 #[test]
 fn unsupported_schema_version_hint_names_the_required_version() {
-    // configflux-8u92: the rejection hint must name the version the binary
+    // The rejection hint must name the version the binary
     // requires (PRODUCT_SCHEMA_VERSION), never a stale literal echoing the
     // value just rejected. The schema gate fires before any manifest I/O, so
     // the request ref is never read.
@@ -625,9 +625,9 @@ fn a_constraint_does_not_widen_a_facet_domain() {
 fn the_resolve_model_carries_constraints_verbatim() {
     // ADR-0054 §1: constraints pass through the resolve layer verbatim, like
     // facets. Nothing in THIS task reads them from the resolve-time `Config` —
-    // enforcement is ADR-0054 §6 (configflux-4sjk) — so without this test the
+    // enforcement is ADR-0054 §6 — so without this test the
     // carry is unpinned plumbing that a later refactor could quietly drop,
-    // leaving 4sjk to discover the policy was never there.
+    // leaving the §6 enforcement work to discover the policy was never there.
     let (temp_dir, handle) = constraint_model_handle();
     let config = load_resolve_model(&handle).expect("load resolve model").config;
 
@@ -664,7 +664,7 @@ fn a_model_without_constraints_carries_an_empty_constraint_list() {
 
 #[test]
 fn the_resolve_model_records_which_chunk_declared_each_constraint() {
-    // ADR-0054 §6 / configflux-emmg: the rejection diagnostic's `source_id` is
+    // ADR-0054 §6: the rejection diagnostic's `source_id` is
     // "the chunk that declared the constraint". The two constraints in this
     // fixture are authored in DIFFERENT chunks, so a walk that merged them
     // without provenance — or one that stamped every constraint with the last
@@ -685,8 +685,8 @@ fn the_resolve_model_records_which_chunk_declared_each_constraint() {
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0054 §2/§6 — resolve FAILS CLOSED on a constraint-violating selection
-// (configflux-4sjk). The contract: exit-class `E_SELECTION_CONFLICT`, one
+// ADR-0054 §2/§6 — resolve FAILS CLOSED on a constraint-violating selection.
+// The contract: exit-class `E_SELECTION_CONFLICT`, one
 // diagnostic per violated constraint in id-ascending order, no `resolve_hash`
 // and no `resolved_output` (so there is nothing for a caller to export).
 // ---------------------------------------------------------------------------
@@ -760,7 +760,7 @@ fn resolve_rejects_a_selection_that_violates_a_constraint() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-secb.2 / ADR-0057 §D5 — resolve-side evaluation of a
+// ADR-0057 §D5 — resolve-side evaluation of a
 // facet-to-facet equality constraint.
 //
 // Two facets stay independently bindable; one constraint ties them together
@@ -1032,8 +1032,8 @@ fn a_model_that_declares_no_constraint_resolves_unaffected() {
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0054 §2 on the SELECTION surfaces — options and apply (configflux-p571.9,
-// configflux-narb). The same one rule resolve enforces, asked one choice at a
+// ADR-0054 §2 on the SELECTION surfaces — options and apply.
+// The same one rule resolve enforces, asked one choice at a
 // time: an option no constraint-satisfying assignment contains is not offered,
 // and applying it is rejected with the SAME `E_SELECTION_CONFLICT` diagnostic
 // resolve raises. That agreement is what stops `session_compose` from having to
@@ -1102,7 +1102,7 @@ fn options_for(
 
 #[test]
 fn apply_rejects_a_choice_that_violates_a_constraint() {
-    // configflux-narb, the whole point: this apply used to SUCCEED. The solver
+    // The whole point: this apply used to SUCCEED. The solver
     // rejected the same choice (the policy is a `.ccm` root conjunct), so
     // `session_compose` saw solver-REJECT vs loader-ACCEPT and reported the
     // model's own flagship policy as `E_SELECTION_ENGINE_DIVERGENCE` — an
@@ -1322,7 +1322,7 @@ fn a_positive_equality_constraint_prunes_the_sibling_option() {
 
 #[test]
 fn declaring_the_facet_is_what_makes_the_three_surfaces_agree() {
-    // configflux-6j91, the paired half of the compiler-side rejection. This is
+    // The paired half of the compiler-side rejection. This is
     // the SAME model the compiler now refuses — a component condition on `arch`
     // and a constraint pinning `arch` — with the one difference that makes it
     // legal: `arch` is declared. Declaration is what earns the ADR-0054 §5.2
@@ -1466,7 +1466,7 @@ fn collect_string_map_fields(value: &JsonValue, out: &mut BTreeSet<String>) {
 /// The const is the SINGLE source of the `E_RUNTIME_HASH_MISMATCH` remediation
 /// hint, so a field added to `ResolveHashCanonical` (or to the nested
 /// `SelectionStateCanonical`) and not added here would put the hint back exactly
-/// where configflux-j2jj found it: naming a narrower set than the hash covers,
+/// where it was once found: naming a narrower set than the hash covers,
 /// pointing users away from the one field they actually dropped. That is the
 /// drift this test exists to fail on.
 ///
@@ -1534,7 +1534,7 @@ fn resolve_hash_selection_fields_const_matches_preimage() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-eclx (security screen): the Rule 1 screen on the resolve path must
+// Security screen: the Rule 1 screen on the resolve path must
 // not fail OPEN when the model it reads will not load.
 // ---------------------------------------------------------------------------
 
@@ -1727,7 +1727,7 @@ fn the_state_screen_leaves_a_package_its_caller_also_rejects_to_the_caller() {
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0063 Amendment 1 / configflux-h3rm: the authored-symbol rule on the
+// ADR-0063 Amendment 1: the authored-symbol rule on the
 // CONSUMPTION path.
 //
 // Every package below is written by the crate's own writers over a `Config`
@@ -1738,7 +1738,7 @@ fn the_state_screen_leaves_a_package_its_caller_also_rejects_to_the_caller() {
 // every integrity check `open_model` makes. What the crafted symbols reach if
 // nothing re-checks them is `lowering::lowered_root_conjuncts`, whose text
 // `facet_eq_predicate` interpolates BARE and this loader re-parses as a root
-// conjunct — the configflux-mrm6 class, on the consumption side.
+// conjunct — the grammar-injection class, on the consumption side.
 // ---------------------------------------------------------------------------
 
 /// The clean model every crafted fixture below is one edited field away from.
@@ -1747,8 +1747,8 @@ fn the_state_screen_leaves_a_package_its_caller_also_rejects_to_the_caller() {
 /// values, a catalogue with entry ids, and a binding whose `derive` table is
 /// what the lowering turns into root conjuncts — so each case can edit exactly
 /// one and leave the rest a working control.
-const H3RM_CLEAN_SOURCE: &str = r#"{
-    "package": "h3rm_loader_symbols",
+const LOADER_SYMBOL_CLEAN_SOURCE: &str = r#"{
+    "package": "loader_symbols",
     "version": "1.0.0",
     "facets": {
         "environment": { "values": ["dev", "prod"], "default": "dev" },
@@ -1781,7 +1781,7 @@ const H3RM_CLEAN_SOURCE: &str = r#"{
 /// `link_emit::link_chunks_of` builds, `link_emit::build_package_index` and
 /// `link_emit::write_package` — produces a package whose every hash is correct
 /// by construction, which is precisely the package this rule exists to refuse.
-fn h3rm_package(label: &str, config: &crate::schema::Config) -> (PathBuf, ModelHandle) {
+fn loader_symbol_package(label: &str, config: &crate::schema::Config) -> (PathBuf, ModelHandle) {
     let temp_dir = unique_temp_path("cfx-loader-symbol", label);
     std::fs::create_dir_all(&temp_dir).expect("create temp dir");
 
@@ -1803,11 +1803,11 @@ fn h3rm_package(label: &str, config: &crate::schema::Config) -> (PathBuf, ModelH
     (temp_dir, handle)
 }
 
-fn h3rm_clean_config() -> crate::schema::Config {
-    serde_json::from_str(H3RM_CLEAN_SOURCE).expect("parse the clean source")
+fn loader_symbol_clean_config() -> crate::schema::Config {
+    serde_json::from_str(LOADER_SYMBOL_CLEAN_SOURCE).expect("parse the clean source")
 }
 
-fn h3rm_empty_state(handle: &ModelHandle) -> SelectionState {
+fn loader_symbol_empty_state(handle: &ModelHandle) -> SelectionState {
     canonical_selection_state(
         handle.model_hash.clone(),
         "all".to_string(),
@@ -1823,7 +1823,7 @@ fn h3rm_empty_state(handle: &ModelHandle) -> SelectionState {
 /// One helper rather than three tests because the claim is that all three AGREE
 /// — a per-operation assertion can pass while the other two answer from a model
 /// the loader should never have built.
-fn h3rm_assert_every_operation_refuses(handle: &ModelHandle, symbol: &str) {
+fn loader_symbol_assert_every_operation_refuses(handle: &ModelHandle, symbol: &str) {
     // `open_model` is integrity-only and MUST still accept: the fixture's whole
     // point is that nothing about its bytes is wrong.
     let opened = open_model(OpenModelRequest {
@@ -1852,7 +1852,7 @@ fn h3rm_assert_every_operation_refuses(handle: &ModelHandle, symbol: &str) {
         model_handle: handle.clone(),
         scope: "all".to_string(),
         facet: "environment".to_string(),
-        selection_state: h3rm_empty_state(handle),
+        selection_state: loader_symbol_empty_state(handle),
         include_pruned_reasons: false,
     });
     assert_eq!(options.status, OperationStatus::Error);
@@ -1868,7 +1868,7 @@ fn h3rm_assert_every_operation_refuses(handle: &ModelHandle, symbol: &str) {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_handle: handle.clone(),
         scope: "all".to_string(),
-        selection_state: h3rm_empty_state(handle),
+        selection_state: loader_symbol_empty_state(handle),
         implied_choices: Default::default(),
     });
     assert_eq!(resolved.status, OperationStatus::Error);
@@ -1895,15 +1895,15 @@ fn h3rm_assert_every_operation_refuses(handle: &ModelHandle, symbol: &str) {
 /// The control the cases below are read against: the same shape with every
 /// symbol legal loads and answers exactly as it does today.
 #[test]
-fn h3rm_the_clean_package_still_loads_and_offers_its_options() {
-    let (temp_dir, handle) = h3rm_package("clean", &h3rm_clean_config());
+fn loader_symbol_the_clean_package_still_loads_and_offers_its_options() {
+    let (temp_dir, handle) = loader_symbol_package("clean", &loader_symbol_clean_config());
 
     let options = get_selection_options(GetSelectionOptionsRequest {
         schema_version: PRODUCT_SCHEMA_VERSION,
         model_handle: handle.clone(),
         scope: "all".to_string(),
         facet: "environment".to_string(),
-        selection_state: h3rm_empty_state(&handle),
+        selection_state: loader_symbol_empty_state(&handle),
         include_pruned_reasons: false,
     });
     assert_eq!(
@@ -1924,7 +1924,7 @@ fn h3rm_the_clean_package_still_loads_and_offers_its_options() {
         model_handle: handle.clone(),
         scope: "all".to_string(),
         facet: "line_container".to_string(),
-        selection_state: h3rm_empty_state(&handle),
+        selection_state: loader_symbol_empty_state(&handle),
         include_pruned_reasons: false,
     });
     assert_eq!(bound.status, OperationStatus::Ok);
@@ -1940,8 +1940,8 @@ fn h3rm_the_clean_package_still_loads_and_offers_its_options() {
 /// valid grammar — the symbol both `accepts_disjunction` and the `derive`
 /// lowering hand to `facet_eq_predicate`.
 #[test]
-fn h3rm_a_package_declaring_an_injected_catalogue_entry_id_is_refused_at_load() {
-    let mut config = h3rm_clean_config();
+fn loader_symbol_a_package_declaring_an_injected_catalogue_entry_id_is_refused_at_load() {
+    let mut config = loader_symbol_clean_config();
     let injected = "c1' || site == 'x";
     let catalogue = config
         .catalogues
@@ -1961,17 +1961,17 @@ fn h3rm_a_package_declaring_an_injected_catalogue_entry_id_is_refused_at_load() 
         .expect("the derive source")
         .insert("dev".to_string(), injected.to_string());
 
-    let (temp_dir, handle) = h3rm_package("entry-id", &config);
-    h3rm_assert_every_operation_refuses(&handle, injected);
+    let (temp_dir, handle) = loader_symbol_package("entry-id", &config);
+    loader_symbol_assert_every_operation_refuses(&handle, injected);
     std::fs::remove_dir_all(&temp_dir).ok();
 }
 
-/// T2a. configflux-mrm6 case 3 on the consumption path: a declared facet value
+/// T2a. Grammar-injection case 3 on the consumption path: a declared facet value
 /// holding BOTH quote characters, which no quote choice in
 /// `facet_eq_predicate` can contain.
 #[test]
-fn h3rm_a_package_declaring_an_injected_facet_value_is_refused_at_load() {
-    let mut config = h3rm_clean_config();
+fn loader_symbol_a_package_declaring_an_injected_facet_value_is_refused_at_load() {
+    let mut config = loader_symbol_clean_config();
     let injected = "a'b\" || environment == \"zz";
     config
         .facets
@@ -1980,16 +1980,16 @@ fn h3rm_a_package_declaring_an_injected_facet_value_is_refused_at_load() {
         .values
         .push(injected.to_string());
 
-    let (temp_dir, handle) = h3rm_package("facet-value", &config);
-    h3rm_assert_every_operation_refuses(&handle, injected);
+    let (temp_dir, handle) = loader_symbol_package("facet-value", &config);
+    loader_symbol_assert_every_operation_refuses(&handle, injected);
     std::fs::remove_dir_all(&temp_dir).ok();
 }
 
-/// T2b. configflux-mrm6 case 2 on the consumption path: a facet KEY that
+/// T2b. Grammar-injection case 2 on the consumption path: a facet KEY that
 /// injects a phantom value into the closed `environment` domain.
 #[test]
-fn h3rm_a_package_declaring_an_injected_facet_key_is_refused_at_load() {
-    let mut config = h3rm_clean_config();
+fn loader_symbol_a_package_declaring_an_injected_facet_key_is_refused_at_load() {
+    let mut config = loader_symbol_clean_config();
     let injected = "environment != 'zz' || replica_class";
     let facet = config
         .facets
@@ -1999,8 +1999,8 @@ fn h3rm_a_package_declaring_an_injected_facet_key_is_refused_at_load() {
     // The binding's derive table names `environment`, not `replica_class`, so
     // nothing else in the model moves with the rename.
 
-    let (temp_dir, handle) = h3rm_package("facet-key", &config);
-    h3rm_assert_every_operation_refuses(&handle, injected);
+    let (temp_dir, handle) = loader_symbol_package("facet-key", &config);
+    loader_symbol_assert_every_operation_refuses(&handle, injected);
     std::fs::remove_dir_all(&temp_dir).ok();
 }
 
@@ -2010,8 +2010,8 @@ fn h3rm_a_package_declaring_an_injected_facet_key_is_refused_at_load() {
 /// makes of it. The class order inside `validate_symbol_charset` is the whole
 /// content of this case — nothing else can distinguish it.
 #[test]
-fn h3rm_each_refused_symbol_is_named_under_its_narrowest_class() {
-    let mut config = h3rm_clean_config();
+fn loader_symbol_each_refused_symbol_is_named_under_its_narrowest_class() {
+    let mut config = loader_symbol_clean_config();
     let injected_binding = "line_container' || environment == 'zz";
     let binding = config
         .bindings
@@ -2021,7 +2021,7 @@ fn h3rm_each_refused_symbol_is_named_under_its_narrowest_class() {
         .bindings
         .insert(injected_binding.to_string(), binding);
 
-    let (temp_dir, handle) = h3rm_package("binding-id", &config);
+    let (temp_dir, handle) = loader_symbol_package("binding-id", &config);
     let refusal = load_selection_constraint_model(&handle)
         .expect_err("a binding id violating the rule must be refused")
         .to_string();
@@ -2031,7 +2031,7 @@ fn h3rm_each_refused_symbol_is_named_under_its_narrowest_class() {
     );
     std::fs::remove_dir_all(&temp_dir).ok();
 
-    let mut config = h3rm_clean_config();
+    let mut config = loader_symbol_clean_config();
     let injected_entry = "c1' || site == 'x";
     let catalogue = config
         .catalogues
@@ -2040,7 +2040,7 @@ fn h3rm_each_refused_symbol_is_named_under_its_narrowest_class() {
     let entry = catalogue.entries.remove("c1").expect("the clean entry");
     catalogue.entries.insert(injected_entry.to_string(), entry);
 
-    let (temp_dir, handle) = h3rm_package("entry-id-class", &config);
+    let (temp_dir, handle) = loader_symbol_package("entry-id-class", &config);
     let refusal = load_resolve_model(&handle)
         .expect_err("an entry id violating the rule must be refused")
         .to_string();
@@ -2052,7 +2052,7 @@ fn h3rm_each_refused_symbol_is_named_under_its_narrowest_class() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-8nhr — how many times one operation reads its package.
+// How many times one operation reads its package.
 //
 // `resolve_from_selection` builds three models out of one package: the
 // admissibility screen's `SelectionConstraintModel`, the `ResolveModel`, and
@@ -2246,7 +2246,7 @@ fn the_one_open_per_chunk_pin_holds_on_a_four_chunk_package() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-8nhr — error parity across the shared read.
+// Error parity across the shared read.
 //
 // Sharing one read between the funnels can only be invisible if each funnel
 // still refuses in its own words. The three cases below pin the whole message a

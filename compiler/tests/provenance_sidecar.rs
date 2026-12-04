@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-pq2w.1 / ADR-0044 D1 (amended): the product compile path must
+//! ADR-0044 D1 (amended): the product compile path must
 //! emit a deterministic, NON-hashed `provenance.json` sidecar next to each of
 //! the two file-writing artifact sets — the CMP directory
 //! (`<out>/provenance.json`) and its sibling CCM directory
@@ -44,6 +44,7 @@ fn compile_into(dir: &Path, stamp_time: bool) -> compiler::product_api::CompileR
         ],
         output_dir: Some(dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time,
     });
@@ -163,7 +164,7 @@ fn stamp_time_adds_only_stamped_at_and_leaves_artifacts_unchanged() {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

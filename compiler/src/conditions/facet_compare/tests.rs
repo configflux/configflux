@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Unit tests for the facet-to-facet comparison expansion
-//! (configflux-secb.2 / ADR-0057 §D5).
+//! (ADR-0057 §D5).
 //!
 //! Every expectation is written as a CONDITION STRING and parsed, so the test
 //! states the expansion in the grammar an author would read rather than in

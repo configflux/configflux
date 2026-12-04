@@ -26,7 +26,7 @@ fn header_for(json: &str) -> ObjectHeader {
 }
 
 /// A fixture lockfile on disk, at a path no other test in this process holds
-/// (`unique_temp_path` is the configflux-rvpb atomic-sequence primitive).
+/// (`unique_temp_path` is the atomic-sequence primitive).
 fn write_temp(label: &str, contents: &str) -> String {
     let path = crate::scenario_test_support::unique_temp_path("cfx-lock", label);
     std::fs::write(&path, contents).expect("write fixture lock");

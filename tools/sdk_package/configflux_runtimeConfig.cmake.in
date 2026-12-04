@@ -1,0 +1,34 @@
+# SPDX-License-Identifier: BUSL-1.1
+#
+# CMake package config for the ConfigFlux runtime C ABI, rendered by
+# tools/stage_sdk_prefix.sh for release @CONFIGFLUX_RUNTIME_RELEASE@. Everything is located
+# relative to this file, so the unpacked SDK can live anywhere:
+#
+#   find_package(configflux_runtime CONFIG REQUIRED)
+#   target_link_libraries(your_program PRIVATE configflux::runtime_c_abi)
+
+include(CMakeFindDependencyMacro)
+find_dependency(Threads)
+
+get_filename_component(_configflux_runtime_prefix "${CMAKE_CURRENT_LIST_DIR}/../../.." ABSOLUTE)
+
+# The CMake version is the numeric core; the release is the full string, which
+# tells a beta (X.Y.Z-beta.N) from its final. A consumer that must build
+# against one release compares CONFIGFLUX_RUNTIME_RELEASE, not the version.
+set(configflux_runtime_VERSION "@CONFIGFLUX_RUNTIME_VERSION@")
+set(CONFIGFLUX_RUNTIME_RELEASE "@CONFIGFLUX_RUNTIME_RELEASE@")
+set(configflux_runtime_ABI_VERSION "@CONFIGFLUX_RUNTIME_ABI_VERSION@")
+set(configflux_runtime_PROTOCOL_SCHEMA_VERSION "@CONFIGFLUX_RUNTIME_PROTOCOL_SCHEMA_VERSION@")
+
+if(NOT TARGET configflux::runtime_c_abi)
+  add_library(configflux::runtime_c_abi STATIC IMPORTED)
+  # The link libraries are the system libraries rustc reported for this archive
+  # (share/configflux_runtime/native-static-libs), so linking the target is the
+  # whole link line.
+  set_target_properties(configflux::runtime_c_abi PROPERTIES
+    IMPORTED_LOCATION "${_configflux_runtime_prefix}/lib/libconfigflux_runtime_c_abi.a"
+    INTERFACE_INCLUDE_DIRECTORIES "${_configflux_runtime_prefix}/include"
+    INTERFACE_LINK_LIBRARIES "@CONFIGFLUX_RUNTIME_NATIVE_STATIC_LIBS@;Threads::Threads")
+endif()
+
+unset(_configflux_runtime_prefix)

@@ -22,13 +22,13 @@ filegroup(
 # It still depends on the cudd-free default `compiler` library
 # (`//compiler:compiler_lib`, ADR-0036 amendment 1) for the loader-only ops
 # (open/init/apply/list-facets) that carry no solver decision. `resolve` LEFT
-# that list in configflux-secb.3: it now routes through `//session_compose` in
+# that list: it now routes through `//session_compose` in
 # both `cfx resolve` and `cfx explain`, because solver-inferred binding lives
 # behind that seam (ADR-0057 §D6).
 CFX_DEPS = [
     "//session_compose",
     "//compiler:compiler_lib",
-    # configflux-2awb.3 / CFX-2 (ADR-0042 §2): the shared unsat-core text
+    # CFX-2 (ADR-0042 §2): the shared unsat-core text
     # renderer, extracted from the interpreter into `//interpreter:explain_renderer`
     # so `cfx explain` and the interpreter render one wording, never a fork.
     "//interpreter:explain_renderer",
@@ -39,7 +39,7 @@ CFX_DEPS = [
 
 CFX_SRCS = [
     "src/main.rs",
-    # configflux-dkmm.5 (ADR-0059 D4/M6): the `cfx diff` verb, its cell
+    # ADR-0059 D4/M6: the `cfx diff` verb, its cell
     # comparison, and the DiffReport/CellDiff/Change envelope. The envelope
     # types live in `cfx` and not in the compiler crate because a manifest is a
     # user-side deployment container and a diff is a comparison of two runs —
@@ -52,20 +52,20 @@ CFX_SRCS = [
     # already at its lint cap.
     "src/diff_tests.rs",
     "src/explain.rs",
-    # configflux-c16x: the bounded, file-type-checked read both
+    # The bounded, file-type-checked read both
     # operator-supplied input files go through (--selection-file, --manifest).
     "src/input_file.rs",
-    # configflux-dkmm.4 (ADR-0059 D1/M5/M6): the environment-manifest parser
+    # ADR-0059 D1/M5/M6: the environment-manifest parser
     # and the shared `resolve_cells()` cell enumerator. A NEW module rather
     # than more of pipeline.rs/render.rs because both are already grandfathered
-    # above the 400-line cap, and because `cfx diff` (configflux-dkmm.5) imports
+    # above the 400-line cap, and because `cfx diff` imports
     # this enumerator unchanged — one enumerator is what keeps a diff from ever
     # visiting a cell set the matrix did not write.
     "src/manifest.rs",
     "src/options.rs",
     "src/pipeline.rs",
     "src/render.rs",
-    # configflux-secb.1 (ADR-0057 §D8): the two outside-facing selection inputs
+    # ADR-0057 §D8: the two outside-facing selection inputs
     # — the `--select` flags and the `--selection-file` document — and the one
     # rule they share: binding a facet twice AT ONE LEVEL is a usage error,
     # while a flag overriding the file stays an override. A new module because
@@ -91,13 +91,13 @@ rust_binary(
     # ADR-0002 §5: feeds CARGO_PKG_VERSION so `#[command(version)]` resolves
     # `--version` to the workspace release version. Mirror /VERSION
     # (lint_repo.py enforces this).
-    version = "0.4.0",
+    version = "0.5.0-beta.1",
     deps = CFX_DEPS,
 )
 
 # Scenario chunks the unit tests `include_str!` and compile in-process (via
 # `compiler::product_api::compile_model`) to build a REAL model fixture for the
-# `--out` snapshot-file tests (configflux-dkmm.1). Same pattern as
+# `--out` snapshot-file tests. Same pattern as
 # `runtime/BUILD.bazel`'s SCENARIO_COMPILE_DATA: they are compile-time inputs to
 # the test crate, not runfiles.
 CFX_TEST_COMPILE_DATA = [
@@ -105,7 +105,7 @@ CFX_TEST_COMPILE_DATA = [
     "//compiler:scenarios/s1_water_pump/smoke/cue/10_components.json",
     "//examples:00-service-multi-env/00_definitions.json",
     "//examples:00-service-multi-env/10_components.json",
-    # configflux-dkmm.4: example 05's model plus the two COMMITTED environment
+    # Example 05's model plus the two COMMITTED environment
     # manifests the `--manifest` tests drive. The tests read the shipped
     # manifests rather than inventing fixtures, so the frozen schema (ADR-0059
     # D1) is asserted against what the repository actually ships — an invented
@@ -114,11 +114,11 @@ CFX_TEST_COMPILE_DATA = [
     "//examples:05-compose-fleet/00_definitions.json",
     "//examples:05-compose-fleet/10_components.json",
     "//examples:05-compose-fleet/environments.json",
-    # configflux-dkmm.5: example 06's four repository chunks plus its manifest.
+    # Example 06's four repository chunks plus its manifest.
     # The `cfx diff` polyrepo tests drive the SHIPPED example rather than an
     # invented fixture, so "an edit in one repository reaches only the services
     # whose scope contains it" is asserted against the model the docs teach.
-    # That coupling runs both ways (configflux-secb.7): this list must carry
+    # That coupling runs both ways: this list must carry
     # every unit the manifest's choices reach into, not only the ones the
     # assertions name — environments.json binds `sorter_lanes`, so the sorter
     # chunk is load-bearing here even though no assertion mentions it.
@@ -169,7 +169,7 @@ sh_test(
         "//compiler:scenarios/s1_water_pump/smoke/cue/10_components.json",
         "//compiler:scenarios/s5_building_hvac/smoke/cue/00_definitions.json",
         "//compiler:scenarios/s5_building_hvac/smoke/cue/10_components.json",
-        # configflux-secb.6 (ADR-0057 D7): the third differential cell. The two
+        # ADR-0057 D7: the third differential cell. The two
         # packs above declare no requirement, so on their own they would prove
         # cfx and the interpreter agree about a payload that never carries a
         # `requires` block.
@@ -197,7 +197,7 @@ sh_test(
     ],
 )
 
-# `cfx options` validation (configflux-2awb.4 / CFX-3, ADR-0042 §3 + plan §4):
+# `cfx options` validation (CFX-3, ADR-0042 §3 + plan §4):
 # for S1 with an empty selection AND after one --select, every per-facet JSON
 # result is byte-identical to the interpreter `options` envelope path (which
 # cross-checks via the solver, ADR-0030); plus committed text goldens and
@@ -233,7 +233,7 @@ sh_test(
     ],
 )
 
-# `cfx resolve` / `cfx explain` satisfiability-agreement (configflux-sc69):
+# `cfx resolve` / `cfx explain` satisfiability-agreement:
 # for the S1 scope=all resolve-context repro (cooling_brand+cooling_model+
 # pump_type selected, `region` omitted so the `eu_label` `region == 'eu'`
 # condition is unevaluable), the two verbs must never contradict each other —
@@ -243,14 +243,14 @@ sh_test(
 # `--format json` resolve-context envelope (existing ResolveResult schema) and
 # double-run determinism.
 #
-# Same agreement on the REMEDIATION PATH (configflux-0qk2): the "run: cfx explain
+# Same agreement on the REMEDIATION PATH: the "run: cfx explain
 # ..." command resolve prints on a rejection must reproduce the selection it just
 # refused. Uses the hero example, whose `prod_forbids_debug` constraint can be
 # split across the two input channels (log_level=debug via --selection-file,
 # environment=prod via --select) — the case where a hint rebuilt from the flags
 # alone names a different, satisfiable selection.
 #
-# Same agreement on SOLVER-INFERRED BINDING (configflux-secb.3, ADR-0057 §D6):
+# Same agreement on SOLVER-INFERRED BINDING (ADR-0057 §D6):
 # over the committed `s_facet_equality` pack, whose `groups_equal` constraint
 # ties `sorter_container` to `line_container`, selecting `line_container=c2`
 # FORCES `sorter_container=c2`. `cfx resolve` binds it by inference and
@@ -260,8 +260,8 @@ sh_test(
 # default bind `sorter_container=c1`, and reports the very constraint violation
 # resolve does not have. That is the divergence this case pins.
 #
-# Same agreement across ALL THREE verbs wherever inference fires
-# (configflux-cvey). `cfx options` reaches a forced facet by a different road
+# Same agreement across ALL THREE verbs wherever inference fires.
+# `cfx options` reaches a forced facet by a different road
 # than `cfx resolve` does — it asks the solver session for the still-valid set
 # and never runs the ADR-0057 §D6 fixpoint — so their agreeing is a fact about
 # two computations, not one. Asserted as an equivalence over the declared closed
@@ -312,7 +312,7 @@ sh_test(
     ],
 )
 
-# `cfx explain` validation (configflux-2awb.3 / CFX-2, ADR-0042 §3 + ADR-0031 +
+# `cfx explain` validation (CFX-2, ADR-0042 §3 + ADR-0031 +
 # plan §3): for two known-unsat selections over the committed cross-facet
 # `s_labeled_mus` fixture, `cfx explain --format json` is byte-identical to the
 # interpreter `explain` envelope response for the SAME request (both route the
@@ -322,7 +322,7 @@ sh_test(
 # cfx binaries. E2E impact: smoke.
 # `cfx explain` must attribute a forced conflict to the facet-to-facet equality
 # constraint that caused it and quote the AUTHORED condition text —
-# configflux-secb.2 (ADR-0057 §D5). The expansion into a pairwise equivalence
+# ADR-0057 §D5. The expansion into a pairwise equivalence
 # happens inside the emitter, so a lowering that leaked the expanded form into
 # the ADR-0054 §5.4 roster would surface here as a machine formula where the
 # operator expects the line they wrote. Drives the REAL compiler / cfx binaries
@@ -354,7 +354,7 @@ sh_test(
     ],
 )
 
-# configflux-secb.4 / ADR-0057 §D3: a BINDING must reach `cfx options` as the
+# ADR-0057 §D3: a BINDING must reach `cfx options` as the
 # closed facet it is — entries as options, in catalogue order, with the declared
 # default in the label. Drives the real binaries over the committed
 # `s_catalogue_binding` pack, which declares NO facets, so every option comes
@@ -386,7 +386,7 @@ sh_test(
     ],
 )
 
-# configflux-secb.5 / ADR-0057 §D4: a component's `requires`/`accepts` and a
+# ADR-0057 §D4: a component's `requires`/`accepts` and a
 # binding's `derive` table must reach the operator as NAMED rules — an entry no
 # component accepts is never offered, naming the site decides the container, and
 # a rejection is explained as the requirement or the derive rule that caused it,
@@ -456,7 +456,7 @@ sh_test(
     ],
 )
 
-# configflux-ulbg: the shell/python sources //tools:schema_version_lint_test
+# The shell/python sources //tools:schema_version_lint_test
 # scans for stale product `schema_version` literals. Bazel globs stop at package
 # boundaries, so each owning package has to hand its own scripts over; the test
 # cross-checks the union against tools/publishignore_manifest.txt and fails when

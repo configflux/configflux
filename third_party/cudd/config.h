@@ -1,8 +1,8 @@
 /* config.h — hand-authored for the Bazel cc_library wrapping CUDD 3.0.0.
  *
  * The upstream tarball ships `config.h.in`, which autotools fills in via
- * `./configure`. Per ADR-0004 §3 second-pass amendment (2026-05-09,
- * configflux-7hn2), this vendor tree intentionally drops autotools to
+ * `./configure`. Per ADR-0004 §3 second-pass amendment (2026-05-09),
+ * this vendor tree intentionally drops autotools to
  * meet the dep-onboarding ACs (no autotools at build time, no network
  * fetches at build time, build via Bazel cc_library only).
  *

@@ -7,7 +7,7 @@
 //! * **Declared-facet symbol synthesis** (ADR-0047 §4 Amendment 1) — every
 //!   declared value, including a default arm no condition names, reaches the
 //!   symbol universe as a tautology that asserts nothing.
-//! * **Branch-selector lowering** (configflux-9xxq / ADR-0054 §5.1) — a
+//! * **Branch-selector lowering** (ADR-0054 §5.1) — a
 //!   parameter-override `condition` contributes its `(facet, value)` symbols
 //!   through that same tautology instead of being AND-folded into the BDD
 //!   root, where it would force its variables true model-wide.
@@ -120,7 +120,7 @@ fn no_declared_facets_synthesizes_nothing() {
     assert!(clauses.is_empty());
 }
 
-// ---- configflux-9xxq / ADR-0054 §5.1: selectors are not assertions -----
+// ---- ADR-0054 §5.1: selectors are not assertions -----------------------
 
 fn selector(condition: &str) -> Vec<String> {
     synthesize_selector_symbols(&parse_condition_expr(condition).expect("parses"))
@@ -216,7 +216,7 @@ fn selector_output_never_synthesizes_cardinality() {
     // (ADR-0054 §5.2) but it is a SEPARATE producer keyed on DECLARED facets
     // (`synthesize_facet_cardinality`); routing any of it through the selector
     // path would assert something an author only ever wrote as an inclusion
-    // condition, which is the configflux-9xxq defect in a new costume.
+    // condition, which is the over-pruning defect in a new costume.
     // Every clause this path emits must be a bare symbol-introducing tautology
     // and nothing else.
     for clause in selector("environment == 'prod' && region == 'eu' && region == 'us'") {
@@ -322,7 +322,7 @@ fn a_constraint_id_declared_by_two_chunks_is_rejected() {
     );
     // Deliberately NOT the facet phrasing: a duplicate constraint is not a
     // duplicate facet, and an author reading the message has to be able to tell
-    // them apart (before configflux-py7w the wording also chose the code).
+    // them apart (the wording once also chose the code).
     assert!(
         !msg.contains("declared in more than one chunk"),
         "must not borrow the facet diagnostic's phrasing: {msg}"
@@ -348,7 +348,7 @@ fn an_unparseable_constraint_fails_the_link() {
 
 #[test]
 fn a_constraint_over_a_condition_inferred_facet_fails_before_anything_is_emitted() {
-    // configflux-6j91: the rejection has to land at link/verify, BEFORE a
+    // The rejection has to land at link/verify, BEFORE a
     // `.ccm` exists. A package emitted from this model would carry a policy the
     // options surface cannot enforce (ADR-0054 §5.2 synthesizes cardinality for
     // declared facets only), so the three surfaces would disagree about it —
@@ -586,7 +586,7 @@ fn every_harvested_condition_becomes_a_bare_tautology() {
     // Pins the ADR-0054 §5.1 PRODUCER RULE — a COMPONENT condition is an
     // inclusion selector exactly like a parameter-override one, and neither
     // reaches the root as an assertion. The rule, not the encoding, is what
-    // stands between configflux-9xxq and a recurrence: the emitter folds any
+    // stands between the over-pruning defect and a recurrence: the emitter folds any
     // non-tautological clause in. Pinned BY EXAMPLE, over one fixture
     // (`routing_compiler` / `ROUTING_CHUNK`) — extend it rather than lean on it.
     let compiler = routing_compiler();

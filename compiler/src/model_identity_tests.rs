@@ -57,6 +57,7 @@ fn compile(label: &str, entries: &[(&str, &str)]) -> (CompileResult, TempDirGuar
         source_manifest: manifest(entries),
         output_dir: Some(out_dir.path.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -81,7 +82,7 @@ fn model_hash(label: &str, entries: &[(&str, &str)]) -> String {
 /// renamed-parent-directory source ids are one model and must have one
 /// identity.
 ///
-/// This is the criterion the configflux-d4y0 measurements falsified: the two
+/// This is the criterion the path-dependence measurements falsified: the two
 /// S1 smoke chunks gave `c03a52d6…` by repo-relative path and `9b421f34…` by
 /// absolute path, for byte-identical content.
 #[test]

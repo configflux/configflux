@@ -1,5 +1,7 @@
 # Diagnostic Codes
 
+Status: guide
+
 <!-- Generated file - do not edit by hand. The cause and remedy text for each
      code lives in a doc comment beside that code's definition in the crate
      sources; edit it there and regenerate this file. -->
@@ -19,7 +21,7 @@ carries a message naming the specific facet, path, or value involved, and often
 a hint. Read those first; the table below is for when you need the general
 shape of the failure and the standard way out of it.
 
-The registry currently defines 102 codes.
+The registry currently defines 104 codes.
 
 ## Ingestion
 
@@ -125,6 +127,7 @@ The registry currently defines 102 codes.
 | `E_SELECTION_CONFLICT` | `SELECTION` | the choice contradicts something already fixed: an immutable context tag, an earlier selection of the same facet, or a declared constraint the choice would violate. Also reported when the supplied selection state is one the solver proves unsatisfiable, whether or not the compiler can see the contradiction for itself | read the conflict the diagnostic names and drop or change the earlier choice; a constraint violation identifies the rule under an entity path of constraints/<id>; for a refused state, run explain with the same selection to see the minimal conflicting set |
 | `E_SELECTION_ENGINE_DIVERGENCE` | `SELECTION` | one of exactly three internal faults, none of them a usage error: the solver faulted while adjudicating the request, it reported a conflict without producing the minimal conflicting set, or the compiled model does not carry a value the model sources declare for a closed facet, which the message names | re-run with the same inputs to confirm. The third case is a stale compiled model and is fixed by recompiling; the other two are defects, to be reported with the model package and the exact sequence of selections |
 | `E_SELECTION_INVALID_OPTION` | `SELECTION` | the facet exists, but the requested option is not a member of that facet's declared domain; resolve raises it the same way for an implied_choices entry carrying such a value, where a binding's domain is its catalogue's entry ids, and every selection operation raises it for a choice the supplied selection state already carries, or for a context tag on a facet whose options the model declares exhaustively | choose one of the options the diagnostic lists, or add the value to the facet's domain in the model source and recompile |
+| `E_SELECTION_SOLVER_BUDGET_EXHAUSTED` | `SELECTION` | the solver stopped at its fixed search budget before reaching a verdict for this request | narrow the request by selecting more facets first, or report the model, since the budget is a product constant. |
 | `E_SELECTION_SOLVER_MODEL_UNAVAILABLE` | `SELECTION` | selection could not reach a usable solver model: the package's solver-model reference is empty, the artifact will not load, or it carries no symbol table | recompile the model so a complete solver model is emitted beside the package, and keep the two together whenever the package is copied or moved |
 | `E_SELECTION_STATE_INVALID` | `SELECTION` | the supplied selection state is not consistent with the open model: its model hash or scope differs, its recorded state hash does not match its contents, or a choice contradicts a context tag | start from a fresh selection state initialized against the model you opened, and pass it back unmodified between calls |
 | `E_SELECTION_UNKNOWN_FACET` | `SELECTION` | the requested facet name is blank, or no facet by that name is declared or discovered anywhere in the opened model; resolve raises it the same way for an implied_choices entry naming a facet or binding the model does not declare, and every selection operation raises it for a choice the supplied selection state already carries on such a facet | check the name for typos and list the model's facets first; a facet must exist in the compiled model before it can be selected |
@@ -187,6 +190,7 @@ The registry currently defines 102 codes.
 | `E_RUNTIME_LIMIT_VIOLATION` | `RUNTIME` | the value written to a parameter falls outside the limits that parameter declares, whether a string length bound or a numeric minimum or maximum | send a value inside the declared bounds, or widen the limits in the model source and recompile if the bound itself is wrong |
 | `E_RUNTIME_OPEN_FACET_DOMAIN_UNKNOWN` | `RUNTIME` | the open request supplies a closed-facet domain table naming a facet or value that the solver model bound to this session does not carry, so the table describes a different model than the one that will decide writes | project the table from the same resolve result the rest of the open request came from, and open against the solver model that resolve was compiled with |
 | `E_RUNTIME_OPEN_INVALID` | `RUNTIME` | the open request or the snapshot it produces is malformed: a hash field that is not a 64-character hexadecimal digest, an unusable scope, undecodable resolved output, a dependency list that is unsorted or names an unknown component, or a parameter path that is ambiguous across scope roots | open with the unmodified output of a successful resolve, and qualify any parameter path the diagnostic reports as ambiguous with its scope root |
+| `E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED` | `RUNTIME` | the model's artifact names the SAT engine, and the runtime checks constraints only against a decision diagram | compile the model so that it keeps its decision diagram (a larger --bdd-node-budget, or a model that fits one partition) and open that artifact. |
 | `E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE` | `RUNTIME` | the snapshot's solver-model reference is empty, will not load, carries no symbol table, or points at a solver model belonging to a different model than the snapshot, so the session cannot be opened | recompile the model so a complete solver model is emitted beside the package, and open against the solver model emitted beside the package the snapshot came from |
 | `E_RUNTIME_TYPE_MISMATCH` | `RUNTIME` | the value written to a parameter is not compatible with the type that parameter declares | send a value of the declared type; the diagnostic names both the expected type and the kind of value it received |
 | `E_RUNTIME_UNKNOWN_PATH` | `RUNTIME` | the parameter path does not have the form component.<id>.param.<key>, or no scope root in the session contains that component and parameter | list the session's parameters to find the exact path, and qualify it with a scope root when the same component appears under more than one |

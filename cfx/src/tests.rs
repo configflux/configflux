@@ -7,7 +7,7 @@
 //
 // This module also OWNS the CLI test harness — `run_args`, the in-process
 // `compile_fixture*` model builders, `tree`, `write_fixture_file` — which the
-// sibling `diff_tests` module reuses (configflux-dkmm.5). One harness, two test
+// sibling `diff_tests` module reuses. One harness, two test
 // modules: the `cfx diff` tests need the same "compile a real model in a temp
 // dir, drive the real CLI, assert on exit codes and bytes" machinery, and a
 // second copy of it would be a second place for fixture semantics to drift.
@@ -36,7 +36,7 @@ fn hint(model: &str, selection_file: Option<&str>, selects: &[&str]) -> String {
 
 #[test]
 fn explain_hint_echoes_the_selection_file() {
-    // configflux-0qk2: the file carries the scope and the immutable context
+    // The file carries the scope and the immutable context
     // tags, so a hint that drops it names a DIFFERENT selection.
     let got = hint("/m/cmp.json", Some("/m/sel.json"), &["region=eu"]);
     assert!(
@@ -61,7 +61,7 @@ fn explain_hint_puts_the_file_before_the_flags() {
 #[test]
 fn explain_hint_without_a_selection_file_is_flags_only() {
     // The all-flags path already produced a correct hint; what moved is that
-    // the model path (configflux-zz2g) and each pair (configflux-egyj) are now
+    // the model path and each pair are now
     // quoted.
     let got = hint("/m/cmp.json", None, &["a=b", "c=d"]);
     assert_eq!(
@@ -72,7 +72,7 @@ fn explain_hint_without_a_selection_file_is_flags_only() {
 
 #[test]
 fn explain_hint_quotes_every_term_unconditionally() {
-    // configflux-zz2g, extended to the pairs by configflux-egyj. EVERY
+    // Quoting began with the paths and was extended to the pairs. EVERY
     // interpolated term is wrapped, metacharacter or not. Quoting only the
     // terms that need it would make the printed form depend on the directory
     // the user happens to be standing in and on the ids their model happens to
@@ -100,7 +100,7 @@ fn explain_hint_survives_a_space_in_either_path() {
 
 #[test]
 fn explain_hint_quotes_a_select_pair_a_shell_would_re_split() {
-    // configflux-egyj. The pairs were the one term zz2g left raw, on the
+    // The pairs were the one term the path-quoting fix left raw, on the
     // reasoning that they are not paths -- but nothing makes an id safe. A
     // facet's values are plain strings in BOTH the CUE authoring schema and the
     // Rust ingest, so a model may legitimately declare `de bug`, and the
@@ -162,7 +162,7 @@ fn shell_quote_wraps_every_shape_of_term() {
 
 #[test]
 fn shell_quote_path_applies_the_same_rule_to_a_path() {
-    // One encoder for both kinds of term (configflux-egyj). The path adapter
+    // One encoder for both kinds of term. The path adapter
     // adds the lossy `display()` rendering and NOTHING else -- a second quoting
     // rule would be a second place for the two to disagree about what a shell
     // does with a quote.
@@ -241,7 +241,7 @@ fn malformed_select_is_usage_error_naming_arg() {
 
 #[test]
 fn missing_model_file_is_usage_error() {
-    // `--out` is inert: resolve fails at model open, before any write (configflux-rvpb).
+    // `--out` is inert: resolve fails at model open, before any write.
     let (code, _out, err) = run_args(&[
         "cfx",
         "resolve",
@@ -255,8 +255,8 @@ fn missing_model_file_is_usage_error() {
 }
 
 // ---------------------------------------------------------------------------
-// `cfx resolve --out` writes the resolved snapshot itself (configflux-dkmm.1,
-// ADR-0042 amendment). These drive the WHOLE pipeline over a real compiled
+// `cfx resolve --out` writes the resolved snapshot itself (ADR-0042
+// amendment). These drive the WHOLE pipeline over a real compiled
 // model — the fixtures are compiled in-process with `compiler::product_api`,
 // the same way the runtime crate builds its scenario fixtures — because the
 // contract under test is a file on disk, not a pure function.
@@ -335,6 +335,7 @@ pub(crate) fn compile_fixture_chunks(label: &str, chunks: &[(&str, &str)]) -> Mo
             .collect(),
         output_dir: Some(dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -636,7 +637,7 @@ fn snapshot_name_uses_component_root_and_default_label() {
 
 // ---------------------------------------------------------------------------
 // `cfx resolve --manifest` — the environment manifest as a product input
-// (configflux-dkmm.4, ADR-0059 D1/D2/M5). These drive the WHOLE CLI over real
+// (ADR-0059 D1/D2/M5). These drive the WHOLE CLI over real
 // compiled models, because the contract under test is a directory tree plus an
 // exit code, not a pure function.
 // ---------------------------------------------------------------------------
@@ -1138,7 +1139,7 @@ fn manifest_narrowing_flags_are_validated() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-secb.3 (ADR-0057 §D6) — T6 / T9b / T10: `cfx resolve` surfaces the
+// ADR-0057 §D6 — T6 / T9b / T10: `cfx resolve` surfaces the
 // inference, over a model whose implied facet is a declared BINDING
 // ---------------------------------------------------------------------------
 
@@ -1150,9 +1151,9 @@ fn manifest_narrowing_flags_are_validated() {
 ///
 /// The implied thing is deliberately a binding rather than a facet: ADR-0057 §D3
 /// makes a binding one more declared closed facet, and this is what proves the
-/// inference path treats it as one with no special case (configflux-secb.4).
+/// inference path treats it as one with no special case.
 const CFX_INFERENCE_DEFS: &str = r#"{
-    "package": "secb3_cfx_inference",
+    "package": "cfx_binding_inference",
     "version": "1.0.0",
     "definitions": {
         "frame_width": {
@@ -1195,7 +1196,7 @@ const CFX_INFERENCE_DEFS: &str = r#"{
 }"#;
 
 const CFX_INFERENCE_COMPONENTS: &str = r#"{
-    "package": "secb3_cfx_inference",
+    "package": "cfx_binding_inference",
     "version": "1.0.0",
     "components": {
         "vision_service": {
@@ -1226,7 +1227,7 @@ const CFX_INFERENCE_COMPONENTS: &str = r#"{
 #[test]
 fn cfx_resolve_infers_a_binding_and_prints_implied_before_defaulted() {
     let fixture = compile_fixture(
-        "secb3-inference",
+        "binding-inference",
         CFX_INFERENCE_DEFS,
         CFX_INFERENCE_COMPONENTS,
     );
@@ -1285,7 +1286,7 @@ fn cfx_resolve_infers_a_binding_and_prints_implied_before_defaulted() {
 #[test]
 fn cfx_resolve_json_carries_implied_choices() {
     let fixture = compile_fixture(
-        "secb3-inference-json",
+        "binding-inference-json",
         CFX_INFERENCE_DEFS,
         CFX_INFERENCE_COMPONENTS,
     );
@@ -1323,7 +1324,7 @@ fn cfx_resolve_json_carries_implied_choices() {
     );
 }
 
-/// configflux-egyj, as ADR-0063 leaves it. A model whose `log_level` domain a
+/// The unquoted-pair hint, as ADR-0063 leaves it. A model whose `log_level` domain a
 /// user can be refused against, selected with a pair carrying a space.
 ///
 /// The space used to come from the MODEL: `values` was a plain list of strings
@@ -1337,7 +1338,7 @@ fn cfx_resolve_json_carries_implied_choices() {
 /// so `log_level=de bug` is still a line a real user can type and still be
 /// refused for, which is exactly the line this test says must be pasteable.
 const CFX_METACHAR_DEFS: &str = r#"{
-    "package": "egyj_metachar_option",
+    "package": "cfx_metachar_option",
     "version": "1.0.0",
     "definitions": {
         "log_target": {
@@ -1360,7 +1361,7 @@ const CFX_METACHAR_DEFS: &str = r#"{
 }"#;
 
 const CFX_METACHAR_COMPONENTS: &str = r#"{
-    "package": "egyj_metachar_option",
+    "package": "cfx_metachar_option",
     "version": "1.0.0",
     "components": {
         "webapp": {
@@ -1382,7 +1383,7 @@ const CFX_METACHAR_COMPONENTS: &str = r#"{
     }
 }"#;
 
-/// configflux-egyj, end to end through the real pipeline rather than through
+/// The unquoted-pair hint, end to end through the real pipeline rather than through
 /// `explain_hint` alone: a rejection a user earns, and the guidance line that
 /// rejection prints.
 ///
@@ -1400,7 +1401,7 @@ const CFX_METACHAR_COMPONENTS: &str = r#"{
 #[test]
 fn cfx_resolve_quotes_a_pair_the_user_made_unpasteable() {
     let fixture = compile_fixture(
-        "egyj-metachar",
+        "metachar-pair",
         CFX_METACHAR_DEFS,
         CFX_METACHAR_COMPONENTS,
     );
@@ -1443,7 +1444,7 @@ fn cfx_resolve_quotes_a_pair_the_user_made_unpasteable() {
     );
 }
 
-/// configflux-ineg. The most common selection typo — a value that is not in
+/// The most common selection typo — a value that is not in
 /// the facet's declared domain — was the one refusal that handed the user
 /// nowhere to go next: it exits 2 with the reason line alone, while the RARER
 /// unsatisfiable case exits 3 and prints a pasteable command. This pins the
@@ -1466,7 +1467,7 @@ fn cfx_resolve_quotes_a_pair_the_user_made_unpasteable() {
 /// arguments and a `--model` that names a file which does not exist.
 #[test]
 fn cfx_resolve_points_an_invalid_option_at_the_options_listing() {
-    let fixture = compile_fixture("ineg pointer", HERO_DEFS, HERO_COMPONENTS);
+    let fixture = compile_fixture("invalid-option pointer", HERO_DEFS, HERO_COMPONENTS);
     assert!(
         fixture.manifest.contains(' '),
         "the fixture must carry the space this case exists to quote: {}",

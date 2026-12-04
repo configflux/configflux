@@ -3,7 +3,7 @@
 #
 # End-to-end check that `cfx explain` attributes a forced conflict to a
 # facet-to-facet equality constraint and quotes the AUTHORED condition text —
-# configflux-secb.2 / ADR-0057 §D5.
+# ADR-0057 §D5.
 #
 # The claim under test is the one the feature would be worthless without: when
 # two facets tied by `sorter_container == line_container` are bound to

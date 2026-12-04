@@ -6,8 +6,11 @@
 #include <iostream>
 #include <string>
 
+#include "configflux/sdk/protocol_version.h"
+
 namespace {
 
+using configflux::sdk::kProtocolSchemaVersion;
 using configflux::sdk::RuntimeSdkStatus;
 using configflux::sdk::RuntimeSession;
 
@@ -69,16 +72,15 @@ bool TestLinkedOpenFailsClosedWithoutUsableCcm() {
   RuntimeSession session(configflux::sdk::MakeLinkedRuntimeCAbiApi());
 
   // The open call itself is well-formed, so the boundary status is Ok and the
-  // version handshake succeeds (an expected_minor=0 client stays compatible
-  // with ABI 1.3: expected_minor <= ABI minor — which is the whole point of
-  // moving the minor rather than the major, and this assertion is what proves
-  // the linked client still handshakes across the bump). The refusal is a
-  // runtime-domain rejection carried in the response envelope, not a boundary
-  // error.
+  // version handshake succeeds: the SDK's default asks for the major it was
+  // built for, which ADR-0073 D5 moved to 2, and minor 0, and the runtime
+  // reports minor 1, which ADR-0074 D4 moved for constraint-checked pulls. The
+  // refusal is a runtime-domain rejection carried in the response envelope,
+  // not a boundary error.
   auto open_result = session.Open(kRuntimeOpenRequestJson);
   CHECK_TRUE(open_result.ok());
-  CHECK_EQ(open_result.abi_version.major, 1u);
-  CHECK_EQ(open_result.abi_version.minor, 3u);
+  CHECK_EQ(open_result.abi_version.major, 2u);
+  CHECK_EQ(open_result.abi_version.minor, 1u);
 
   // Stale-constant guard, checked before the assertion it would otherwise
   // sabotage: a hash mismatch here means `resolve_hash` in the payload above no
@@ -108,6 +110,20 @@ bool TestLinkedOpenFailsClosedWithoutUsableCcm() {
   return true;
 }
 
+// ABI 1.4 (ADR-0065 D5): the linked runtime reports the protocol schema it
+// speaks, the linked table binds that accessor, and the answer equals the
+// header this SDK was compiled against. The runtime reads PRODUCT_SCHEMA_VERSION
+// and the header is rendered from the same declaration, so a difference here
+// means the checked-in header is stale.
+bool TestLinkedRuntimeReportsTheProtocolSchemaVersion() {
+  CHECK_EQ(configflux_runtime_protocol_schema_version(), kProtocolSchemaVersion);
+
+  const auto api = configflux::sdk::MakeLinkedRuntimeCAbiApi();
+  CHECK_TRUE(api.protocol_schema_version != nullptr);
+  CHECK_EQ(api.protocol_schema_version(), kProtocolSchemaVersion);
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -117,6 +133,8 @@ int main() {
   } tests[] = {
       {"linked_open_fails_closed_without_usable_ccm",
        &TestLinkedOpenFailsClosedWithoutUsableCcm},
+      {"linked_runtime_reports_the_protocol_schema_version",
+       &TestLinkedRuntimeReportsTheProtocolSchemaVersion},
   };
 
   int failures = 0;

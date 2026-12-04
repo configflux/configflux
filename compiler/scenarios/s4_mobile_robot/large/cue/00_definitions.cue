@@ -1,5 +1,5 @@
 // s4_mobile_robot/large -- 00_definitions chunk for the CUE authoring front-end
-// (ADR 0021, phase 7; configflux-ujh6). Bootstrapped from ../chunks/00_definitions.toml,
+// (ADR 0021, phase 7). Bootstrapped from ../chunks/00_definitions.toml,
 // validated against compiler/cue/schema.cue, and exported to 00_definitions.json by the
 // pinned cue binary (compiler/cue/export_fixtures.sh). The differential gate
 // (scenario_cue_equivalence_tests.rs) proves the CUE-derived CMP is byte-identical

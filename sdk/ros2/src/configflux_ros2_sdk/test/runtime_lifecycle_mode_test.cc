@@ -53,7 +53,7 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -61,7 +61,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;
@@ -179,9 +179,6 @@ std::shared_ptr<rclcpp::Node> MakeNode(const std::string& name) {
   options.start_parameter_event_publisher(false);
   return std::make_shared<rclcpp::Node>(name, options);
 }
-
-constexpr char kRuntimeSnapshot[] =
-    R"({"schema_version":2,"scope":"component:thermal_control"})";
 
 class RuntimeLifecycleModeTest : public ::testing::Test {
  protected:
@@ -311,7 +308,6 @@ TEST_F(RuntimeLifecycleModeTest, ConfigureActivateDeactivateCleanupFlow) {
 
   auto commit_request =
       std::make_shared<RuntimeControlNodeAdapter::CommitConfigurationSrv::Request>();
-  commit_request->runtime_snapshot_json = kRuntimeSnapshot;
   auto commit_future = commit_client->async_send_request(commit_request);
   WaitForFuture(commit_future);
   auto commit_response = commit_future.get();
@@ -382,12 +378,18 @@ TEST_F(RuntimeLifecycleModeTest, ConfigureActivateDeactivateCleanupFlow) {
   EXPECT_TRUE(WaitForServiceUnavailable<RuntimeControlNodeAdapter::CommitConfigurationSrv>(
       commit_client));
 
+  // Cleanup stops forwarding but leaves the refusing callback installed, so
+  // the node keeps the value the runtime last took (ADR-0073 D7).
   g_state.last_atomic_request.clear();
   auto local_set_after_cleanup = server_node_->set_parameters_atomically(
       {rclcpp::Parameter("thermal_control.max_rpm", int64_t{4700})});
-  EXPECT_TRUE(local_set_after_cleanup.successful)
+  EXPECT_FALSE(local_set_after_cleanup.successful);
+  EXPECT_NE(local_set_after_cleanup.reason.find("not bound"), std::string::npos)
       << local_set_after_cleanup.reason;
   EXPECT_EQ(g_state.last_atomic_request, "");
+  ASSERT_TRUE(parameter_node_adapter_->GetParameter("thermal_control.max_rpm",
+                                                    &max_rpm));
+  EXPECT_EQ(max_rpm.as_int(), 4500);
 }
 
 }  // namespace

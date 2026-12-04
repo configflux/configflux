@@ -1,8 +1,10 @@
 # Starting from Scratch: Modeling Your Domain with ConfigFlux
 
+Status: guide
+
 This guide walks you through authoring a ConfigFlux configuration model for
 a new product domain. It assumes you have built and run the existing examples
-(see `docs/canonical-worked-example.md` and the packs under `examples/`) and
+(see [`docs/canonical-worked-example.md`](canonical-worked-example.md) and the packs under `examples/`) and
 now want to model your own equipment, product family, or system.
 
 Models are authored in **CUE**. You write typed `.cue` chunks, export them to
@@ -1358,7 +1360,7 @@ model_hash: 1d9803bc...  objects: 2  partitions: 1
 ```
 
 Add `--format json` to print the full compile result instead of the summary
-line. `link` takes the same `--cluster-size`, `--max-rss-mb`, `--max-threads`,
+line. `link` takes the same `--cluster-size`, `--bdd-node-budget`, `--max-rss-mb`, `--max-threads`,
 `--progress` and `--stamp-time` flags as `compile`, and they mean the same
 thing: the constraint model is built by the link, so the flags that shape it —
 and the one that reports on it — belong here.
@@ -1777,13 +1779,13 @@ buys you this explanation for free.
 
 `cfx explain` exits `0` when it printed a core, `3` when the selection was
 satisfiable, and `2` on a usage or IO error. Diagnostics elsewhere in the
-pipeline carry stable `E_` codes; `docs/faq.md` covers the ones evaluators hit
+pipeline carry stable `E_` codes; [`docs/faq.md`](faq.md) covers the ones evaluators hit
 most often.
 
 ### You now hold a resolved configuration
 
 That is the whole pipeline: CUE chunks → resolved JSON → CMP → snapshot. From
-here, `docs/canonical-worked-example.md` replays `cfx options` and
+here, [`docs/canonical-worked-example.md`](canonical-worked-example.md) replays `cfx options` and
 `cfx resolve` against the larger water-pump reference model, and
 `examples/00-service-multi-env/run.sh` shows one model resolved across three
 environments with a determinism check on every snapshot.
@@ -1797,10 +1799,10 @@ environments with a determinism check on every snapshot.
   script, and verification harness
 - `compiler/cue/schema.cue` -- the authoring schema (`#Config`, `#Profile`,
   `#snakeId`, `#ResolvePack`, and the rest of the constraints)
-- `docs/canonical-worked-example.md` -- end-to-end operator flow using the
+- [`docs/canonical-worked-example.md`](canonical-worked-example.md) -- end-to-end operator flow using the
   water pump scenario, with the same `cfx` commands used in section 11
-- `docs/faq.md` -- common evaluator questions, including the stable `E_`
+- [`docs/faq.md`](faq.md) -- common evaluator questions, including the stable `E_`
   diagnostic codes the tools emit
-- `docs/model-spec.md` -- formal model specification (schema, IR, hashes)
-- `docs/design.md` -- architecture and pipeline rationale
-- `docs/interface-contracts.md` -- application boundary contracts
+- [`docs/model-spec.md`](model-spec.md) -- formal model specification (schema, IR, hashes)
+- [`docs/design.md`](design.md) -- architecture and pipeline rationale
+- [`docs/interface-contracts.md`](interface-contracts.md) -- application boundary contracts

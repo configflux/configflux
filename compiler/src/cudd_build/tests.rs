@@ -169,7 +169,7 @@ fn double_build_is_byte_stable() {
     assert_eq!(bytes_a, bytes_b, "two CUDD-path builds of the same input MUST be byte-identical");
 }
 
-/// configflux-ccs.6: `exactly_one_of(a, b, c)` lowers (ADR-0006 §4) to
+/// `exactly_one_of(a, b, c)` lowers (ADR-0006 §4) to
 /// at-least-one (OR) ∧ pairwise at-most-one (AMO). The CUDD path must
 /// produce the SAME reduced BDD — and therefore the byte-identical
 /// `ccm.bdd.bin` under a fixed variable order — as the hand-written
@@ -211,7 +211,7 @@ fn exactly_one_of_matches_hand_written_alo_and_amo() {
 /// of the same `exactly_one_of(...)` model must be byte-identical. The
 /// pairwise AMO fold reads each lowered child multiple times; this pins
 /// that the ref/deref bookkeeping does not perturb the apply cache or
-/// node-allocation order between runs (configflux-ccs.6).
+/// node-allocation order between runs.
 #[test]
 fn exactly_one_of_double_build_is_byte_stable() {
     let symbols = vec![
@@ -243,7 +243,7 @@ fn unknown_predicate_errors_cleanly() {
 }
 
 // ---------------------------------------------------------------------
-// configflux-xh57 / ADR-0039 (cudd-path amendment): the soft resource
+// ADR-0039 (cudd-path amendment): the soft resource
 // budget's derived `memo_cap` now reaches the CUDD apply (computed)
 // cache via `Cudd_SetMaxCacheHard`. The cache is a PURE memoization
 // table (the unique table is the sole canonicity authority — see
@@ -281,7 +281,7 @@ fn derive_cudd_cache_cap_floor_holds() {
 /// The derived cap actually reaches the CUDD manager: build a
 /// `CuddBuilder` with a cache cap and assert the live manager reports it
 /// via `Cudd_ReadMaxCacheHard`. This proves the budget is no longer a
-/// silent no-op on the cudd path (the whole point of configflux-xh57).
+/// silent no-op on the cudd path (the whole point of plumbing it through).
 #[test]
 fn cudd_cache_cap_applied_to_manager() {
     let cap_entries = 50_000_usize;
@@ -343,7 +343,7 @@ fn cudd_budget_none_is_byte_identical_across_runs() {
     assert_eq!(a, b, "budget=None cudd build must be byte-identical across runs");
 }
 
-/// configflux-8l3b: the CUDD-CHECKPOINT path defaults to byte-
+/// The CUDD-CHECKPOINT path defaults to byte-
 /// stable silence — when `CONFIGFLUX_CUDD_BUILDER_PROFILE` is
 /// unset, `maybe_checkpoint` is a no-op and the bytes produced by
 /// a multi-clause build are byte-identical to the bytes produced
@@ -357,7 +357,7 @@ fn checkpoint_does_not_perturb_bytes_when_env_unset() {
     // race risk and just unset to be explicit. Rust 2021 keeps
     // `std::env::remove_var` safe — Rust 2024 will make it unsafe;
     // when the workspace moves to 2024 the call here will need an
-    // explicit `unsafe` block (configflux-8l3b).
+    // explicit `unsafe` block.
     std::env::remove_var("CONFIGFLUX_CUDD_BUILDER_PROFILE");
     let exprs = vec![
         parse_condition_expr("a == 'on'").expect("parse"),

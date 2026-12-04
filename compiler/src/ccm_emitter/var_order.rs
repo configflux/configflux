@@ -20,8 +20,8 @@
 //!   expression tree. Each variable is emitted on **first** visit
 //!   only; subsequent re-occurrences are skipped. This produces a
 //!   deterministic order that keeps variables co-occurring in a
-//!   clause adjacent in the BDD, which the M2 plan (configflux-gf2o
-//!   and successors) treats as the cheap path to a tractable BDD on
+//!   clause adjacent in the BDD, which the M2 plan
+//!   treats as the cheap path to a tractable BDD on
 //!   constraint sets with cluster-shaped supports.
 //!
 //! * [`VarOrderHeuristic::Force`] — opt-in. FORCE
@@ -37,7 +37,7 @@
 //!   original variable index, making the output a deterministic pure
 //!   function of the parsed clause list. The seed order is the
 //!   clause-grouped-DFS first-seen order, which already biases the
-//!   sweep toward locality-aware solutions (see configflux-pqi4).
+//!   sweep toward locality-aware solutions.
 //!
 //! All three heuristics are pure functions of the parsed clause list
 //! and therefore deterministic for a given input — the determinism
@@ -57,8 +57,8 @@ pub(crate) enum VarOrderHeuristic {
     /// DFS walk of the clause co-occurrence graph in first-seen order.
     ClauseGroupedDfs,
     /// FORCE (Aloul/Markov/Sakallah 2003) iterative centre-of-gravity
-    /// sweep on the variable-clause hypergraph. configflux-pqi4
-    /// (rung 2.5a).
+    /// sweep on the variable-clause hypergraph.
+    /// Rung 2.5a.
     Force,
 }
 
@@ -129,7 +129,7 @@ fn collect_predicates_btree(
         ConditionExpr::AnyOf(c) | ConditionExpr::AllOf(c) | ConditionExpr::ExactlyOneOf(c) => {
             c.iter().for_each(|child| collect_predicates_btree(child, out));
         }
-        // configflux-secb.2 / ADR-0057 §D5: unreachable on the emission path.
+        // ADR-0057 §D5: unreachable on the emission path.
         // `ccm_emitter::parse_condition_model` expands every facet-to-facet
         // comparison into the `And`/`Or`/`Not`/`Predicate` fragment BEFORE any
         // variable order is computed, so the symbols a comparison contributes
@@ -172,7 +172,7 @@ fn collect_predicates_dfs(
         ConditionExpr::AnyOf(c) | ConditionExpr::AllOf(c) | ConditionExpr::ExactlyOneOf(c) => {
             c.iter().for_each(|child| collect_predicates_dfs(child, order, seen));
         }
-        // configflux-secb.2 / ADR-0057 §D5: unreachable on the emission path.
+        // ADR-0057 §D5: unreachable on the emission path.
         // `ccm_emitter::parse_condition_model` expands every facet-to-facet
         // comparison into the `And`/`Or`/`Not`/`Predicate` fragment BEFORE any
         // variable order is computed, so the symbols a comparison contributes
@@ -195,7 +195,7 @@ fn emit(
     }
 }
 
-/// FORCE static variable ordering (configflux-pqi4, rung 2.5a).
+/// FORCE static variable ordering (rung 2.5a).
 ///
 /// Reference: Aloul, Markov, Sakallah, "FORCE: A Fast and Easy-To-
 /// Implement Variable-Ordering Heuristic", GLSVLSI 2003. This
@@ -390,7 +390,7 @@ mod tests {
             VarOrderHeuristic::ClauseGroupedDfs.manifest_tag(),
             "clause-grouped-dfs"
         );
-        // configflux-pqi4: FORCE (rung 2.5a) is a stable schema-v1
+        // FORCE (rung 2.5a) is a stable schema-v1
         // value-namespace extension per ADR-0005 §2 +§6. Pin the wire
         // tag so a future rename triggers a deliberate amendment.
         assert_eq!(VarOrderHeuristic::Force.manifest_tag(), "force");
@@ -521,6 +521,6 @@ mod tests {
 // FORCE-specific tests live in a sibling test module so the impl
 // file stays under the 400-line lint budget. See
 // `var_order_force_tests.rs` for the centre-of-gravity invariant,
-// span-reduction, and determinism assertions added by configflux-pqi4.
+// span-reduction, and determinism assertions.
 #[cfg(test)]
 mod force_tests;

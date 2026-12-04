@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-3j84 / ADR-0047 §4: first-class facet clause synthesis + loader
+//! ADR-0047 §4: first-class facet clause synthesis + loader
 //! domain seeding. Black-box, end-to-end through the public product/loader API
 //! plus the public solver loader — never reaching into `ccm_emitter` internals.
 //!
@@ -92,6 +92,7 @@ fn compile_fixture(label: &str, source: &str) -> Compiled {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -280,7 +281,7 @@ fn synthesized_clause_emission_is_byte_stable_across_compiles() {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

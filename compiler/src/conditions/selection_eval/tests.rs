@@ -150,7 +150,7 @@ mod tests {
         assert_eq!(Ternary::Unknown.not(), Ternary::Unknown);
     }
 
-    // ---- is_contradicted over a restricted world (configflux-vfh5) ----------
+    // ---- is_contradicted over a restricted world ----------------------------
 
     fn restricted(pairs: &[(&str, &[&str])]) -> BTreeMap<String, BTreeSet<String>> {
         pairs

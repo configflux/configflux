@@ -66,7 +66,7 @@ REQUIRED_KEYS = {
     "s-requires-resolve-snapshot.json": ("status", "model_hash", "selection_state_hash", "resolve_hash", "resolved_output"),
 }
 
-# --- requirement delivery (ADR-0057 D7, configflux-secb.6) -------------------
+# --- requirement delivery (ADR-0057 D7) --------------------------------------
 #
 # The Resolution view renders a requirements table, and a table with nothing to
 # render is no evidence that it works. ``s-requires-resolve-snapshot.json`` is
@@ -78,7 +78,7 @@ REQUIRES_EXPECTED_BINDING = ("container", "line_container", "c1")
 REQUIRES_EXPECTED_COMPONENTS = ("compute_service", "vision_service")
 REQUIRES_EXPECTED_FIELDS = {"height_mm": 1000, "length_mm": 1200, "width_mm": 800}
 
-# --- byte-stability coupling (configflux-6zvh) -------------------------------
+# --- byte-stability coupling -------------------------------------------------
 #
 # s1-resolve-snapshot.json embeds exactly ONE authentic pipeline value:
 # resolve_hash, reused from the S1 smoke model (explorer/fixtures/README.md,
@@ -112,7 +112,7 @@ STAND_IN_HASHES = frozenset(
     {"model_hash", "selection_state_hash", "resolved_output_hash"}
 )
 
-# --- README quotation coupling (configflux-p6sw) -----------------------------
+# --- README quotation coupling -----------------------------------------------
 #
 # fixtures/README.md quotes the snapshot's resolve_hash in abbreviated form
 # while explaining why that one value is authentic. Nothing tied the quotation
@@ -136,7 +136,7 @@ _README_QUOTED_HASH = re.compile(
 # the labeled core, so a model_rule with no constraint_id was never emitted.
 EXPLAIN_FIXTURE = "s1-explain-conflict.json"
 
-# --- explain wording parity (configflux-tv5h) --------------------------------
+# --- explain wording parity --------------------------------------------------
 #
 # explain_view.js documents itself as byte-faithful to the shared text renderer
 # `render_unsat_core` (interpreter/src/explain_renderer.rs) — the one prose

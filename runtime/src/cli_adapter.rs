@@ -2,17 +2,18 @@
 
 pub(crate) use clap::{error::ErrorKind, Args, Parser, Subcommand};
 pub(crate) use compiler::product_api::OperationStatus;
-// The three write commands are NOT imported here: `commit_configuration`,
-// `set_parameter` and `set_parameters_atomically` are reached through the
-// `crate::write_enforcement::*_with_solver_validation` wrappers, which run the
-// compiler operation and then enforce the model's declared constraints over the
-// resulting assignment (configflux-jraj, ADR-0017 amendment D1). The wrappers
+// The four write commands are NOT imported here: `commit_configuration`,
+// `pull_updates`, `set_parameter` and `set_parameters_atomically` are reached
+// through the `crate::write_enforcement::*_with_solver_validation` wrappers,
+// which run the compiler operation and then enforce the model's declared
+// constraints over the resulting assignment (ADR-0017
+// amendment D1; ADR-0074 D1 added the pull). The wrappers
 // live in `write_enforcement` rather than here because the C ABI staticlib must
 // call them too and its crate root excludes this clap-based shell.
 pub(crate) use compiler::runtime_api::{
     check_for_updates, export_pending_sync_bundle, get_auto_reset_policy,
     get_configuration_identity, get_dirty_metadata, get_parameter, get_scope_metadata,
-    get_sync_status, list_dirty_parameters, list_parameters, pull_updates, push_audit_events,
+    get_sync_status, list_dirty_parameters, list_parameters, push_audit_events,
     rollback_dirty, set_auto_reset_policy,
     subscribe_events, CheckForUpdatesRequest, CheckForUpdatesResult,
     CommitConfigurationRequest, CommitConfigurationResult, ExportPendingSyncBundleRequest,
@@ -44,8 +45,8 @@ pub(crate) const EXIT_COMMAND_ERROR: u8 = 2;
 // The five transport codes are `pub`, unlike everything else in this module,
 // because `docs/interface-contracts.md` section 5.7 publishes them as a frozen
 // contract: an operator scripting the binary branches on them, so they are as
-// public as the loader and runtime codes the compiler crate declares `pub`
-// (configflux-p8ki). The visibility is what makes that claim true in the code
+// public as the loader and runtime codes the compiler crate declares `pub`.
+// The visibility is what makes that claim true in the code
 // rather than only in the document, and it is what the frozen-registry lint
 // anchors on (tools/frozen_diagnostic_registry.py reads `pub const E_*`, so a
 // crate-private constant can never satisfy a published registry). Their
@@ -63,9 +64,31 @@ pub const E_RUNTIME_CLI_REQUEST_INVALID: &str = "E_RUNTIME_CLI_REQUEST_INVALID";
 /// registry: cause = the command produced a result the transport could not deliver: the response would not serialize, or the file named by --response-file or the stdout stream could not be written; remedy = point --response-file at a writable directory and keep stdout open for the life of the command, then reissue it
 pub const E_RUNTIME_CLI_RESPONSE_IO: &str = "E_RUNTIME_CLI_RESPONSE_IO";
 
+/// `--version` text (ADR-0065 D5): the release version clap would print, still
+/// first so release tooling keeps parsing it, followed by the two interface
+/// versions a client needs: the protocol `schema_version` every request must
+/// carry and the C ABI version the linked library speaks. Both are read from
+/// their owning constants, so the text cannot drift from what the binary
+/// accepts. clap takes a `&'static str`, hence the one-time build.
+pub(crate) fn runtime_version_text() -> &'static str {
+    static TEXT: std::sync::OnceLock<String> = std::sync::OnceLock::new();
+    TEXT.get_or_init(|| {
+        use crate::runtime_c_abi::{
+            CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR as MAJOR,
+            CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR as MINOR,
+            CONFIGFLUX_RUNTIME_C_ABI_VERSION_PATCH as PATCH,
+        };
+        format!(
+            "{} (protocol schema_version {}; c_abi {MAJOR}.{MINOR}.{PATCH})",
+            env!("CARGO_PKG_VERSION"),
+            compiler::product_api::PRODUCT_SCHEMA_VERSION,
+        )
+    })
+}
+
 #[derive(Parser)]
 #[command(name = "configflux-runtime")]
-#[command(version)]
+#[command(version = runtime_version_text())]
 #[command(about = "ConfigFlux runtime \u{2014} live parameter management, synchronization, and audit")]
 #[command(after_help = "Exit codes: 0=success, 1=transport/input error, 2=command error")]
 pub(crate) struct Cli {
@@ -454,7 +477,7 @@ where
             stdin,
             stdout,
             stderr,
-            pull_updates,
+            crate::write_enforcement::pull_updates_with_solver_validation,
         ),
         Commands::GetSyncStatus(io) => execute_json_command::<
             GetSyncStatusRequest,
@@ -600,7 +623,7 @@ pub(crate) fn read_request_file(path: &Path) -> Result<Vec<u8>, TransportError> 
         )
     })?;
 
-    // configflux-mtmi. A `stat()` size bounds what a read returns for a regular
+    // A `stat()` size bounds what a read returns for a regular
     // file and for nothing else: a FIFO, a device or a procfs entry reports a
     // size that understates its stream, so the refusal below would never fire
     // and the read would buffer the whole thing before the second one could
@@ -652,7 +675,7 @@ pub(crate) fn read_request_file(path: &Path) -> Result<Vec<u8>, TransportError> 
 ///
 /// Both transports share this reader, so the `--request-file` path is bounded
 /// by the same rule as stdin rather than by the file's own recorded size, which
-/// understates a FIFO or a device (configflux-mtmi). Stopping one byte PAST the
+/// understates a FIFO or a device. Stopping one byte PAST the
 /// bound is what lets the caller tell a request that sits exactly on it from
 /// one that exceeds it.
 pub(crate) fn read_capped<R: Read>(reader: &mut R) -> std::io::Result<Vec<u8>> {
@@ -691,76 +714,11 @@ pub(crate) fn parse_request_payload<Req: DeserializeOwned>(
     serde_json::from_slice(payload).map_err(|err| {
         TransportError::new(
             E_RUNTIME_CLI_REQUEST_INVALID,
-            describe_request_parse_error(command_name, &err),
+            // The same wording the C ABI's execute path reports (ADR-0066 D4);
+            // see `crate::request_diagnostic`.
+            crate::request_diagnostic::describe_request_parse_error(command_name, &err),
         )
     })
-}
-
-/// Build an `E_RUNTIME_CLI_REQUEST_INVALID` diagnostic that names the offending
-/// request field when serde can identify one, without ever echoing a field
-/// *value* (`docs/runtime-cli-contract.md` section 7, non-leaky stderr policy).
-/// serde embeds the value inline for type/shape errors (e.g.
-/// `invalid type: string "..."`), so those are reported by failure category and
-/// location only; a missing required field carries no value, so its schema
-/// field name is surfaced verbatim to tell the caller what to add. An
-/// unrecognized field is in between: its name is the caller's own key, so the
-/// name stays unreported, but the class is named (configflux-8gah).
-///
-/// MIRRORED, not shared: the edge-agent subsystem's session module carries a
-/// copy of this function so its socket answers the same three classes with the
-/// same rules (configflux-hil1). That subsystem takes no `runtime` dependency —
-/// one would pull `solver` into its link graph and break the solver-free
-/// property its guard test enforces (ADR-0036 §3, Amendment 1) — so a change to
-/// either copy belongs in both.
-pub(crate) fn describe_request_parse_error(command_name: &str, err: &serde_json::Error) -> String {
-    let location = format!("line {}, column {}", err.line(), err.column());
-
-    // serde's canonical "missing field `<name>`" text carries only the schema
-    // field name (never a user-supplied value), so it is safe to surface.
-    if let Some(field) = missing_field_name(&err.to_string()) {
-        return format!(
-            "Request for '{command_name}' command is missing required field '{field}' ({location})"
-        );
-    }
-
-    // configflux-8gah: a request struct that refuses an undeclared field reports
-    // it as serde's canonical "unknown field `<name>`" — the same stable wording
-    // `missing_field_name` keys off, but here `<name>` is the caller's own key
-    // and so is never echoed. The CLASS is compile-time text and worth naming:
-    // without it a field this operation does not declare is reported as a type
-    // or value fault, sending the operator to inspect a value that is perfectly
-    // well formed. That mis-attribution is the fault being removed, not a new
-    // one to introduce.
-    if err.to_string().starts_with("unknown field `") {
-        return format!(
-            "Request for '{command_name}' command is invalid: an unrecognized request field \
-             ({location})"
-        );
-    }
-
-    // Any other error may embed the offending value in serde's own message, so
-    // report the failure category and location only — never serde's text.
-    let category = if err.is_syntax() {
-        "malformed JSON syntax"
-    } else if err.is_eof() {
-        "truncated or empty JSON request"
-    } else if err.is_io() {
-        "request I/O error"
-    } else {
-        // Data error: a field has the wrong type or shape.
-        "a request field has an invalid type or value"
-    };
-    format!("Request for '{command_name}' command is invalid: {category} ({location})")
-}
-
-/// Extract the field name from serde's canonical "missing field `<name>`"
-/// message, returning `None` for any other error text. That wording is defined
-/// by `serde::de::Error::missing_field` and is stable across serde versions; the
-/// captured name is a compile-time struct field, never user input.
-fn missing_field_name(message: &str) -> Option<&str> {
-    let rest = message.strip_prefix("missing field `")?;
-    let end = rest.find('`')?;
-    Some(&rest[..end])
 }
 
 pub(crate) fn write_response_payload<Res: Serialize, W: Write>(

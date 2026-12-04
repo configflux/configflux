@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 //! Unit tests for the ADR-0054 §5.4 unsat-core constraint attribution
-//! (`unsat_attribution.rs`, configflux-p571.8).
+//! (`unsat_attribution.rs`).
 //!
 //! A sibling file rather than an inline `mod` because the suite is
 //! self-contained: it pins one pure function's rules and needs none of the
@@ -26,7 +26,7 @@ fn cf(facet: &str, option: &str) -> ConstraintFacet {
 /// The asserted-only baseline: no closed-facet domains at all. This is exactly
 /// what the runtime surface has — `RuntimeSnapshot` carries no `ModelHandle`,
 /// so it can reach no facet declarations — and every test below that predates
-/// closed-facet entailment (configflux-pt6v) pins the behavior under it.
+/// closed-facet entailment pins the behavior under it.
 fn no_domains() -> ClosedFacetDomains {
     ClosedFacetDomains::default()
 }
@@ -56,6 +56,7 @@ fn hero_policy_clause() -> CoreClause {
             (cf("environment", "prod"), true),
             (cf("log_level", "debug"), true),
         ],
+        roster_index: None,
     }
 }
 
@@ -69,6 +70,7 @@ fn cardinality_at_most_one_clause() -> CoreClause {
             (cf("environment", "dev"), true),
             (cf("environment", "prod"), true),
         ],
+        roster_index: None,
     }
 }
 
@@ -87,6 +89,7 @@ fn cardinality_at_least_one_clause() -> CoreClause {
             (cf("environment", "prod"), false),
             (cf("environment", "staging"), false),
         ],
+        roster_index: None,
     }
 }
 
@@ -96,6 +99,7 @@ fn prior_choice_clause() -> CoreClause {
         facets: vec![cf("environment", "prod")],
         summary: "blocked by your earlier choice: environment.prod".to_string(),
         forbidden: vec![(cf("environment", "prod"), true)],
+        roster_index: None,
     }
 }
 
@@ -263,6 +267,7 @@ fn a_constraint_the_candidate_does_not_break_is_not_named() {
             (cf("cpu", "highperf"), true),
             (cf("psu", "bronze"), true),
         ],
+        roster_index: None,
     };
     let roster = vec![
         DeclaredConstraint {
@@ -301,6 +306,7 @@ fn a_violation_predating_the_candidate_is_still_named_when_nothing_else_is() {
             (cf("environment", "prod"), true),
             (cf("log_level", "debug"), true),
         ],
+        roster_index: None,
     };
     // The candidate is a facet the constraint never mentions, so withdrawing
     // it changes nothing.
@@ -328,6 +334,7 @@ fn an_unsatisfied_constraint_is_not_a_violated_one() {
         facets: vec![cf("environment", "prod")],
         summary: String::new(),
         forbidden: vec![(cf("environment", "prod"), true)],
+        roster_index: None,
     };
     let roster = vec![DeclaredConstraint {
         id: "needs_both".to_string(),
@@ -389,7 +396,7 @@ fn an_empty_roster_can_never_name_a_constraint() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-pt6v: closed-facet domain entailment.
+// Closed-facet domain entailment.
 //
 // A facet that appears in a core clause ONLY negatively has no asserted
 // literal, so the asserted-only collection below leaves it unassigned and the
@@ -404,7 +411,7 @@ fn an_empty_roster_can_never_name_a_constraint() {
 // over the same shapes the end-to-end repro uses.
 // ---------------------------------------------------------------------------
 
-/// The pt6v repro's roster: the cross-brand exclusion the user plainly broke.
+/// The repro's roster: the cross-brand exclusion the user plainly broke.
 fn cooling_roster() -> Vec<DeclaredConstraint> {
     vec![DeclaredConstraint {
         id: "aeroflux_excludes_x200".to_string(),
@@ -431,6 +438,7 @@ fn cooling_negative_only_clause() -> CoreClause {
             (cf("cooling_brand", "hydra"), false),
             (cf("cooling_model", "a9"), false),
         ],
+        roster_index: None,
     }
 }
 
@@ -488,7 +496,7 @@ fn a_negative_only_closed_facet_is_completed_by_domain_entailment() {
 
 #[test]
 fn domain_entailment_does_not_depend_on_declared_value_order() {
-    // REGRESSION PIN (b), folding in configflux-gpwf: the committed goldens
+    // REGRESSION PIN (b), folding in the value-order check: the committed goldens
     // must not pass on alphabetical luck. Declaring the SAME closed domain in
     // the reverse order must attribute identically.
     let forward = attribute_core_clauses(
@@ -555,6 +563,7 @@ fn a_three_valued_closed_facet_completes_when_one_value_is_left() {
             (cf("environment", "staging"), false),
             (cf("log_level", "debug"), true),
         ],
+        roster_index: None,
     };
     let out = attribute_core_clauses(
         &[clause],
@@ -592,6 +601,7 @@ fn two_un_negated_closed_values_leave_the_facet_unassigned() {
             (cf("environment", "dev"), false),
             (cf("log_level", "debug"), true),
         ],
+        roster_index: None,
     };
     let out = attribute_core_clauses(
         &[clause],
@@ -620,6 +630,7 @@ fn a_facet_absent_from_the_clause_is_never_completed() {
         facets: vec![cf("environment", "prod")],
         summary: String::new(),
         forbidden: vec![(cf("environment", "prod"), true)],
+        roster_index: None,
     };
     let out = attribute_core_clauses(
         &[clause],
@@ -708,9 +719,9 @@ fn empty_domains_reproduce_the_asserted_only_behavior_exactly() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-vfh5: a clause's NEGATIVE literals are part of what it forbids.
+// A clause's NEGATIVE literals are part of what it forbids.
 //
-// pt6v taught the completion above to read a negated literal where the closed
+// The completion above learned to read a negated literal where the closed
 // domain turns it into a positive statement — "every declared value but one
 // negated" entails the remaining one. That covers a two-value facet, and stops
 // at three: rule ONE value out of three and two remain, so nothing is entailed,
@@ -769,6 +780,7 @@ fn equality_clause() -> CoreClause {
             (cf("site", "factory_b"), false),
             (cf("sorter_container", "c1"), false),
         ],
+        roster_index: None,
     }
 }
 
@@ -806,6 +818,7 @@ fn an_equality_with_a_shared_possible_value_is_never_named() {
             (cf("line_container", "c3"), false),
             (cf("sorter_container", "c3"), false),
         ],
+        roster_index: None,
     };
     let out = attribute_core_clauses(
         &[clause],
@@ -826,7 +839,7 @@ fn a_value_predicate_is_violated_by_the_value_being_ruled_out() {
     // one rule rather than a special case for equality. `accepts` lowers to
     // `any_of(line == 'c1', line == 'c2')`, and the catalogue here holds FOUR
     // entries so that ruling both accepted ones out still leaves two standing.
-    // The pt6v completion cannot finish that — no single value is entailed —
+    // Domain entailment cannot complete that — no single value is entailed —
     // yet neither remaining value is accepted, so the requirement is broken.
     //
     // The contrast clause rules out one accepted entry and one rejected one,
@@ -846,6 +859,7 @@ fn a_value_predicate_is_violated_by_the_value_being_ruled_out() {
             .iter()
             .map(|v| (cf("line_container", v), false))
             .collect(),
+        roster_index: None,
     };
 
     let broken = attribute_core_clauses(
@@ -899,6 +913,7 @@ fn a_clause_that_rules_out_every_value_of_a_facet_names_nothing_through_it() {
             (cf("line_container", "c2"), false),
             (cf("line_container", "c3"), false),
         ],
+        roster_index: None,
     };
     let out = attribute_core_clauses(
         &[clause],
@@ -915,7 +930,7 @@ fn a_clause_that_rules_out_every_value_of_a_facet_names_nothing_through_it() {
 
 #[test]
 fn negative_literals_are_read_only_where_the_domain_is_declared_closed() {
-    // The same guard pt6v's completion carries, and for the same reason: an
+    // The same guard domain entailment carries, and for the same reason: an
     // OPEN facet is synthesized with at-most-one only, so ruling a value out
     // says nothing about what is left — the facet may still take a value the
     // model never declared. Without the closed declaration in hand there is no
@@ -932,4 +947,71 @@ fn negative_literals_are_read_only_where_the_domain_is_declared_closed() {
         named_ids(&out).is_empty(),
         "an undeclared or open facet leaves the equality unknown: {out:?}"
     );
+}
+
+/// A model rule as the SAT engine reports it (ADR-0077 D7): the symbols of its
+/// clause group, no forbidden assignment, and the group's roster position.
+fn sat_policy_clause(roster_index: Option<u32>) -> CoreClause {
+    CoreClause {
+        kind: ConstraintKind::ModelRule,
+        facets: vec![cf("environment", "prod"), cf("log_level", "debug")],
+        summary: String::new(),
+        forbidden: vec![],
+        roster_index,
+    }
+}
+
+#[test]
+fn a_roster_indexed_model_rule_is_attributed_to_its_roster_entry() {
+    // Entry 1 is unrelated to the clause; the index alone picks entry 0, with
+    // the choices behind it taken from the candidate and the prior selection.
+    let mut roster = hero_roster();
+    roster.push(DeclaredConstraint {
+        id: "dashboard_on".to_string(),
+        condition: "beta_dashboard == 'on'".to_string(),
+        root_index: 1,
+    });
+    let out = attribute_core_clauses(
+        &[prior_choice_clause(), sat_policy_clause(Some(0))],
+        &cf("log_level", "debug"),
+        &roster,
+        &no_domains(),
+    );
+    assert_eq!(named_ids(&out), vec!["prod_forbids_debug"], "{out:?}");
+    let named = &out[1];
+    assert_eq!(named.kind, ConstraintKind::ModelRule);
+    assert_eq!(named.summary, "environment != 'prod' || log_level != 'debug'");
+    assert_eq!(named.facets, vec![cf("environment", "prod"), cf("log_level", "debug")]);
+}
+
+#[test]
+fn a_roster_index_outside_the_roster_is_unattributed() {
+    // The forbidden assignment would match entry 0; the out-of-range index
+    // wins, and nothing is named.
+    let mut clause = hero_policy_clause();
+    clause.roster_index = Some(5);
+    let out = attribute_core_clauses(
+        &[prior_choice_clause(), clause],
+        &cf("log_level", "debug"),
+        &hero_roster(),
+        &no_domains(),
+    );
+    assert!(named_ids(&out).is_empty(), "{out:?}");
+    let model_rule = out.last().expect("the core reports its model rule");
+    assert_eq!(model_rule.summary, MODEL_OVER_CONSTRAINED_SUMMARY);
+    assert!(model_rule.facets.contains(&cf("environment", "prod")), "{out:?}");
+}
+
+#[test]
+fn a_model_rule_with_neither_roster_index_nor_forbidden_assignment_is_unattributed() {
+    let out = attribute_core_clauses(
+        &[prior_choice_clause(), sat_policy_clause(None)],
+        &cf("log_level", "debug"),
+        &hero_roster(),
+        &no_domains(),
+    );
+    assert!(named_ids(&out).is_empty(), "{out:?}");
+    let model_rule = out.last().expect("the core reports its model rule");
+    assert_eq!(model_rule.summary, MODEL_OVER_CONSTRAINED_SUMMARY);
+    assert_eq!(model_rule.facets, vec![cf("environment", "prod"), cf("log_level", "debug")]);
 }

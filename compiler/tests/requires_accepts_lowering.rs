@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // The `derive` / `accepts` lowering, measured against the real compiled BDD —
-// configflux-secb.5, ADR-0057 §D4.
+// ADR-0057 §D4.
 //
 // The claim is about MEANING, so it is asserted through the solver rather than
 // against the emitted text: a lowering that produced a plausible-looking
@@ -293,10 +293,10 @@ fn collect_bdds(root: &Path, dir: &Path, out: &mut BTreeMap<String, Vec<u8>>) {
 }
 
 // Collision-proof temp-dir naming shared across the compiler integration
-// tests; see `temp_dirs.rs` (configflux-rvpb).
+// tests; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 
 fn tempdir_for(test_name: &str) -> PathBuf {
-    temp_dirs::unique_temp_dir("configflux-secb5", test_name)
+    temp_dirs::unique_temp_dir("configflux-compiler-requires-accepts", test_name)
 }

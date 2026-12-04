@@ -14,11 +14,11 @@
 // type across the `pub` surface, or that imports `batsat` in any other
 // `solver/` file.
 //
-// Scope (configflux-tcjw): the deletion-based MUS-extraction surface
+// Scope: the deletion-based MUS-extraction surface
 // only — variable allocation, clause addition, assumption-scoped
 // solving, and unsat-core (conflict/reason) extraction. No caller is
-// wired yet; `Session::explain_rejection` is a separate issue
-// (configflux-kv5d). batsat is MiniSat-derived (Eén & Sörensson 2003);
+// wired yet; `Session::explain_rejection` is a separate issue.
+// batsat is MiniSat-derived (Eén & Sörensson 2003);
 // its `add_clause_reuse` / `solve_limited` / `unsat_core` map directly to
 // the canonical deletion-based MUS loop (Marques-Silva & Lynce 2011). The
 // SAT side is heuristic-dependent by design (ADR-0004 §4): its output is
@@ -26,7 +26,7 @@
 // touches `ccm.bdd.bin` byte stability — that is the BDD side's job.
 
 use batsat::interface::SolverInterface;
-use batsat::{lbool, BasicSolver, Lit, Var};
+use batsat::{lbool, Callbacks, ClauseKind, Lit, Solver, SolverOpts, Var};
 
 use crate::sat_backend::{SatBackend, SatError, SatLit, SatOutcome, SatVar};
 
@@ -37,12 +37,40 @@ use crate::sat_backend::{SatBackend, SatError, SatLit, SatOutcome, SatVar};
 /// dependency in `solver/Cargo.toml`.
 const BATSAT_BACKEND_ID: &str = "batsat-v0.6";
 
+/// Learnt clauses one solve may produce before it reports unknown
+/// (ADR-0077 D6). Deterministic: counts clauses, reads no clock.
+pub const SAT_LEARNT_CLAUSE_BUDGET: u64 = 100_000;
+
+/// Solver callbacks enforcing the learnt-clause budget: the count restarts
+/// with each solve, grows by one per learnt clause, and asks batsat to stop
+/// once it reaches the budget; batsat then ends the solve with `UNDEF`.
+struct LearntBudget {
+    budget: u64,
+    learnt: u64,
+}
+
+impl Callbacks for LearntBudget {
+    fn on_start(&mut self) {
+        self.learnt = 0;
+    }
+
+    fn on_new_clause(&mut self, _clause: &[Lit], kind: ClauseKind) {
+        if kind == ClauseKind::Learnt {
+            self.learnt = self.learnt.saturating_add(1);
+        }
+    }
+
+    fn stop(&self) -> bool {
+        self.learnt >= self.budget
+    }
+}
+
 /// Concrete `SatBackend` wrapping the batsat CDCL SAT solver.
 ///
 /// State:
-///   - `solver`: the owned batsat `BasicSolver` (a `Solver` with the
-///     default basic callbacks and no theory). Every batsat call routes
-///     through it.
+///   - `solver`: the owned batsat `Solver`, with default options, no
+///     theory and the learnt-clause budget callbacks. Every batsat call
+///     routes through it.
 ///   - `vars`: a handle table mapping `SatVar.0` to the batsat `Var` it
 ///     was issued for. `new_var` pushes one entry per allocation, so
 ///     `vars[i]` is the batsat variable for `SatVar(i)`. Keeping the map
@@ -59,7 +87,7 @@ const BATSAT_BACKEND_ID: &str = "batsat-v0.6";
 /// requires one. The impl emits only summary counts — no clause-database
 /// dump.
 pub struct BatsatBackend {
-    solver: BasicSolver,
+    solver: Solver<LearntBudget>,
     vars: Vec<Var>,
     last_outcome: Option<SatOutcome>,
 }
@@ -75,6 +103,12 @@ impl core::fmt::Debug for BatsatBackend {
 }
 
 impl BatsatBackend {
+    /// Set the number of learnt clauses each later solve may produce
+    /// before it reports [`SatOutcome::Unknown`] (ADR-0077 D6).
+    pub fn set_learnt_budget(&mut self, budget: u64) {
+        self.solver.cb_mut().budget = budget;
+    }
+
     /// Resolve a solver-side `SatVar` back to the batsat `Var` it was
     /// issued for. Returns `None` for a forged/out-of-range handle;
     /// handles issued by `new_var` are always in range.
@@ -121,11 +155,15 @@ impl BatsatBackend {
 
 impl SatBackend for BatsatBackend {
     fn new_solver() -> Self {
-        // `BasicSolver::default()` constructs a `Solver` with default
-        // options and the basic (no-op) callbacks. The clause database is
-        // empty and no variables exist until `new_var` is called.
+        // A `Solver` with default options and the budget callbacks at
+        // `SAT_LEARNT_CLAUSE_BUDGET`. The clause database is empty and no
+        // variables exist until `new_var` is called.
+        let budget = LearntBudget {
+            budget: SAT_LEARNT_CLAUSE_BUDGET,
+            learnt: 0,
+        };
         Self {
-            solver: BasicSolver::default(),
+            solver: Solver::new(SolverOpts::default(), budget),
             vars: Vec::new(),
             last_outcome: None,
         }
@@ -188,9 +226,9 @@ impl SatBackend for BatsatBackend {
         } else if result == lbool::FALSE {
             SatOutcome::Unsat
         } else {
-            // `lbool::UNDEF` — the solver hit a resource limit before
-            // deciding. Surfaced as `Unknown`; the caller maps it to a
-            // hard error because a sound MUS needs a definite UNSAT.
+            // `lbool::UNDEF` — the solver hit a resource limit (the
+            // learnt-clause budget) before deciding. Surfaced as `Unknown`;
+            // callers map it to a hard error.
             SatOutcome::Unknown
         };
         self.last_outcome = Some(outcome);
@@ -232,6 +270,22 @@ impl SatBackend for BatsatBackend {
         Ok(self.solver.unsat_core_contains_lit(!batsat_lit))
     }
 
+    fn model_value(&self, var: SatVar) -> Option<bool> {
+        // batsat keeps the model of an earlier satisfiable solve after a
+        // later one fails, so the last outcome gates the read.
+        if self.last_outcome != Some(SatOutcome::Sat) {
+            return None;
+        }
+        let value = self.solver.value_var(self.lookup(var)?);
+        if value == lbool::TRUE {
+            Some(true)
+        } else if value == lbool::FALSE {
+            Some(false)
+        } else {
+            None
+        }
+    }
+
     fn backend_id(&self) -> &'static str {
         BATSAT_BACKEND_ID
     }
@@ -250,7 +304,7 @@ mod tests {
 
     #[test]
     fn two_contradictory_unit_clauses_are_unsat_under_assumptions() {
-        // The configflux-tcjw acceptance test: construct a BatsatBackend,
+        // The SAT-backend acceptance test: construct a BatsatBackend,
         // add two contradictory unit clauses (`x` and `¬x`), and confirm
         // the solver reports UNSAT under assumptions.
         //
@@ -304,7 +358,7 @@ mod tests {
         // return). A non-empty core therefore requires the conflict to
         // arise from the assumptions themselves at a decision level > 0,
         // which is exactly what the mutual-exclusion encoding produces.
-        // This is the encoding contract `explain_rejection` (configflux-kv5d)
+        // This is the encoding contract `explain_rejection`
         // must honour: model the rejection so the conflicting selections
         // are assumptions, not level-0 unit facts.
         let mut backend = BatsatBackend::new_solver();
@@ -400,6 +454,43 @@ mod tests {
                 "sat literal references a variable this backend never issued"
             ))
         );
+    }
+
+    #[test]
+    fn model_value_reports_the_last_satisfying_model() {
+        let mut backend = BatsatBackend::new_solver();
+        let x = backend.new_var();
+        let y = backend.new_var();
+        assert_eq!(backend.model_value(x), None, "no solve yet");
+        // `¬x ∨ ¬y`, then `x`: the only model has x true and y false.
+        backend
+            .add_clause(&[SatLit::negative(x), SatLit::negative(y)])
+            .expect("add `¬x ∨ ¬y`");
+        let sat = backend.solve_with_assumptions(&[SatLit::positive(x)]);
+        assert_eq!(sat, Ok(SatOutcome::Sat));
+        assert_eq!(backend.model_value(x), Some(true));
+        assert_eq!(backend.model_value(y), Some(false));
+        let flipped = backend.solve_with_assumptions(&[SatLit::positive(y)]);
+        assert_eq!(flipped, Ok(SatOutcome::Sat));
+        assert_eq!(backend.model_value(x), Some(false), "the newest model is read");
+        assert_eq!(backend.model_value(y), Some(true));
+        assert_eq!(backend.model_value(SatVar(9_999)), None, "forged handle");
+    }
+
+    #[test]
+    fn model_value_is_none_after_an_unsatisfiable_solve() {
+        let mut backend = BatsatBackend::new_solver();
+        let x = backend.new_var();
+        let y = backend.new_var();
+        backend
+            .add_clause(&[SatLit::negative(x), SatLit::negative(y)])
+            .expect("add `¬x ∨ ¬y`");
+        let sat = backend.solve_with_assumptions(&[SatLit::positive(x)]);
+        assert_eq!(sat, Ok(SatOutcome::Sat));
+        let both = [SatLit::positive(x), SatLit::positive(y)];
+        assert_eq!(backend.solve_with_assumptions(&both), Ok(SatOutcome::Unsat));
+        assert_eq!(backend.model_value(x), None, "no model after an unsat solve");
+        assert_eq!(backend.model_value(y), None);
     }
 
     #[test]

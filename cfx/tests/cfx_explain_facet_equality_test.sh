@@ -2,7 +2,7 @@
 # SPDX-License-Identifier: BUSL-1.1
 #
 # sh_test wrapper for the `cfx explain` facet-equality attribution check
-# (configflux-secb.2 / ADR-0057 §D5). Resolves the real compiler and cfx
+# (ADR-0057 §D5). Resolves the real compiler and cfx
 # binaries plus the committed `s_facet_equality` scenario pack from runfiles,
 # then hands them to the Python driver. Mirrors the runfiles-resolution pattern
 # of the cfx explain differential sh_test.

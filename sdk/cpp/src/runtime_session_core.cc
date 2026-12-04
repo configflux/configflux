@@ -2,7 +2,10 @@
 
 #include "configflux/sdk/runtime_session.h"
 
+#include <string>
 #include <utility>
+
+#include "configflux/sdk/protocol_version.h"
 
 namespace configflux::sdk {
 
@@ -12,6 +15,14 @@ std::string StatusMessage(const char* prefix, RuntimeSdkStatus status) {
   std::string message(prefix);
   message.append(": ");
   message.append(RuntimeSdkStatusName(status));
+  return message;
+}
+
+std::string ProtocolSchemaMismatchMessage(uint32_t runtime_schema_version) {
+  std::string message("SDK built for protocol schema ");
+  message.append(std::to_string(kProtocolSchemaVersion));
+  message.append(", runtime speaks ");
+  message.append(std::to_string(runtime_schema_version));
   return message;
 }
 
@@ -93,6 +104,19 @@ RuntimeOpenResult RuntimeSession::Open(std::string_view runtime_open_request_jso
     result.status = handshake_status;
     result.message = StatusMessage("abi handshake failed", handshake_status);
     return result;
+  }
+
+  // ADR-0065 D5: a runtime that speaks another protocol schema would accept
+  // this open and then refuse every request with a code the caller never
+  // chose, so refuse the pairing here with both numbers. The accessor is
+  // optional (ABI 1.4+); a table that leaves it unbound skips the check.
+  if (api_.protocol_schema_version != nullptr) {
+    const uint32_t runtime_schema_version = api_.protocol_schema_version();
+    if (runtime_schema_version != kProtocolSchemaVersion) {
+      result.status = RuntimeSdkStatus::kVersionMismatch;
+      result.message = ProtocolSchemaMismatchMessage(runtime_schema_version);
+      return result;
+    }
   }
 
   std::string request(runtime_open_request_json);

@@ -10,9 +10,9 @@
 // (oxidd-audit.md §7.5); violating it is a license- and audit-relevant
 // change, and reviewers should reject such diffs on sight.
 //
-// Scope: configflux-8dm.1 wired the M0 scaffolding surface
+// Scope: the M0 scaffolding surface
 // (`new_session`, `mk_const`, `is_false`, `is_true`, `backend_id`);
-// 8dm.2 added `deserialize_bdd`; 8dm.3 added `is_var_sat_under` for the
+// `deserialize_bdd`; and `is_var_sat_under` for the
 // `valid_options` cofactor walk. The full oxidd-audit §6 surface
 // (`and`/`or`/`not`/`xor`/`implies`, `restrict`, `sat_count`, etc.)
 // lands in subsequent M1 tasks as the trait grows. Each addition is a
@@ -53,7 +53,7 @@ const DEFAULT_INNER_NODE_CAPACITY: usize = 1024;
 
 /// Headroom multiplier on `CapacityHints::max_nodes` so the
 /// `manager-index` table has room for `is_var_sat_under` cofactor
-/// nodes. 8x covers the M1 query surface (configflux-8dm.7 gate).
+/// nodes. 8x covers the M1 query surface (the M1 go/no-go gate).
 const INNER_NODE_HEADROOM_MULTIPLIER: usize = 8;
 
 /// Default worker-pool thread count. oxidd's `multi-threading` feature
@@ -140,9 +140,9 @@ impl SolverBackend for OxiddBackend {
         hints: CapacityHints,
     ) -> Result<Self, BackendError> {
         // `hints.max_nodes` is a lower-bound floor (M0 fallback +
-        // configflux-8dm.3 cofactor headroom); the headroom
+        // `valid_options` cofactor headroom); the headroom
         // multiplier above leaves room for the intermediate nodes a
-        // 10k cofactor walk produces (configflux-8dm.7 gate).
+        // 10k cofactor walk produces (the M1 go/no-go gate).
         let inner_nodes = hints
             .max_nodes
             .max(DEFAULT_INNER_NODE_CAPACITY)
@@ -150,7 +150,7 @@ impl SolverBackend for OxiddBackend {
             .unwrap_or(usize::MAX);
         let apply_cache = DEFAULT_APPLY_CACHE_CAPACITY;
 
-        // configflux-9pjy.4 / ADR-0039 §6: honour the soft budget's
+        // ADR-0039 §6: honour the soft budget's
         // requested worker-pool size when set, falling back to
         // `DEFAULT_THREAD_COUNT` when unset. oxidd's `multi-threading`
         // feature spins a rayon pool at manager construction time, so this
@@ -354,7 +354,7 @@ impl SolverBackend for OxiddBackend {
         // exclusive manager borrow. The returned range is the VarNo block we
         // index with the on-disk `var_index`. The vector is cached on
         // `self.var_functions` so per-variable cofactor queries in
-        // `valid_options` (configflux-8dm.3) can look up the literal function
+        // `valid_options` can look up the literal function
         // without re-entering the manager.
         //
         // This runs BEFORE the trivial-terminal fast path below. A root that
@@ -501,6 +501,7 @@ mod tests {
     //! coverage — which proves that no oxidd type leaks across the crate
     //! boundary — lives in `solver/tests/round_trip_empty.rs`.
     use super::*;
+    use oxidd::{HasWorkers, WorkerPool};
 
     #[test]
     fn new_session_seeds_constant_slots() {
@@ -573,46 +574,27 @@ mod tests {
 
     #[test]
     fn new_session_honors_capacity_hints_threads() {
-        // configflux-9pjy.4 / ADR-0039 §6: the runtime solver session
+        // ADR-0039 §6: the runtime solver session
         // worker-pool size must come from `CapacityHints::threads` when
-        // set, not the hardcoded `DEFAULT_THREAD_COUNT`. We cannot read
-        // oxidd's worker count back through the public API, so this test
-        // pins the *observable* contract: a session constructed with an
-        // explicit thread count builds successfully and runs a real apply
-        // (rebuilding a 1-variable BDD and cofactoring it) on the
-        // multi-worker manager. A regression that ignored `threads` and
-        // hardcoded 1 would still pass; a regression that mis-wired the
-        // value (e.g. passed 0, which oxidd rejects) would panic or fail
-        // here. The default-None fallback is covered by the other tests,
-        // which all construct with `DEFAULT_THREAD_COUNT` implicitly.
+        // set, not the hardcoded `DEFAULT_THREAD_COUNT`. A session
+        // constructed with an explicit thread count must build, report
+        // that many workers, and run a real apply (rebuilding a 1-variable
+        // BDD and cofactoring it) on the multi-worker manager.
         let hints = CapacityHints {
             max_nodes: 1024,
             threads: Some(2),
         };
         let mut backend = OxiddBackend::new_session(VariableOrder::empty(), hints)
             .expect("new_session must succeed with an explicit thread count");
+        let workers = backend.manager.workers().current_num_threads();
+        assert_eq!(workers, 2, "Some(2) must size the worker pool to two threads");
 
         // Rebuild a trivial single-variable BDD (x0) so the multi-worker
         // manager actually performs an allocation + a cofactor query.
         let nodes = vec![
-            BddNode {
-                var_index: TERMINAL_VAR_INDEX,
-                low_id: TERMINAL_FALSE,
-                high_id: TERMINAL_FALSE,
-                flags: 0,
-            },
-            BddNode {
-                var_index: TERMINAL_VAR_INDEX,
-                low_id: TERMINAL_TRUE,
-                high_id: TERMINAL_TRUE,
-                flags: 0,
-            },
-            BddNode {
-                var_index: 0,
-                low_id: 0,
-                high_id: 1,
-                flags: 0,
-            },
+            node(TERMINAL_VAR_INDEX, TERMINAL_FALSE, TERMINAL_FALSE),
+            node(TERMINAL_VAR_INDEX, TERMINAL_TRUE, TERMINAL_TRUE),
+            node(0, 0, 1),
         ];
         let root = backend
             .deserialize_bdd(1, &nodes, 2)
@@ -625,9 +607,31 @@ mod tests {
         );
     }
 
+    fn node(var_index: u32, low_id: u32, high_id: u32) -> BddNode {
+        BddNode {
+            var_index,
+            low_id,
+            high_id,
+            flags: 0,
+        }
+    }
+
+    #[test]
+    fn new_session_threads_none_or_zero_falls_back_to_default() {
+        // `None` and the degenerate `Some(0)` must both collapse to the
+        // single-worker default rather than reach oxidd's zero-pool panic.
+        for threads in [None, Some(0)] {
+            let hints = CapacityHints { threads, ..CapacityHints::default() };
+            let backend = OxiddBackend::new_session(VariableOrder::empty(), hints)
+                .expect("new_session must succeed");
+            let workers = backend.manager.workers().current_num_threads();
+            assert_eq!(workers, DEFAULT_THREAD_COUNT as usize, "threads={threads:?}");
+        }
+    }
+
     #[test]
     fn deserialize_trivial_true_root_still_registers_declared_variables() {
-        // configflux-5zqr (ADR-0047 Amendment 1): a declaration-only declared
+        // ADR-0047 Amendment 1: a declaration-only declared
         // facet's synthesized clauses are all symbol-introduction tautologies, so
         // the emitted BDD root reduces to ⊤ while the symbol table still names
         // `var_count` variables. `deserialize_bdd` must register those variables
@@ -647,18 +651,8 @@ mod tests {
         // emits; the root names the ⊤ terminal directly, so the fast path is
         // taken and no interior node references either variable.
         let nodes = vec![
-            BddNode {
-                var_index: TERMINAL_VAR_INDEX,
-                low_id: TERMINAL_FALSE,
-                high_id: TERMINAL_FALSE,
-                flags: 0,
-            },
-            BddNode {
-                var_index: TERMINAL_VAR_INDEX,
-                low_id: TERMINAL_TRUE,
-                high_id: TERMINAL_TRUE,
-                flags: 0,
-            },
+            node(TERMINAL_VAR_INDEX, TERMINAL_FALSE, TERMINAL_FALSE),
+            node(TERMINAL_VAR_INDEX, TERMINAL_TRUE, TERMINAL_TRUE),
         ];
         let root = backend
             .deserialize_bdd(2, &nodes, TERMINAL_TRUE)

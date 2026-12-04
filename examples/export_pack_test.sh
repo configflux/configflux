@@ -1,7 +1,7 @@
 #!/usr/bin/env bash
 # Bazel sh_test for examples/export_pack.sh, the reference N-chunk CUE
 # exporter, and the DRIFT GUARD for examples/06-catalogue-polyrepo's committed
-# JSON (configflux-dkmm.6).
+# JSON.
 #
 # Two guards live in this repository and they cover different layouts. Do not
 # confuse them:
@@ -56,7 +56,7 @@ export CUE="${CUE_BIN}"
 # examples/ tree is redistributed by copying the package wholesale into another
 # directory, where it becomes a package of its own: its runfiles hold the data
 # under that directory and there is no _main/examples to read. A workspace-root
-# path passes in this repository and fails in every copy (configflux-k5gt).
+# path passes in this repository and fails in every copy.
 # //examples:export_pack_relocated_test pins both layouts.
 EXAMPLES_DIR="$(cd -- "$(dirname -- "${BASH_SOURCE[0]}")" && pwd)"
 EX06="${EXAMPLES_DIR}/06-catalogue-polyrepo"

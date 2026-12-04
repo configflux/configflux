@@ -12,15 +12,33 @@ Usage:
 
 Description:
   Installs a non-root clang 18 bundle by downloading and unpacking Ubuntu
-  packages into a local directory.
+  packages into a directory of the current user.
 
 Defaults:
-  --toolchain-dir defaults to:
-    $CONFIGFLUX_CLANG_TOOLCHAIN_DIR or /tmp/configflux-clang-toolchain
+  --toolchain-dir defaults to $CONFIGFLUX_CLANG_TOOLCHAIN_DIR, else
+  $XDG_CACHE_HOME/configflux/clang-toolchain when XDG_CACHE_HOME is an
+  absolute path, else $HOME/.cache/configflux/clang-toolchain.
 
-After installation, ConfigFlux clang wrappers will automatically discover and
-use the bundle.
+  The installer refuses a toolchain directory that the current user does not
+  own or that group or others can write. Never point it at a shared
+  directory such as /tmp.
+
+After installation, the ConfigFlux clang wrapper discovers and uses the
+bundle. Bazel's --config=clang_cpp uses it only after you add the three lines
+the installer prints to $HOME/.bazelrc; until then it uses the system clang.
 EOF
+}
+
+# print_bazelrc_opt_in: the clang_cpp search path with this bundle in front,
+# as three lines for $HOME/.bazelrc. Bazel reads that file after the
+# workspace .bazelrc, so these values win over its system-only search path.
+print_bazelrc_opt_in() {
+  local flag
+  echo
+  echo "To build with this bundle under --config=clang_cpp, add these lines to \$HOME/.bazelrc:"
+  for flag in repo_env action_env host_action_env; do
+    printf 'build:clang_cpp --%s=PATH=%s/bin:/usr/local/bin:/usr/bin:/bin\n' "${flag}" "${toolchain_dir}"
+  done
 }
 
 package_is_available() {
@@ -67,6 +85,7 @@ build_download_packages() {
     "clang-18" \
     "libclang-common-18-dev" \
     "libclang-cpp18" \
+    "libclang-rt-18-dev" \
     "libclang1-18" \
     "libgc1" \
     "${libicu_package}" \
@@ -113,7 +132,11 @@ compute_local_lib_path() {
   local -A seen=()
 
   if command -v dpkg-architecture >/dev/null 2>&1; then
-    multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+    # dpkg-architecture learns the host type by running "$CC -dumpmachine"
+    # (gcc when CC is unset). With CC=clang and this directory first on PATH
+    # that is this launcher, which would re-enter itself without bound, so
+    # probe without CC and CXX.
+    multiarch="$(unset CC CXX; dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
   fi
 
   if [[ -n "${multiarch}" ]]; then
@@ -178,7 +201,11 @@ compute_local_lib_path() {
   local -A seen=()
 
   if command -v dpkg-architecture >/dev/null 2>&1; then
-    multiarch="$(dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
+    # dpkg-architecture learns the host type by running "$CC -dumpmachine"
+    # (gcc when CC is unset). With CC=clang and this directory first on PATH
+    # that is this launcher, which would re-enter itself without bound, so
+    # probe without CC and CXX.
+    multiarch="$(unset CC CXX; dpkg-architecture -qDEB_HOST_MULTIARCH 2>/dev/null || true)"
   fi
 
   if [[ -n "${multiarch}" ]]; then
@@ -234,8 +261,9 @@ EOF
 
 main() {
   local -a packages=()
+  local requested_dir vetted_dir vet_status=0
 
-  toolchain_dir="$(configflux_clang_toolchain_dir)"
+  requested_dir="$(configflux_clang_toolchain_dir)"
 
   while [[ $# -gt 0 ]]; do
     case "$1" in
@@ -244,7 +272,7 @@ main() {
           echo "error: --toolchain-dir requires a value" >&2
           return 2
         fi
-        toolchain_dir="$2"
+        requested_dir="$2"
         shift 2
         ;;
       -h|--help)
@@ -258,6 +286,15 @@ main() {
         ;;
     esac
   done
+
+  if [[ -z "${requested_dir}" ]]; then
+    echo "error: no toolchain directory: pass --toolchain-dir, or set CONFIGFLUX_CLANG_TOOLCHAIN_DIR, XDG_CACHE_HOME or HOME" >&2
+    return 2
+  fi
+
+  # Nothing this installer creates may be writable by group or others,
+  # whatever umask the caller runs under.
+  umask 022
 
   if ! command -v apt >/dev/null 2>&1; then
     echo "error: apt is required to bootstrap clang in this environment" >&2
@@ -274,6 +311,23 @@ main() {
     return 1
   fi
 
+  if [[ ! -e "${requested_dir}" && ! -L "${requested_dir}" ]]; then
+    if ! mkdir -p -- "${requested_dir}"; then
+      echo "error: cannot create toolchain directory ${requested_dir}" >&2
+      return 1
+    fi
+  fi
+
+  # Vet the directory before anything in it runs and before anything is
+  # deleted or written there; from here on only its canonical path is used.
+  vetted_dir="$(configflux_clang_vetted_toolchain_dir "${requested_dir}")" || vet_status=$?
+  if [[ ${vet_status} -ne 0 ]]; then
+    echo "error: refusing toolchain directory ${requested_dir}: ${vetted_dir:-not found}" >&2
+    echo "hint: pass --toolchain-dir, or set CONFIGFLUX_CLANG_TOOLCHAIN_DIR, to a directory on a local disk that you own and that group and others cannot write" >&2
+    return 1
+  fi
+  toolchain_dir="${vetted_dir}"
+
   root_dir="${toolchain_dir}/root"
   packages_dir="${toolchain_dir}/pkgs"
   bin_dir="${toolchain_dir}/bin"
@@ -285,6 +339,7 @@ main() {
       install_shims
       echo "clang bundle already installed at ${toolchain_dir}"
       echo "  shims:   ${bin_dir}/clang, ${bin_dir}/clang++"
+      print_bazelrc_opt_in
       return 0
     fi
   fi
@@ -320,6 +375,7 @@ main() {
   echo "  clang:   ${clang_path}"
   echo "  clang++: ${clangxx_path}"
   echo "  shims:   ${bin_dir}/clang, ${bin_dir}/clang++"
+  print_bazelrc_opt_in
 }
 
 if [[ "${BASH_SOURCE[0]}" == "$0" ]]; then

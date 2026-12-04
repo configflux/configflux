@@ -1,0 +1,7 @@
+features
+    "My Root"
+        optional
+            "1st"
+            "x-y"
+constraints
+    "1st" => "x-y"

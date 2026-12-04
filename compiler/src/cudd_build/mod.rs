@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// CUDD-side BDD construction path for the compiler (configflux-wbzw,
-// implementing ADR-0011 + Amendment 1).
+// CUDD-side BDD construction path for the compiler,
+// implementing ADR-0011 + Amendment 1.
 //
 // # Purpose
 //
@@ -44,7 +44,7 @@
 //
 // 5. Walk the root via complement-edge-erasing post-order DFS
 //    (cribbed from `solver/src/cudd_translate.rs::cudd_to_canonical` —
-//    intentional copy per architect critique on configflux-wbzw; do
+//    intentional copy per architect critique; do
 //    NOT extract a shared crate).
 //
 // 6. Encode the resulting node table into the ADR-0005 §4 byte layout
@@ -97,7 +97,7 @@ use cudd_sys::cudd::{
     Cudd_Regular, Cudd_SetMaxCacheHard, Cudd_T, Cudd_bddAnd, Cudd_bddIthVar, Cudd_bddOr,
     CUDD_CACHE_SLOTS, CUDD_UNIQUE_SLOTS,
 };
-// Test-only readback (configflux-xh57): test-gated to avoid an
+// Test-only readback: test-gated to avoid an
 // unused-import warning in the production build.
 #[cfg(test)]
 use cudd_sys::cudd::Cudd_ReadMaxCacheHard;
@@ -112,8 +112,8 @@ use checkpoint::{emit_if_enabled, CheckpointSnapshot};
 
 // ---------------------------------------------------------------------
 // ADR-0005 §4 byte-format constants (intentional duplication of the
-// constants in `compiler/src/ccm_emitter/bdd.rs`. Per architect critique
-// on configflux-wbzw, the ~50 LOC of post-ADR-0005-stable code is
+// constants in `compiler/src/ccm_emitter/bdd.rs`. Per architect critique,
+// the ~50 LOC of post-ADR-0005-stable code is
 // accepted as duplication; extracting a shared codec is premature.)
 // ---------------------------------------------------------------------
 
@@ -132,8 +132,8 @@ const DEFAULT_UNIQUE_SLOTS: c_uint = CUDD_UNIQUE_SLOTS;
 const DEFAULT_CACHE_SLOTS: c_uint = CUDD_CACHE_SLOTS;
 const DEFAULT_MAX_MEMORY: usize = 0;
 
-// Soft resource budget → CUDD apply-cache cap (configflux-xh57,
-// ADR-0039 Amendment 1). The in-crate `BddBuilder` bounds its per-table
+// Soft resource budget → CUDD apply-cache cap
+// (ADR-0039 Amendment 1). The in-crate `BddBuilder` bounds its per-table
 // `memo_cap`; the CUDD path runs its own unified computed cache, capped
 // here via `Cudd_SetMaxCacheHard` (a soft entry cap — not
 // `Cudd_SetMaxMemory`, which would return NULL on breach and turn the
@@ -185,8 +185,8 @@ type SymbolIndex<'a> = &'a BTreeMap<String, u32>;
 /// Returns the same byte layout as
 /// `compiler::ccm_emitter::bdd::BddBuilder::serialize`. The two paths
 /// are not guaranteed byte-identical (different reduce/canonisation
-/// internals produce different node orderings — ADR-0011 §3 and
-/// ADR-0004 dwwv §3 addendum); they ARE guaranteed semantically
+/// internals produce different node orderings — ADR-0011 §3 and the
+/// ADR-0004 §3 addendum that adopted CUDD); they ARE guaranteed semantically
 /// equivalent (same valid_options, same satisfying assignments).
 pub(crate) fn build_bdd_bin_via_cudd(
     expressions: &[ConditionExpr],
@@ -201,7 +201,7 @@ pub(crate) fn build_bdd_bin_via_cudd(
         .map(|(i, (tag, value))| (format!("{tag}.{value}"), i as u32))
         .collect();
 
-    // configflux-xh57: map the derived per-table `memo_cap` to a CUDD
+    // Map the derived per-table `memo_cap` to a CUDD
     // computed-cache hard cap (applied in `CuddBuilder::new`). `None`
     // keeps CUDD's default; byte-neutral either way.
     let cudd_cache_cap = derive_cudd_cache_cap(memo_cap);
@@ -210,12 +210,12 @@ pub(crate) fn build_bdd_bin_via_cudd(
     let mut builder = CuddBuilder::new(var_count, cudd_cache_cap)
         .context("initialise CUDD manager for CUDD-path BDD construction")?;
 
-    // configflux-vfx4 telemetry: wall-clock the AND-fold loop and the
+    // Telemetry: wall-clock the AND-fold loop and the
     // serialize pass when `CONFIGFLUX_CUDD_BUILDER_PROFILE` is set.
     // Unconditional `Instant::now()` reads are sub-microsecond on Linux
     // and add nothing measurable to a 10k × 50/50 build that takes
     // hundreds of seconds. The block is the CUDD-path analogue of
-    // `BddBuilder::dump_profile` (configflux-d49v), but the metric is
+    // `BddBuilder::dump_profile`, but the metric is
     // CUDD's native `Cudd_ReadPeakNodeCount` / `Cudd_ReadKeys` rather
     // than the in-crate `unique.len()` — CUDD owns its unique table.
     let apply_start = Instant::now();
@@ -223,7 +223,7 @@ pub(crate) fn build_bdd_bin_via_cudd(
     // AND-fold all expressions. CUDD manages its apply cache
     // internally (no `clear_memos`-style reset needed); per-clause
     // `maybe_checkpoint` emits CUDD-CHECKPOINT for the kill-survivor
-    // trace (configflux-8l3b).
+    // trace.
     let mut root = builder.constant_true();
     for (clause_index, expr) in expressions.iter().enumerate() {
         let clause = builder.compile_expr(expr, &index)?;
@@ -241,7 +241,7 @@ pub(crate) fn build_bdd_bin_via_cudd(
     let bytes = builder.serialize(root, var_count)?;
     let serialize_wall = serialize_start.elapsed();
 
-    // configflux-vfx4: emit the CUDD-side profile block before
+    // Emit the CUDD-side profile block before
     // teardown (Cudd_Quit invalidates the manager pointer). Gated by
     // the same env-var convention as the in-crate BDD-PROFILE block.
     builder.dump_profile(
@@ -294,7 +294,7 @@ impl CuddBuilder {
     /// Initialise a fresh CUDD manager with `var_count` variables
     /// pre-allocated. Dynamic reordering is explicitly disabled.
     ///
-    /// `cudd_cache_cap` (configflux-xh57 / ADR-0039 Amendment 1) is the
+    /// `cudd_cache_cap` (ADR-0039 Amendment 1) is the
     /// soft budget's derived computed-cache hard cap, in entries. `None`
     /// leaves CUDD's default (byte-identical unbudgeted build); a `Some`
     /// value is applied via `Cudd_SetMaxCacheHard` — byte-neutral, see
@@ -328,7 +328,7 @@ impl CuddBuilder {
         // SAFETY: `manager` is freshly-initialised and non-null.
         unsafe { Cudd_AutodynDisable(manager.as_ptr()) };
 
-        // configflux-xh57: apply the soft budget's derived cache cap, when
+        // Apply the soft budget's derived cache cap, when
         // set. AFTER `Cudd_AutodynDisable` (load-bearing for byte-stability)
         // and BEFORE any apply. `None` skips the call (CUDD default). The
         // cap only bounds cache growth; the unique table is untouched.
@@ -372,10 +372,10 @@ impl CuddBuilder {
     }
 
     /// Emit a structured `CUDD-PROFILE:` block on stderr if the env
-    /// var `CONFIGFLUX_CUDD_BUILDER_PROFILE` is set
-    /// (configflux-vfx4). Called once at end of build, before
+    /// var `CONFIGFLUX_CUDD_BUILDER_PROFILE` is set.
+    /// Called once at end of build, before
     /// `Cudd_Quit` — the manager pointer is required to be live.
-    /// Mirrors `BddBuilder::dump_profile` (configflux-d49v) in shape;
+    /// Mirrors `BddBuilder::dump_profile` in shape;
     /// the "peak unique.len()" analogue for the CUDD path is
     /// `Cudd_ReadPeakNodeCount`, since CUDD owns its unique table.
     ///
@@ -419,7 +419,7 @@ impl CuddBuilder {
         );
     }
 
-    /// Periodic CUDD-CHECKPOINT (configflux-8l3b). FFI reads stay here
+    /// Periodic CUDD-CHECKPOINT. FFI reads stay here
     /// (single-importer rule, ADR-0011 + Amendment 1 §A1.3); the
     /// env-gate / RSS / format logic is in sibling `checkpoint.rs`.
     fn maybe_checkpoint(&self, clause_count: u64, build_start: Instant) {
@@ -462,7 +462,7 @@ impl CuddBuilder {
         zero
     }
 
-    /// Read back the manager's `maxCacheHard` (entries). configflux-xh57:
+    /// Read back the manager's `maxCacheHard` (entries). This
     /// lets the test suite assert the derived cap reached the manager (the
     /// budget is not a silent no-op on the cudd path).
     #[cfg(test)]
@@ -597,7 +597,7 @@ impl CuddBuilder {
             // each apply we drop the refs on both operands — exactly the
             // ref/deref discipline the binary `Or` arm above uses. For
             // `N = 1` the loop yields `c_1` unchanged. Empty lists are
-            // rejected by the parser (configflux-ccs.3); the `None`-accumulator
+            // rejected by the parser; the `None`-accumulator
             // fallback returns constant-false and is unreachable through it.
             ConditionExpr::AnyOf(args) => {
                 let mut acc: Option<NonNull<DdNode>> = None;
@@ -624,8 +624,8 @@ impl CuddBuilder {
             // left-associative from `c_1` (ADR-0006 §5, pinned fold direction).
             // `self.and` returns a freshly reffed node, so each apply drops the
             // refs on both operands — the ref/deref discipline of the binary
-            // `And` arm. `N = 1` yields `c_1`; empty lists are parser-rejected
-            // (configflux-ccs.3), the `None` fallback returns constant-true.
+            // `And` arm. `N = 1` yields `c_1`; empty lists are parser-rejected,
+            // the `None` fallback returns constant-true.
             ConditionExpr::AllOf(args) => {
                 let mut acc: Option<NonNull<DdNode>> = None;
                 for child in args {
@@ -646,7 +646,7 @@ impl CuddBuilder {
                 }
             }
             // `exactly_one_of(e_1, …, e_N)` — at-least-one (OR) ∧ pairwise
-            // at-most-one (AMO) (ADR-0006 §4, configflux-ccs.6), mirroring the
+            // at-most-one (AMO) (ADR-0006 §4), mirroring the
             // native backend in lock-step. Logical meaning: exactly one child
             // holds. Built in the ADR-0006 §5 pinned order:
             //   1. lower each child `e_i` to `c_i` ONCE, ascending `Vec` index;
@@ -691,7 +691,7 @@ impl CuddBuilder {
                         }
                     });
                 }
-                // Empty `args` is parser-rejected (configflux-ccs.3); the
+                // Empty `args` is parser-rejected; the
                 // constant-false fallback keeps the function total.
                 let alo = match alo {
                     Some(node) => node,
@@ -730,7 +730,7 @@ impl CuddBuilder {
                 }
                 Ok(result)
             }
-            // configflux-secb.2 / ADR-0057 §D5: expanded into the
+            // ADR-0057 §D5: expanded into the
             // `And`/`Or`/`Not`/`Predicate` fragment by
             // `ccm_emitter::parse_condition_model` before either backend sees
             // it, because the pairwise equivalence it denotes ranges over the
@@ -787,7 +787,7 @@ impl CuddBuilder {
         // as `cudd_translate::cudd_to_canonical`. We inline it here
         // instead of calling the solver-side function for two reasons:
         // (1) ADR-0003 §2 forbids `compiler` depending on `solver`;
-        // (2) per architect critique on configflux-wbzw, the
+        // (2) per architect critique, the
         // duplication is acceptable — extracting a shared crate is
         // premature for ~50 LOC of post-ADR-0005-stable code.
         //
@@ -858,7 +858,7 @@ impl Drop for CuddBuilder {
 // CUDD-rooted DAG walk producing the ADR-0005 §4 canonical node table.
 // Cribbed (intentional copy, NOT extracted) from
 // `solver/src/cudd_translate.rs::cudd_to_canonical` per architect
-// critique on configflux-wbzw. Sized at ~50 LOC of post-ADR-0005-stable
+// critique. Sized at ~50 LOC of post-ADR-0005-stable
 // code; the architect's verdict is that extracting a shared crate is
 // premature for that span. ADR-0003 §2 also forbids compiler->solver
 // imports, which would block any shared-crate option anyway.
@@ -993,7 +993,7 @@ unsafe fn visit(
 // ---------------------------------------------------------------------
 // Byte emission helper — copy of
 // `compiler::ccm_emitter::bdd::push_node`. Sized at ~5 lines; per
-// architect critique on configflux-wbzw, this duplication is accepted
+// architect critique, this duplication is accepted
 // alongside the serialize-shape duplication above.
 // ---------------------------------------------------------------------
 

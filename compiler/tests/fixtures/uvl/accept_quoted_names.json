@@ -1,0 +1,44 @@
+{
+  "constraints": {
+    "ctc_1": {
+      "condition": "!(f_1st == 'on') || (x_y == 'on')"
+    },
+    "root_on": {
+      "condition": "my_root == 'on'"
+    },
+    "tree_f_1st": {
+      "condition": "!(f_1st == 'on') || my_root == 'on'"
+    },
+    "tree_x_y": {
+      "condition": "!(x_y == 'on') || my_root == 'on'"
+    }
+  },
+  "facets": {
+    "f_1st": {
+      "default": "off",
+      "doc": "1st",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "my_root": {
+      "default": "off",
+      "doc": "My Root",
+      "values": [
+        "off",
+        "on"
+      ]
+    },
+    "x_y": {
+      "default": "off",
+      "doc": "x-y",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "accept_quoted_names",
+  "version": "0.0.0"
+}

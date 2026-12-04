@@ -59,7 +59,7 @@ pub fn resolve_from_selection(request: ResolveFromSelectionRequest) -> ResolveRe
         }
     };
 
-    // configflux-8nhr: the package, read ONCE for this whole call. The screen
+    // The package, read ONCE for this whole call. The screen
     // below, the resolve model after it and the closed-facet table at the end
     // each used to read the index and open every chunk for themselves — three
     // index reads and six opens of every chunk file, all of them returning the
@@ -148,7 +148,7 @@ pub fn resolve_from_selection(request: ResolveFromSelectionRequest) -> ResolveRe
         }
     };
 
-    // configflux-v93p: fail closed on an `implied_choices` entry the model does
+    // Fail closed on an `implied_choices` entry the model does
     // not declare, or whose value falls outside that facet's declared domain —
     // BEFORE the seeding below puts it into the assignment `evaluate_constraints`
     // reads. Nothing has been computed at this point, so the envelope carries the
@@ -213,7 +213,7 @@ pub fn resolve_from_selection(request: ResolveFromSelectionRequest) -> ResolveRe
         assignment.insert(facet.clone(), option.clone());
     }
 
-    // ADR-0054 §2/§6 (configflux-4sjk): FAIL CLOSED on a selection that violates
+    // ADR-0054 §2/§6: FAIL CLOSED on a selection that violates
     // a declared policy. This is the resolve surface's half of "every declared
     // constraint must hold in every resolved configuration" — evaluated HERE,
     // after default auto-bind (ADR-0047 §5) and before `resolve_scoped`, because
@@ -372,7 +372,7 @@ pub fn resolve_from_selection(request: ResolveFromSelectionRequest) -> ResolveRe
 
     // ADR-0060 D8.3: the resolver is the last party in the chain that holds a
     // `ModelHandle`, so it is where the closed-facet table is computed. It is
-    // built from the package this call already read (configflux-8nhr), so it
+    // built from the package this call already read, so it
     // costs no read at all and brings in no new inputs — where D8.3 was written
     // this was "one read on an already-I/O-bound path".
     //
@@ -399,7 +399,7 @@ pub fn resolve_from_selection(request: ResolveFromSelectionRequest) -> ResolveRe
     )
 }
 
-/// configflux-v93p: screen caller-supplied `implied_choices` against the model
+/// Screen caller-supplied `implied_choices` against the model
 /// before any of it reaches the constraint-evaluation assignment. One
 /// diagnostic per offending entry; an empty vector means every entry is
 /// admissible.

@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-2yiq: a non-finite float must never reach a hash pre-image.
+//! A non-finite float must never reach a hash pre-image.
 //!
 //! TOML 1.0 admits `nan`, `+nan`, `-nan`, `inf`, `+inf` and `-inf` as float
 //! literals, and `schema::Value::Float(f64)` accepts every one of them. Every
@@ -140,6 +140,7 @@ fn compile_chunk(chunk: &str, output_dir: &Path) -> CompileResult {
         }],
         output_dir: Some(output_dir.to_string_lossy().into_owned()),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     })
@@ -461,7 +462,7 @@ fn serde_json_flattens_every_non_finite_float_to_null() {
 }
 
 // Collision-proof temp-dir naming shared with the other `compiler/tests/`
-// crates; see `temp_dirs.rs` (configflux-rvpb).
+// crates; see `temp_dirs.rs`.
 #[path = "temp_dirs.rs"]
 mod temp_dirs;
 

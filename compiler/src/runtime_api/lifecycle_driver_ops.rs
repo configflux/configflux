@@ -1,11 +1,11 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Active override-lifecycle driver (configflux-ccql.4, ADR-0037, design doc
+// Active override-lifecycle driver (ADR-0037, design doc
 // sec 6 + sec 8).
 //
 // Today `apply_due_auto_resets` (shared_ops.rs) is LAZY (evaluated only inside
 // other ops) and INTENT-BLIND (it unconditionally reverts every due entry). The
-// per-host agent (ccql.3) supplies the ACTIVE driver: a real timer fires this
+// per-host agent supplies the ACTIVE driver: a real timer fires this
 // op on schedule. This op is the intent-aware analogue of the lazy reset — it
 // drives the EXISTING pure decision table `override_terminal_outcome`
 // (override_intent.rs) per due entry and branches on the governing invariant:
@@ -16,7 +16,7 @@
 //   - an outcome that is NOT silent (a compensating Survive / Escalate /
 //     Surface / Carry / AbsorbAndLog) is NEVER reverted. The override stays
 //     live and is brought home as an OBSERVABLE, state-gated event: a durable
-//     `RuntimeAuditEventKind::Escalation` audit event (which the ccql.5
+//     `RuntimeAuditEventKind::Escalation` audit event (which the
 //     reporting path already exports) plus an `OverrideEscalated` runtime
 //     event. The due schedule entry is then dropped so it does not re-fire on
 //     every tick; the dirty overlay is untouched.
@@ -29,8 +29,8 @@
 // `//!` module docs, no per-file `use`; sibling types/helpers/constants are
 // referenced directly).
 
-/// Legacy default for the now-vestigial `terminal_event` request field
-/// (configflux-h6wc). The driver SELF-CLASSIFIES the terminal event per due
+/// Legacy default for the now-vestigial `terminal_event` request field.
+/// The driver SELF-CLASSIFIES the terminal event per due
 /// entry from the entry's persisted [`AutoResetDeadlineKind`], so this field is
 /// no longer consulted; it is retained only so requests serialized before
 /// self-classification (and existing callers) still deserialize/compile. The
@@ -39,8 +39,8 @@ fn default_driver_terminal_event() -> TerminalEvent {
     TerminalEvent::SessionLeaseExpiry
 }
 
-/// Request to actively drive the override lifecycle for all due entries
-/// (configflux-ccql.4). The caller (the agent's timer) supplies `now_unix_ms`
+/// Request to actively drive the override lifecycle for all due entries.
+/// The caller (the agent's timer) supplies `now_unix_ms`
 /// so active firing is deterministic and testable — this op does NOT read the
 /// wall clock for the due decision, unlike the lazy ops which inject
 /// `current_time_unix_ms()`.
@@ -51,7 +51,7 @@ pub struct DriveOverrideLifecycleRequest {
     /// Device-stamped current time. An entry is due iff its scheduled deadline
     /// is `<= now_unix_ms`.
     pub now_unix_ms: u64,
-    /// **Deprecated / vestigial (configflux-h6wc):** the driver now derives each
+    /// **Deprecated / vestigial:** the driver now derives each
     /// due entry's terminal event from its persisted [`AutoResetDeadlineKind`]
     /// (`reset_deadline_unix_ms` ⇒ lease, `hard_cap_deadline_unix_ms` ⇒ hard
     /// cap), so this caller-supplied selector is **ignored** for classification.
@@ -62,7 +62,7 @@ pub struct DriveOverrideLifecycleRequest {
     pub terminal_event: TerminalEvent,
 }
 
-/// Result of one active driver pass (configflux-ccql.4).
+/// Result of one active driver pass.
 #[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]
 pub struct DriveOverrideLifecycleResult {
     pub schema_version: u32,
@@ -117,7 +117,7 @@ fn drive_override_lifecycle_failed(
 ///
 /// The branch is driven entirely by the pure decision table: for each due entry
 /// the terminal event is SELF-CLASSIFIED from the entry's persisted
-/// `AutoResetDeadlineKind` (configflux-h6wc) and
+/// `AutoResetDeadlineKind` and
 /// `override_terminal_outcome(terminal_event, metadata.intent)` decides the
 /// outcome, with `TerminalOutcome::is_silent()` as the single switch — a silent
 /// outcome reverts, a non-silent outcome escalates. The request's
@@ -133,8 +133,7 @@ pub fn drive_override_lifecycle(
     let scope = snapshot.scope.clone();
     let now_unix_ms = request.now_unix_ms;
     // `request.terminal_event` is intentionally NOT read: the terminal event is
-    // self-classified per due entry from its persisted `AutoResetDeadlineKind`
-    // (configflux-h6wc).
+    // self-classified per due entry from its persisted `AutoResetDeadlineKind`.
 
     if request.schema_version != PRODUCT_SCHEMA_VERSION {
         return drive_override_lifecycle_failed(
@@ -199,8 +198,8 @@ pub fn drive_override_lifecycle(
             continue;
         };
 
-        // SELF-CLASSIFY the terminal event from the entry's persisted bound kind
-        // (configflux-h6wc): a lease-expiry entry fires SessionLeaseExpiry, a
+        // SELF-CLASSIFY the terminal event from the entry's persisted bound kind:
+        // a lease-expiry entry fires SessionLeaseExpiry, a
         // hard-cap entry fires HardCap — no caller-supplied selector. The pure
         // decision table then maps (terminal_event, intent) to the outcome.
         let terminal_event = terminal_event_for_deadline_kind(entry.kind);
@@ -331,7 +330,7 @@ fn escalate_compensating_entry(
     // generation, actor, reason, and intent are all preserved — only the
     // deadline matching THIS entry's kind is cleared, so
     // `normalize_runtime_snapshot_state` does not re-push the same schedule entry
-    // and re-escalate on the next tick (configflux-h6wc). A still-armed sibling
+    // and re-escalate on the next tick. A still-armed sibling
     // bound (e.g. the lease was surfaced; the hard cap remains as a later
     // backstop) is intentionally left intact. The override stays live until a
     // human (extend / promote / revert) acts on it.

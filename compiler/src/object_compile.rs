@@ -249,7 +249,7 @@ fn verify_object(
     validate_definition_inheritance_scoped(&repo.definitions, Scope::UnitLocal)?;
     validate_component_dependencies_scoped(&repo.components, Scope::UnitLocal)?;
     validate_catalogues(&repo.catalogues)?;
-    // configflux-2yiq. Unscoped on purpose: a non-finite float is unrepresentable
+    // Unscoped on purpose: a non-finite float is unrepresentable
     // in the canonical bytes wherever it is authored, so unlike the reference
     // rules around it there is nothing for the linker to resolve later. A unit
     // that carries one must not become an object at all — the object's chunk

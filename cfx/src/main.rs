@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // `cfx` — a unified one-shot presentation CLI over the ConfigFlux resolution
-// pipeline (ADR-0042). It ships the `resolve` verb (configflux-2awb.2 / CFX-1):
+// pipeline (ADR-0042). It ships the `resolve` verb (CFX-1):
 // open a compiled model, apply a selection, resolve, and export the resolved
 // snapshot to a directory in one command, printing the hash lineage; and the
-// `options` verb (configflux-2awb.4 / CFX-3): list every facet and its
+// `options` verb (CFX-3): list every facet and its
 // currently-valid options after a (possibly empty) partial selection.
 //
 // `cfx` is presentation only: it parses arguments, builds request envelopes,
@@ -403,7 +403,7 @@ fn run_explain<W: Write, E: Write>(args: ExplainArgs, stdout: &mut W, stderr: &m
         }
         // Same "unsatisfiable" verdict `cfx resolve` reaches, but explained
         // (exit 0, ADR-0042 §3): text names the unbound tag(s), JSON emits the
-        // existing ResolveResult failure envelope unmodified (configflux-sc69).
+        // existing ResolveResult failure envelope unmodified.
         Ok(ExplainOutcome::ResolveContextUnsatisfied(conflict)) => {
             let rendered =
                 render::render_resolve_context(&conflict, args.format == Format::Json, stdout);
@@ -434,7 +434,7 @@ fn run_explain<W: Write, E: Write>(args: ExplainArgs, stdout: &mut W, stderr: &m
 /// POSIX single-quote one term the hint interpolates, so the printed command is
 /// the command that runs.
 ///
-/// UNCONDITIONAL (configflux-zz2g): every term is wrapped, whether or not it
+/// UNCONDITIONAL: every term is wrapped, whether or not it
 /// holds a metacharacter. Quoting only the terms that need it would make the
 /// printed form depend on which directory the user happens to be working in and
 /// on which ids their model happens to declare, and a line that is quoted some
@@ -443,7 +443,7 @@ fn run_explain<W: Write, E: Write>(args: ExplainArgs, stdout: &mut W, stderr: &m
 /// no escape at all, so an embedded `'` can only be encoded by closing,
 /// emitting an escaped quote, and reopening.
 ///
-/// EVERY term, not only the paths (configflux-egyj). zz2g left the `--select`
+/// EVERY term, not only the paths. The path-quoting fix left the `--select`
 /// pairs raw on the reasoning that they are not paths, but being a path is not
 /// what made them dangerous — holding a space was. Nothing screens the
 /// characters in a facet or option id: a facet's `values` are a plain list of
@@ -463,7 +463,7 @@ fn shell_quote(term: &str) -> String {
 ///
 /// `display()` is LOSSY: a path that is not valid UTF-8 renders its invalid
 /// bytes as U+FFFD, so the quoted command names a file that does not exist.
-/// That is a deliberate WONTFIX (configflux-egyj). The alternative is to make
+/// That is a deliberate WONTFIX. The alternative is to make
 /// this fallible — to withhold the pointer, or to print a different one,
 /// because of the bytes in a path — and a diagnostic must not gain a failure
 /// mode at the moment the user is already being refused. The reason line above
@@ -477,7 +477,7 @@ fn shell_quote_path(path: &std::path::Path) -> String {
 /// had rejected.
 ///
 /// EVERY input that shaped the selection must appear, or the suggestion points
-/// at a DIFFERENT one (configflux-0qk2). `--selection-file` is not optional
+/// at a DIFFERENT one. `--selection-file` is not optional
 /// detail: it carries the scope and the immutable context tags, neither of which
 /// any `--select` pair can express, and it may carry choices the flags never
 /// mention. Reconstructing from the flags alone yields a command that — run
@@ -505,7 +505,7 @@ fn explain_hint(
 /// names the violated constraint and quotes it (ADR-0054 §6): exit 3 owes a why.
 ///
 /// Exit `2` earns a guidance line too, on the ONE usage refusal that can say
-/// where to look next (configflux-ineg): a `--select` naming a declared facet
+/// where to look next: a `--select` naming a declared facet
 /// with a value outside its domain — the commonest selection typo, and until
 /// now the only refusal that handed the user nowhere to go. It points at
 /// `cfx options`, which lists what IS valid. It does NOT reclassify: a value

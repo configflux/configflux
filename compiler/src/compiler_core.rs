@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 use crate::ccm_emitter::ConditionModel;
-// configflux-py7w: an ingest duplicate reports its code on the refusal itself,
+// An ingest duplicate reports its code on the refusal itself,
 // not through the wording of its message.
 use crate::coded_error::{coded_bail, coded_bail_hint};
 use crate::product_api::{
@@ -64,8 +64,8 @@ pub fn detect_chunk_format(content: &str) -> ChunkFormat {
     }
 }
 
-/// Reject an authored TOML chunk that carries `inherits` anywhere
-/// (configflux-qofj). Post-L2 (ADR-0027) `inherits` resolution moved to CUE
+/// Reject an authored TOML chunk that carries `inherits` anywhere.
+/// Post-L2 (ADR-0027) `inherits` resolution moved to CUE
 /// whole-pack export and the Rust resolve-time engine was deleted; a TOML
 /// `inherits` would otherwise SILENTLY default safety/lifecycle/access at
 /// resolve — a silent safety-level downgrade.
@@ -154,7 +154,7 @@ impl Compiler {
     /// (`product_api`): a CUE-emitted JSON chunk and its equivalent TOML chunk,
     /// presented under the same `source_id`, produce a byte-identical CMP
     /// (ADR 0021, phase 6). TOML content never trips the JSON branch. The TOML
-    /// branch additionally rejects authored `inherits` at ingest (configflux-qofj).
+    /// branch additionally rejects authored `inherits` at ingest.
     pub fn add_chunk_auto(
         &mut self,
         source_id: impl Into<String>,
@@ -206,7 +206,7 @@ impl Compiler {
         // here is an entity-free chunk, which merge ignores.
         //
         // Carries no diagnostic code of its own, so it reports the generic
-        // ingest code. Since configflux-py7w the wording is free: the duplicate
+        // ingest code. The wording is now free: the duplicate
         // codes below are named on their own refusals, so a phrase appearing
         // here can no longer claim one of them.
         if let Some(existing) = self
@@ -427,7 +427,7 @@ pub(crate) fn verify_complete_model(
     // roster, and a roster is only meaningful once the table itself is known to
     // be well formed.
     validate_catalogues(&repository.catalogues)?;
-    // configflux-2yiq: the parameter-side twin of the catalogue rule above. Both
+    // The parameter-side twin of the catalogue rule above. Both
     // halves reject the same thing — an authored float the canonical JSON every
     // hash preimage is built from cannot represent — so they sit together.
     validate_parameter_values(&repository.definitions, &repository.components)?;
@@ -525,7 +525,7 @@ pub(crate) fn declared_facets_from_summary(
 /// [`synthesize_symbol_introduction`] emits. The *authored* root conjuncts come
 /// from `constraints` ([`ccm_constraints`]).
 ///
-/// That closes the configflux-9xxq defect class at the PRODUCER, not in the
+/// That closes the over-pruning defect class at the PRODUCER, not in the
 /// encoding: the emitter folds this list into the root like any other channel,
 /// so all that keeps a selector off it is this function emitting nothing but
 /// tautologies — pinned by example in `compiler_core_tests`.
@@ -650,7 +650,7 @@ pub(crate) fn condition_model_from_summary(
 /// [`synthesize_symbol_introduction`] tautology per `(facet, value)` pair the
 /// selector names, in left-to-right DFS pre-order, first-sight only.
 ///
-/// configflux-9xxq / ADR-0054 §5.1. Each emitted string lowers to the canonical
+/// ADR-0054 §5.1. Each emitted string lowers to the canonical
 /// `TRUE` terminal, so the AND-fold is a no-op (`and(root, TRUE) = root`) while
 /// the `var_order` predicate walk still collects every symbol. Emitting one
 /// tautology per pair — rather than wrapping the whole condition — keeps the
@@ -776,7 +776,7 @@ fn synthesize_facet_cardinality(facets: &BTreeMap<String, schema::Facet>) -> Vec
 }
 
 /// Project the declared facets down to the value domains the emitter needs to
-/// expand a facet-to-facet comparison (configflux-secb.2 / ADR-0057 §D5).
+/// expand a facet-to-facet comparison (ADR-0057 §D5).
 ///
 /// Declared ORDER is preserved per facet, because that order is the pinned
 /// AND-fold order of the expansion and therefore determines emitted bytes
@@ -823,7 +823,7 @@ fn synthesize_symbol_introduction(name: &str, value: &str) -> String {
 /// facet key or value that is not a symbol token is refused long before the
 /// emitter, by `verify` and `compile` alike.
 ///
-/// configflux-mrm6 is why that rule exists and why it could not live here.
+/// Grammar injection is why that rule exists and why it could not live here.
 /// This is a PARSEABILITY oracle, not a validity one, and it is NOT a charset
 /// rule: it reports the pair whose clause the grammar REJECTS and says nothing
 /// about a pair whose clause the grammar ACCEPTS. A key or a value crafted to
@@ -891,12 +891,12 @@ pub(crate) fn unrepresentable_facet_symbol(
 /// That is where the guard had to go, because it cannot live here. Nothing in
 /// this function quotes or escapes either argument — `name` is interpolated
 /// bare and the quote character is picked by a `contains` test over `value` —
-/// and the grammar offers nothing to escape INTO. configflux-mrm6 measured
+/// and the grammar offers nothing to escape INTO. The injection audit measured
 /// what that cost: a name or a value crafted to close its own literal
 /// continued into the surrounding clause as valid grammar, parsed, and
 /// compiled to a model carrying a phantom value or a truncated one. The
 /// fallback stays for a value that reached here without passing that rule (see
-/// [`unrepresentable_facet_symbol`]), and configflux-7xsy is why the refusal it
+/// [`unrepresentable_facet_symbol`]), and the JSON-ingest charset gap is why the refusal it
 /// backstops is reported as a model fault rather than as a failed write.
 pub(crate) fn facet_eq_predicate(name: &str, value: &str) -> String {
     if value.contains('\'') {
@@ -934,7 +934,7 @@ pub fn verify_ir_dir(output_dir: impl AsRef<Path>) -> Result<()> {
     // That parity is maintained BY HAND. The list at the bottom of this function
     // is a second spelling of `verify_complete_model`'s, over maps read back
     // from chunk files rather than over an authored `Config`, so a rule added
-    // there has to be added here too, in the same slot. configflux-2yiq is what
+    // there has to be added here too, in the same slot. The non-finite-float rule shows what
     // it costs when one is not: the catalogue half of the finiteness rule
     // arrived here for free inside `validate_catalogues` and the parameter half
     // did not, leaving this comment claiming a coverage the code lacked.
@@ -985,7 +985,7 @@ pub fn verify_ir_dir(output_dir: impl AsRef<Path>) -> Result<()> {
     validate_definition_inheritance(&definitions)?;
     validate_component_dependencies(&components)?;
     validate_catalogues(&catalogues)?;
-    // configflux-2yiq: the parameter half of the finiteness rule, in the slot
+    // The parameter half of the finiteness rule, in the slot
     // `verify_complete_model` runs it, so this list now matches that one check
     // for check and order for order.
     //

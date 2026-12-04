@@ -2,7 +2,7 @@
 
 //! The diagnostic code a refusal carries, as DATA on the error.
 //!
-//! configflux-py7w. The product mappers used to recover a code from the error's
+//! The product mappers used to recover a code from the error's
 //! PROSE — `message.contains("dependency cycle detected")` and eight siblings —
 //! while nearly every validator message interpolates an authored id. Naming a
 //! definition `closed facet` therefore handed the caller the closed-facet rule's

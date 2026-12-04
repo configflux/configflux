@@ -111,8 +111,10 @@ class RuntimeSession {
   RuntimeSession(RuntimeSession&& other) noexcept;
   RuntimeSession& operator=(RuntimeSession&& other) noexcept;
 
+  // C ABI 2.0 (ADR-0073 D5): no open or execute response carries the runtime
+  // snapshot; SnapshotJson() is the one read of it.
   RuntimeOpenResult Open(std::string_view runtime_open_request_json,
-                         uint32_t expected_abi_major = 1,
+                         uint32_t expected_abi_major = 2,
                          uint32_t expected_abi_minor = 0);
   RuntimeCallResult Execute(RuntimeOperation operation,
                             std::string_view request_json);

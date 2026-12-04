@@ -26,9 +26,12 @@ pub fn check_for_updates(request: CheckForUpdatesRequest) -> CheckForUpdatesResu
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return check_for_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return check_for_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return check_for_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
 
     if request.backend_connected {
         snapshot.sync_status.sync_state = RuntimeSyncState::Checking;
@@ -78,6 +81,7 @@ pub fn check_for_updates(request: CheckForUpdatesRequest) -> CheckForUpdatesResu
         scope,
         sync_status: Some(snapshot.sync_status.clone()),
         runtime_snapshot: Some(snapshot),
+        applied_resets,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,
@@ -130,9 +134,12 @@ pub fn pull_updates(request: PullUpdatesRequest) -> PullUpdatesResult {
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return pull_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return pull_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return pull_updates_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
     if !request.backend_connected && request.source != SyncApplySource::DirectPush {
         return pull_updates_failed(
             model_hash,
@@ -298,12 +305,14 @@ pub fn pull_updates(request: PullUpdatesRequest) -> PullUpdatesResult {
             resolve_hash,
             scope,
             runtime_snapshot: Some(snapshot.clone()),
+            applied_resets,
             applied_paths: Vec::new(),
             conflict_paths: Vec::new(),
             base_configuration_id: Some(base_identity.committed_configuration_id.clone()),
             target_configuration_id: Some(base_identity.committed_configuration_id),
             sync_status: Some(snapshot.sync_status),
             audit_event_id: None,
+            unsat_core: None,
             error_count: diagnostics.error_count,
             warning_count: diagnostics.warning_count,
             diagnostics_ref: None,
@@ -721,12 +730,14 @@ pub fn pull_updates(request: PullUpdatesRequest) -> PullUpdatesResult {
         resolve_hash,
         scope,
         runtime_snapshot: Some(snapshot.clone()),
+        applied_resets,
         applied_paths,
         conflict_paths,
         base_configuration_id: Some(base_identity.committed_configuration_id),
         target_configuration_id: Some(target_identity.committed_configuration_id),
         sync_status: Some(snapshot.sync_status),
         audit_event_id: Some(audit_event_id),
+        unsat_core: None,
         error_count: diagnostics.error_count,
         warning_count: diagnostics.warning_count,
         diagnostics_ref: None,

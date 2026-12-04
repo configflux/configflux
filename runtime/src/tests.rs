@@ -13,7 +13,7 @@ use compiler::product_api::{
 use compiler::runtime_api::{
     AutoResetPolicy, AutoResetSchedulerState, RuntimeEventBusState, RuntimeEventKind,
     RuntimeEventPayload, RuntimeExplainRejectionRequest, RuntimeExplainRejectionResult,
-    RuntimeSnapshot, E_RUNTIME_ARTIFACT_UNKNOWN, E_RUNTIME_HASH_MISMATCH,
+    RuntimeSnapshot, E_RUNTIME_ARTIFACT_UNKNOWN, E_RUNTIME_DIRTY_INVALID, E_RUNTIME_HASH_MISMATCH,
     E_RUNTIME_LIFECYCLE_IMMUTABLE, E_RUNTIME_LIMIT_VIOLATION, E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE,
     E_RUNTIME_TYPE_MISMATCH, E_RUNTIME_UNKNOWN_PATH, E_RUNTIME_UNKNOWN_SCOPE,
     E_RUNTIME_UNSUPPORTED_SCHEMA_VERSION,
@@ -375,12 +375,12 @@ impl Drop for TempDirGuard {
 }
 
 /// Per-process monotonic counter for fixture dir names — unique across threads
-/// regardless of clock resolution (configflux-6gzn).
+/// regardless of clock resolution.
 static FIXTURE_DIR_SEQ: AtomicU64 = AtomicU64::new(0);
 
 /// Build and create a guaranteed-unique temp dir for a compiled fixture.
 ///
-/// Determinism (configflux-6gzn): many `#[test]` threads compile the
+/// Determinism: many `#[test]` threads compile the
 /// byte-identical solver fixture (same emitted file names). The old name
 /// `solver-<pid>-<nanos>` collided when `<nanos>` repeated under a coarse clock
 /// on a loaded gate host — two builds truncated each other's files and a reader
@@ -408,7 +408,7 @@ fn thread_token() -> String {
 
 /// Pure fixture-dir-name construction. Factored out so the collision-resistance
 /// invariant (the monotonic `seq` alone keeps names distinct) can be asserted
-/// deterministically, without depending on wall-clock resolution (configflux-6gzn).
+/// deterministically, without depending on wall-clock resolution.
 fn fixture_dir_name(label: &str, seq: u64, thread_token: &str, nanos: u128) -> String {
     format!(
         "configflux-runtime-{label}-{}-{thread_token}-{seq}-{nanos}",
@@ -501,6 +501,7 @@ fn emitted_cmp_dir(spec: &ScenarioSpec, label: &str) -> TempDirGuard {
         ],
         output_dir: Some(path_display(&path)),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -525,7 +526,7 @@ fn open_handle(cmp_dir: &TempDirGuard) -> ModelHandle {
         cmp_manifest_ref: cmp_dir.manifest_ref.clone(),
     };
     let result = open_model(request);
-    // configflux-6gzn: surface the loader diagnostics on failure so a future
+    // Surface the loader diagnostics on failure so a future
     // open Error is self-describing instead of a bare `left: Error` panic.
     assert_eq!(
         result.status,
@@ -584,8 +585,8 @@ fn resolve_result_for_spec(
     assert_eq!(result.status, OperationStatus::Ok);
 
     // ADR-0030 D2: register and persist the emitted `.ccm` sibling so a later
-    // `runtime-open` can load it. `open` advertises it at `<cmp>/ccm`
-    // (configflux-9hi2); leak the CMP dir so it outlives this fixture build.
+    // `runtime-open` can load it. `open` advertises it at `<cmp>/ccm`;
+    // leak the CMP dir so it outlives this fixture build.
     let ccm_ref = handle.ccm_ref.clone();
     assert!(
         Path::new(ccm_ref.trim())
@@ -656,7 +657,10 @@ fn open_snapshot(spec: &'static ScenarioSpec) -> RuntimeSnapshot {
     response.runtime_snapshot.expect("runtime_snapshot")
 }
 
-fn reopen_snapshot(spec: &'static ScenarioSpec, snapshot: RuntimeSnapshot) -> RuntimeSnapshot {
+/// The `runtime-open` request that re-opens `spec`'s resolved configuration
+/// with every piece of session state `snapshot` holds, as a device restarting
+/// from the snapshot it kept.
+fn reopen_request(spec: &'static ScenarioSpec, snapshot: RuntimeSnapshot) -> RuntimeOpenRequest {
     let resolve_result = resolved_fixture(spec);
     let mut request = runtime_open_request_from_resolve(&resolve_result);
     request.committed_overlay = snapshot.committed_overlay;
@@ -672,7 +676,11 @@ fn reopen_snapshot(spec: &'static ScenarioSpec, snapshot: RuntimeSnapshot) -> Ru
     request.audit_uploaded_sequence = snapshot.audit_uploaded_sequence;
     request.persistence_format_version = snapshot.persistence_format_version;
     request.persistence_journal_sequence = snapshot.persistence_journal_sequence;
+    request
+}
 
+fn reopen_snapshot(spec: &'static ScenarioSpec, snapshot: RuntimeSnapshot) -> RuntimeSnapshot {
+    let request = reopen_request(spec, snapshot);
     let (output, response): (RunOutput, RuntimeOpenResult) =
         run_json_command(&["runtime-open"], &request);
     assert_eq!(output.exit_code, EXIT_OK);
@@ -1183,7 +1191,7 @@ fn run_017_transport_request_file_io_failures() {
 
     #[cfg(unix)]
     {
-        // configflux-mtmi. Neither size check can refuse a path whose `stat()`
+        // Neither size check can refuse a path whose `stat()`
         // size understates what a read returns -- a directory reports a small
         // size and a FIFO reports none at all -- so the transport refuses
         // anything that is not a regular file before it opens it. Only a
@@ -1222,8 +1230,7 @@ fn transport_request_reader_is_bounded_one_byte_past_the_limit() {
     // An endless stream: the `take` bound is the only thing that can end this
     // read, so a reader waiting for EOF instead would never return at all. Both
     // transports share this reader, which is what makes the FILE path bounded
-    // even though a file's own recorded size is not trustworthy
-    // (configflux-mtmi).
+    // even though a file's own recorded size is not trustworthy.
     struct Endless;
     impl Read for Endless {
         fn read(&mut self, buf: &mut [u8]) -> std::io::Result<usize> {
@@ -2015,6 +2022,750 @@ fn run_026_policy_and_sync_commands_happy_path() {
     );
 }
 
+// Reset visibility (ADR-0066 D1, D2, D5). These cases read the response as raw
+// JSON, so a field the runtime leaves off the wire fails the assertion instead
+// of being filled in by a serde default on the way into a typed result.
+
+/// Run one runtime command on a JSON request; return its exit code and response.
+fn run_raw_command(command: &str, request: &serde_json::Value) -> (u8, serde_json::Value) {
+    let payload = serde_json::to_vec(request).expect("serialize request");
+    let output = run_cli(&[command], &payload);
+    assert!(output.stderr.is_empty(), "{command} wrote to stderr: {}", output.stderr);
+    let response = serde_json::from_slice(&output.stdout)
+        .unwrap_or_else(|error| panic!("{command} response is not JSON: {error}"));
+    (output.exit_code, response)
+}
+
+/// A request carrying `snapshot` as its session plus the command's `fields`.
+fn raw_request(snapshot: &serde_json::Value, fields: serde_json::Value) -> serde_json::Value {
+    let mut request = serde_json::json!({
+        "schema_version": PRODUCT_SCHEMA_VERSION,
+        "runtime_snapshot": snapshot,
+    });
+    let object = request.as_object_mut().expect("request object");
+    for (key, value) in fields.as_object().expect("fields object") {
+        object.insert(key.clone(), value.clone());
+    }
+    request
+}
+
+/// The snapshot a successful `command` handed back.
+fn returned_snapshot(command: &str, response: &serde_json::Value) -> serde_json::Value {
+    response
+        .get("runtime_snapshot")
+        .cloned()
+        .unwrap_or_else(|| panic!("{command} returned no runtime_snapshot: {response}"))
+}
+
+/// The seven reset-applying commands besides `runtime-open`, each with a
+/// request that succeeds on any S1-smoke session, dirty or clean, so one table
+/// drives every envelope ADR-0066 D1 names.
+fn snapshot_returning_requests(
+    snapshot: &serde_json::Value,
+) -> Vec<(&'static str, serde_json::Value)> {
+    let path = S1_SMOKE_SPEC.mutable_path.expect("mutable path");
+    let write = serde_json::json!({ "path": path, "value": 0.44 });
+    vec![
+        ("set-parameter", raw_request(snapshot, write.clone())),
+        (
+            "set-parameters-atomically",
+            raw_request(snapshot, serde_json::json!({ "writes": [write], "actor": "run-072" })),
+        ),
+        (
+            "set-auto-reset-policy",
+            raw_request(
+                snapshot,
+                serde_json::json!({
+                    "auto_reset_policy": { "enabled": true, "default_timeout_ms": 30_000 }
+                }),
+            ),
+        ),
+        (
+            "rollback-dirty",
+            raw_request(snapshot, serde_json::json!({ "mode": "all", "actor": "run-072" })),
+        ),
+        (
+            "commit-configuration",
+            raw_request(snapshot, serde_json::json!({ "actor": "run-072" })),
+        ),
+        (
+            "check-for-updates",
+            raw_request(snapshot, serde_json::json!({ "backend_connected": true })),
+        ),
+        (
+            "pull-updates",
+            raw_request(
+                snapshot,
+                serde_json::json!({
+                    "actor": "run-072",
+                    "backend_connected": true,
+                    "full_snapshot": true,
+                }),
+            ),
+        ),
+    ]
+}
+
+/// The reset a due write must be reported as: the fields its schedule entry
+/// fixed before the call that applies it.
+struct DueReset {
+    scope_root: String,
+    path: String,
+    generation: u64,
+    deadline_unix_ms: u64,
+}
+
+impl DueReset {
+    /// Make the dirty write on `path` due by moving its lease deadline back to
+    /// the moment it was written, and return the reset that write now owes.
+    fn force(snapshot: &mut RuntimeSnapshot, scope_root: &str, path: &str) -> Self {
+        let metadata = snapshot
+            .dirty_metadata
+            .get_mut(scope_root)
+            .and_then(|entries| entries.get_mut(path))
+            .expect("dirty metadata for the written path");
+        let deadline_unix_ms = metadata.dirty_since_unix_ms;
+        metadata.reset_deadline_unix_ms = Some(deadline_unix_ms);
+        let generation = metadata.generation;
+        for entry in &mut snapshot.auto_reset_scheduler.pending {
+            if entry.scope_root == scope_root && entry.path == path && entry.generation == generation
+            {
+                entry.deadline_unix_ms = deadline_unix_ms;
+            }
+        }
+        Self {
+            scope_root: scope_root.to_string(),
+            path: path.to_string(),
+            generation,
+            deadline_unix_ms,
+        }
+    }
+}
+
+/// Assert that `response` reports exactly `expected` in its top-level
+/// `applied_resets`, naming the `reset_applied` event the reset left in the
+/// snapshot the same response returned.
+fn assert_reports_reset(command: &str, response: &serde_json::Value, expected: &DueReset) {
+    let applied = response["applied_resets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("{command}: no top-level applied_resets list in {response}"));
+    assert_eq!(applied.len(), 1, "{command}: expected the one due reset, got {applied:?}");
+    let reset = &applied[0];
+    let fields: std::collections::BTreeSet<&str> = reset
+        .as_object()
+        .expect("an applied reset is an object")
+        .keys()
+        .map(String::as_str)
+        .collect();
+    let declared = ["cause", "deadline_unix_ms", "event_id", "generation", "path", "scope_root"];
+    assert_eq!(
+        fields,
+        declared.into_iter().collect::<std::collections::BTreeSet<&str>>(),
+        "{command}: an applied reset carries exactly the ADR-0066 D1 fields"
+    );
+    assert_eq!(reset["scope_root"], expected.scope_root.as_str(), "{command}");
+    assert_eq!(reset["path"], expected.path.as_str(), "{command}");
+    assert_eq!(reset["cause"], "timeout", "{command}");
+    assert_eq!(reset["generation"], expected.generation, "{command}");
+    assert_eq!(reset["deadline_unix_ms"], expected.deadline_unix_ms, "{command}");
+
+    let event_id = reset["event_id"].as_str().expect("event_id is a string");
+    let snapshot: RuntimeSnapshot = serde_json::from_value(returned_snapshot(command, response))
+        .expect("the returned snapshot parses");
+    let event = snapshot
+        .event_bus
+        .events
+        .iter()
+        .find(|event| event.event_id == event_id)
+        .unwrap_or_else(|| {
+            panic!("{command}: applied_resets names {event_id}, which the returned snapshot lacks")
+        });
+    assert_eq!(event.event_kind, RuntimeEventKind::ResetApplied, "{command}");
+    assert_eq!(
+        event.payload,
+        RuntimeEventPayload::ResetApplied {
+            scope_root: expected.scope_root.clone(),
+            path: expected.path.clone(),
+            cause: "timeout".to_string(),
+            generation: expected.generation,
+        },
+        "{command}: the event applied_resets names is not the reset it reports"
+    );
+}
+
+#[test]
+fn run_072_applied_resets_reported_at_top_level() {
+    let spec = &S1_SMOKE_SPEC;
+    let path = spec.mutable_path.expect("mutable path");
+    let empty = serde_json::json!([]);
+
+    // Nothing due: every reset-applying result still carries the list.
+    let open_request = runtime_open_request_from_resolve(&resolved_fixture(spec));
+    let (code, opened) = run_raw_command(
+        "runtime-open",
+        &serde_json::to_value(open_request).expect("open request"),
+    );
+    assert_eq!(code, EXIT_OK, "runtime-open: {opened}");
+    assert_eq!(opened["applied_resets"], empty, "runtime-open with nothing due: {opened}");
+    let clean = returned_snapshot("runtime-open", &opened);
+    for (command, request) in snapshot_returning_requests(&clean) {
+        let (code, response) = run_raw_command(command, &request);
+        assert_eq!(code, EXIT_OK, "{command}: {response}");
+        assert_eq!(response["applied_resets"], empty, "{command} with nothing due: {response}");
+    }
+
+    // One write whose deadline has passed: each of the eight reports its reset.
+    let write = SetParameterRequest {
+        schema_version: PRODUCT_SCHEMA_VERSION,
+        runtime_snapshot: open_snapshot(spec),
+        path: path.to_string(),
+        value: Value::Float(0.33),
+        intent: compiler::runtime_api::OverrideIntent::default(),
+        actor: None,
+        reason: None,
+    };
+    let (_, written): (RunOutput, SetParameterResult) =
+        run_json_command(&["set-parameter"], &write);
+    let mut expired = written.runtime_snapshot.expect("written snapshot");
+    let due = DueReset::force(&mut expired, spec.scope_root, path);
+
+    let reopen = serde_json::to_value(reopen_request(spec, expired.clone())).expect("reopen");
+    let (code, reopened) = run_raw_command("runtime-open", &reopen);
+    assert_eq!(code, EXIT_OK, "runtime-open: {reopened}");
+    assert_reports_reset("runtime-open", &reopened, &due);
+
+    let expired = serde_json::to_value(&expired).expect("expired snapshot");
+    for (command, request) in snapshot_returning_requests(&expired) {
+        let (code, response) = run_raw_command(command, &request);
+        assert_eq!(code, EXIT_OK, "{command}: {response}");
+        assert_reports_reset(command, &response, &due);
+    }
+
+    // A refused call returns no snapshot, so it applied no reset the caller holds.
+    let refused = raw_request(&expired, serde_json::json!({ "path": path, "value": "text" }));
+    let (code, response) = run_raw_command("set-parameter", &refused);
+    assert_eq!(code, EXIT_COMMAND_ERROR, "{response}");
+    assert!(response.get("runtime_snapshot").is_none(), "{response}");
+    assert_eq!(response["applied_resets"], empty, "a refused call reports no reset: {response}");
+}
+
+/// The top-level fields that tell a rollback's three cases apart (ADR-0066 D3):
+/// its outcome, the causes of the resets the call applied, the paths the
+/// rollback reverted, and whether it named a rollback event.
+fn rollback_answer(
+    response: &serde_json::Value,
+) -> (serde_json::Value, Vec<String>, serde_json::Value, bool) {
+    let causes = response["applied_resets"]
+        .as_array()
+        .unwrap_or_else(|| panic!("no top-level applied_resets list in {response}"))
+        .iter()
+        .map(|reset| reset["cause"].as_str().expect("a reset names its cause").to_string())
+        .collect();
+    let named_event = response.get("rollback_event_id").is_some();
+    (response["outcome"].clone(), causes, response["rolled_back_paths"].clone(), named_event)
+}
+
+#[test]
+fn run_073_rollback_outcome_three_cases() {
+    let spec = &S1_SMOKE_SPEC;
+    let path = spec.mutable_path.expect("mutable path");
+    let reverted = serde_json::json!([format!("{}/{}", spec.scope_root, path)]);
+    let empty = serde_json::json!([]);
+    let rollback = |snapshot: &serde_json::Value, fields: serde_json::Value| {
+        run_raw_command("rollback-dirty", &raw_request(snapshot, fields))
+    };
+    let all = serde_json::json!({ "mode": "all", "actor": "run-073" });
+    let subset =
+        |paths: &[&str]| serde_json::json!({ "mode": "subset", "paths": paths, "actor": "run-073" });
+    let clean = serde_json::to_value(open_snapshot(spec)).expect("clean snapshot");
+    let write = serde_json::json!({ "path": path, "value": 0.33 });
+    let (code, written) = run_raw_command("set-parameter", &raw_request(&clean, write));
+    assert_eq!(code, EXIT_OK, "{written}");
+    let dirty = returned_snapshot("set-parameter", &written);
+
+    // Rolled back now: a fresh write and an immediate rollback of it.
+    let (code, rolled) = rollback(&dirty, all.clone());
+    assert_eq!(code, EXIT_OK, "{rolled}");
+    assert_eq!(rolled["outcome"], "rolled_back", "{rolled}");
+    assert_eq!(rolled["applied_resets"], empty, "{rolled}");
+    assert_eq!(rolled["rolled_back_paths"], reverted, "{rolled}");
+    let event_id = rolled["rollback_event_id"].as_str().expect("the rollback names its event");
+    let digits = event_id.strip_prefix("evt-").expect("an event id is `evt-` and hex digits");
+    assert!(digits.len() == 16 && digits.chars().all(|c| matches!(c, '0'..='9' | 'a'..='f')));
+    // Its events: the path's revert (cause `rollback`), its clean state, then the
+    // rollback itself, which is the event `rollback_event_id` names.
+    let snapshot: RuntimeSnapshot =
+        serde_json::from_value(returned_snapshot("rollback-dirty", &rolled))
+            .expect("the returned snapshot parses");
+    let events = &snapshot.event_bus.events;
+    let tail: Vec<_> = events.iter().skip(events.len() - 3).collect();
+    let kinds: Vec<&RuntimeEventKind> = tail.iter().map(|event| &event.event_kind).collect();
+    assert_eq!(
+        kinds,
+        [
+            &RuntimeEventKind::ResetApplied,
+            &RuntimeEventKind::DirtyStateChanged,
+            &RuntimeEventKind::RollbackApplied,
+        ]
+    );
+    assert!(
+        matches!(&tail[0].payload, RuntimeEventPayload::ResetApplied { path: reset, cause, .. }
+            if reset == path && cause == "rollback"),
+        "{:?}",
+        tail[0].payload
+    );
+    assert_eq!(tail[2].event_id, event_id, "rollback_event_id names the rollback_applied event");
+
+    // Nothing was dirty.
+    let (code, idle) = rollback(&clean, all.clone());
+    assert_eq!(code, EXIT_OK, "{idle}");
+    assert_eq!(idle["outcome"], "nothing_dirty", "{idle}");
+    assert_eq!(idle["applied_resets"], empty, "{idle}");
+    assert_eq!(idle["rolled_back_paths"], empty, "{idle}");
+    assert!(idle.get("rollback_event_id").is_none(), "{idle}");
+
+    // Expired in this call: the reset pass reverted the write before the
+    // rollback looked, and says so; the rollback itself reverted nothing.
+    let mut expired: RuntimeSnapshot = serde_json::from_value(dirty).expect("dirty snapshot");
+    let due = DueReset::force(&mut expired, spec.scope_root, path);
+    let expired = serde_json::to_value(&expired).expect("expired snapshot");
+    let (code, reset) = rollback(&expired, all);
+    assert_eq!(code, EXIT_OK, "{reset}");
+    assert_eq!(reset["outcome"], "nothing_dirty", "{reset}");
+    assert_reports_reset("rollback-dirty", &reset, &due);
+    assert_eq!(reset["rolled_back_paths"], empty, "{reset}");
+    assert!(reset.get("rollback_event_id").is_none(), "{reset}");
+
+    let answers = [rollback_answer(&rolled), rollback_answer(&idle), rollback_answer(&reset)];
+    for (index, answer) in answers.iter().enumerate() {
+        assert!(!answers[index + 1..].contains(answer), "two cases answer alike: {answers:?}");
+    }
+
+    // `mode: subset` naming the path that expired in this call is reported, not refused.
+    let (code, skipped) = rollback(&expired, subset(&[path]));
+    assert_eq!(code, EXIT_OK, "{skipped}");
+    assert_eq!(skipped["status"], "ok", "{skipped}");
+    assert_eq!(skipped["outcome"], "nothing_dirty", "{skipped}");
+    assert_reports_reset("rollback-dirty (subset)", &skipped, &due);
+    assert_eq!(skipped["rolled_back_paths"], empty, "{skipped}");
+
+    // A path that was never dirty is still refused; with no reset applied there
+    // is nothing to hand back.
+    let (code, refused) = rollback(&clean, subset(&[path]));
+    assert_eq!(code, EXIT_COMMAND_ERROR, "{refused}");
+    let code_of = |response: &serde_json::Value| response["diagnostics"]["diagnostics"][0]["code"].clone();
+    assert_eq!(code_of(&refused), E_RUNTIME_DIRTY_INVALID, "{refused}");
+    assert!(refused.get("runtime_snapshot").is_none(), "{refused}");
+    assert_eq!(refused["applied_resets"], empty, "{refused}");
+    assert_eq!(refused["outcome"], "nothing_dirty", "{refused}");
+
+    // A refusal after the reset pass keeps the reset: the snapshot comes back
+    // with it, so the caller does not lose it.
+    let (code, kept) = rollback(&expired, subset(&[path, spec.immutable_path]));
+    assert_eq!(code, EXIT_COMMAND_ERROR, "{kept}");
+    assert_eq!(code_of(&kept), E_RUNTIME_DIRTY_INVALID, "{kept}");
+    let message = kept["diagnostics"]["diagnostics"][0]["message"].as_str().expect("a message");
+    assert!(message.contains(spec.immutable_path), "the never-dirty path is refused: {kept}");
+    assert_reports_reset("rollback-dirty (refused after a reset)", &kept, &due);
+    assert_eq!(kept["outcome"], "nothing_dirty", "{kept}");
+    assert_eq!(kept["rolled_back_paths"], empty, "{kept}");
+}
+
+#[test]
+fn run_074_reads_never_mutate_and_report_expiry() {
+    let spec = &S1_SMOKE_SPEC;
+    let path = spec.mutable_path.expect("mutable path");
+    let canonical = serde_json::json!([format!("{}/{}", spec.scope_root, path)]);
+    let empty = serde_json::json!([]);
+    let list = |snapshot: &serde_json::Value| {
+        let fields = serde_json::json!({ "scope_root": spec.scope_root });
+        run_raw_command("list-dirty-parameters", &raw_request(snapshot, fields))
+    };
+    let describe = |snapshot: &serde_json::Value| {
+        let fields = serde_json::json!({ "path": path });
+        run_raw_command("get-dirty-metadata", &raw_request(snapshot, fields))
+    };
+    let write = serde_json::json!({ "path": path, "value": 0.33 });
+    let clean = serde_json::to_value(open_snapshot(spec)).expect("clean snapshot");
+
+    // A write inside its thirty-second deadline is dirty and not expired.
+    let (_, fresh) = run_raw_command("set-parameter", &raw_request(&clean, write.clone()));
+    let fresh = returned_snapshot("set-parameter", &fresh);
+    let (code, listed) = list(&fresh);
+    assert_eq!(code, EXIT_OK, "{listed}");
+    assert_eq!(listed["dirty_paths"], canonical, "{listed}");
+    assert_eq!(listed["expired_paths"], empty, "a write inside its deadline: {listed}");
+    let (code, described) = describe(&fresh);
+    assert_eq!(code, EXIT_OK, "{described}");
+    assert_eq!(described["dirty"], true, "{described}");
+    assert_eq!(described["expired"], false, "a write inside its deadline: {described}");
+
+    // A 1 000 ms policy, a write under it, then 1 100 ms with no call made.
+    let short = serde_json::json!({
+        "auto_reset_policy": { "enabled": true, "default_timeout_ms": 1_000 }
+    });
+    let (code, policy) = run_raw_command("set-auto-reset-policy", &raw_request(&clean, short));
+    assert_eq!(code, EXIT_OK, "{policy}");
+    let policy = returned_snapshot("set-auto-reset-policy", &policy);
+    let (code, written) = run_raw_command("set-parameter", &raw_request(&policy, write));
+    assert_eq!(code, EXIT_OK, "{written}");
+    let written = returned_snapshot("set-parameter", &written);
+    std::thread::sleep(std::time::Duration::from_millis(1_100));
+
+    // The reads report the expiry and still list the write as dirty.
+    let (code, listed) = list(&written);
+    assert_eq!(code, EXIT_OK, "{listed}");
+    assert_eq!(listed["dirty_paths"], canonical, "an expired write stays dirty: {listed}");
+    assert_eq!(listed["dirty_count"], 1, "{listed}");
+    assert_eq!(listed["expired_paths"], canonical, "{listed}");
+    assert!(listed.get("runtime_snapshot").is_none(), "a read returns no snapshot: {listed}");
+    let (code, described) = describe(&written);
+    assert_eq!(code, EXIT_OK, "{described}");
+    assert_eq!(described["dirty"], true, "{described}");
+    assert_eq!(described["expired"], true, "{described}");
+    assert!(described["metadata"].is_object(), "{described}");
+    assert_eq!(list(&written).1, listed, "reading again answers the same");
+
+    // The snapshot the caller feeds to the next call still holds the write, and
+    // that call reverts it and reports the reset at the top level.
+    let held: RuntimeSnapshot = serde_json::from_value(written.clone()).expect("held snapshot");
+    let entry = held
+        .dirty_metadata
+        .get(spec.scope_root)
+        .and_then(|entries| entries.get(path))
+        .expect("the held snapshot still carries the expired write");
+    let due = DueReset {
+        scope_root: spec.scope_root.to_string(),
+        path: path.to_string(),
+        generation: entry.generation,
+        deadline_unix_ms: entry.reset_deadline_unix_ms.expect("a 1 000 ms lease deadline"),
+    };
+    let restore = serde_json::json!({
+        "auto_reset_policy": { "enabled": true, "default_timeout_ms": 30_000 }
+    });
+    let (code, reset) = run_raw_command("set-auto-reset-policy", &raw_request(&written, restore));
+    assert_eq!(code, EXIT_OK, "{reset}");
+    assert_reports_reset("set-auto-reset-policy", &reset, &due);
+    let after = returned_snapshot("set-auto-reset-policy", &reset);
+    let (_, listed) = list(&after);
+    assert_eq!(listed["dirty_paths"], empty, "the reset reverted the write: {listed}");
+    assert_eq!(listed["expired_paths"], empty, "{listed}");
+    let (_, described) = describe(&after);
+    assert_eq!(described["dirty"], false, "{described}");
+    assert_eq!(described["expired"], false, "{described}");
+}
+
+// Strict request envelopes (ADR-0066 D4). Every
+// command refuses a top-level field its envelope does not declare, on both
+// transports, naming the fields it does declare and never the caller's key.
+
+/// The field a customer evaluator sent to `runtime-open`, and its value.
+const STRICT_PROBE_KEY: &str = "persistence_root";
+const STRICT_PROBE_VALUE: &str = "/var/lib/configflux-probe";
+
+/// The field names `T`'s derived `Deserialize` declares, in declaration order:
+/// the compile-time list serde quotes when it refuses an undeclared field. The
+/// derive is handed a deserializer that records the list it asks for and stops,
+/// so the refusals below are checked against the struct, not against a copy.
+fn declared_fields<T: DeserializeOwned>() -> &'static [&'static str] {
+    struct FieldList<'a>(&'a mut &'static [&'static str]);
+    impl<'de> serde::Deserializer<'de> for FieldList<'_> {
+        type Error = serde::de::value::Error;
+        fn deserialize_any<V: serde::de::Visitor<'de>>(self, _: V) -> Result<V::Value, Self::Error> {
+            Err(serde::de::Error::custom("only a struct declares fields"))
+        }
+        fn deserialize_struct<V: serde::de::Visitor<'de>>(
+            self,
+            _: &'static str,
+            fields: &'static [&'static str],
+            _: V,
+        ) -> Result<V::Value, Self::Error> {
+            *self.0 = fields;
+            Err(serde::de::Error::custom("recorded"))
+        }
+        serde::forward_to_deserialize_any! {
+            bool i8 i16 i32 i64 i128 u8 u16 u32 u64 u128 f32 f64 char str string bytes
+            byte_buf option unit unit_struct newtype_struct seq tuple tuple_struct map enum
+            identifier ignored_any
+        }
+    }
+    let mut fields: &'static [&'static str] = &[];
+    let _ = <T as serde::Deserialize>::deserialize(FieldList(&mut fields));
+    assert!(!fields.is_empty(), "{} declares no fields", std::any::type_name::<T>());
+    fields
+}
+
+/// The refusal an undeclared field draws from `command` on either transport.
+fn strict_refusal_message(command: &str, declared: &[&str]) -> String {
+    format!(
+        "Request for '{command}' command is invalid: an unrecognized request field; \
+         expected one of: {}",
+        declared.join(", ")
+    )
+}
+
+/// One row per command besides `runtime-open`: its CLI name, the C ABI
+/// operation that runs it (`explain-rejection` has none), its envelope's
+/// declared fields, and the command's own fields for a request carrying only
+/// declared ones. The snapshot is left out: the CLI rows add the session's, and
+/// the C ABI injects its own.
+type StrictEnvelopeRow = (
+    &'static str,
+    Option<ConfigFluxRuntimeOperation>,
+    fn() -> &'static [&'static str],
+    serde_json::Value,
+);
+
+fn strict_envelope_rows(spec: &'static ScenarioSpec) -> Vec<StrictEnvelopeRow> {
+    use ConfigFluxRuntimeOperation as Op;
+    macro_rules! row {
+        ($command:literal, $op:expr, $request:ty, $fields:expr) => {
+            ($command, $op, declared_fields::<$request> as fn() -> _, $fields)
+        };
+    }
+    let path = spec.mutable_path.expect("mutable path");
+    let scope = serde_json::json!({ "scope_root": spec.scope_root });
+    let at = serde_json::json!({ "path": path });
+    let write = serde_json::json!({ "path": path, "value": 0.77 });
+    let actor = serde_json::json!({ "actor": "runtime-cli.strict" });
+    let none = serde_json::json!({});
+    // ADR-0073 D1: the three sync requests must state whether the backend is up.
+    let linked = serde_json::json!({ "backend_connected": true });
+    let linked_pull = serde_json::json!({ "actor": "runtime-cli.strict", "backend_connected": true });
+    vec![
+        row!("get-scope-metadata", Some(Op::GetScopeMetadata), GetScopeMetadataRequest, scope.clone()),
+        row!("list-parameters", Some(Op::ListParameters), ListParametersRequest, scope.clone()),
+        row!("get-parameter", Some(Op::GetParameter), GetParameterRequest, at.clone()),
+        row!("set-parameter", Some(Op::SetParameter), SetParameterRequest, write.clone()),
+        row!("explain-rejection", None, RuntimeExplainRejectionRequest, write),
+        row!(
+            "set-parameters-atomically",
+            Some(Op::SetParametersAtomically),
+            SetParametersAtomicallyRequest,
+            serde_json::json!({ "writes": [], "actor": "runtime-cli.strict" })
+        ),
+        row!("list-dirty-parameters", Some(Op::ListDirtyParameters), ListDirtyParametersRequest, scope),
+        row!("get-dirty-metadata", Some(Op::GetDirtyMetadata), GetDirtyMetadataRequest, at),
+        row!(
+            "rollback-dirty",
+            Some(Op::RollbackDirty),
+            RollbackDirtyRequest,
+            serde_json::json!({ "mode": "all", "actor": "runtime-cli.strict" })
+        ),
+        row!("commit-configuration", Some(Op::CommitConfiguration), CommitConfigurationRequest, actor),
+        row!(
+            "get-configuration-identity",
+            Some(Op::GetConfigurationIdentity),
+            GetConfigurationIdentityRequest,
+            none.clone()
+        ),
+        row!(
+            "set-auto-reset-policy",
+            Some(Op::SetAutoResetPolicy),
+            SetAutoResetPolicyRequest,
+            serde_json::json!({ "auto_reset_policy": { "enabled": true } })
+        ),
+        row!("get-auto-reset-policy", Some(Op::GetAutoResetPolicy), GetAutoResetPolicyRequest, none.clone()),
+        row!("check-for-updates", Some(Op::CheckForUpdates), CheckForUpdatesRequest, linked.clone()),
+        row!("pull-updates", Some(Op::PullUpdates), PullUpdatesRequest, linked_pull),
+        row!("get-sync-status", Some(Op::GetSyncStatus), GetSyncStatusRequest, none.clone()),
+        row!("subscribe-events", Some(Op::SubscribeEvents), SubscribeEventsRequest, none.clone()),
+        row!("push-audit-events", Some(Op::PushAuditEvents), PushAuditEventsRequest, linked),
+        row!(
+            "export-pending-sync-bundle",
+            Some(Op::ExportPendingSyncBundle),
+            ExportPendingSyncBundleRequest,
+            none
+        ),
+    ]
+}
+
+/// Send `request` plus the probe field to `command` through the CLI and assert
+/// the ADR-0066 D4 refusal: a transport error naming the declared fields, with
+/// nothing the caller sent in it.
+fn assert_strict_refusal(command: &str, declared: &[&str], mut request: serde_json::Value) {
+    request[STRICT_PROBE_KEY] = serde_json::json!(STRICT_PROBE_VALUE);
+    let output = run_cli(&[command], &serde_json::to_vec(&request).expect("serialize request"));
+    assert_eq!(
+        output.exit_code, EXIT_TRANSPORT_ERROR,
+        "{command}: an undeclared field must be refused, not dropped. stderr: {}",
+        output.stderr
+    );
+    assert!(output.stdout.is_empty(), "{command}: a refused request emits no envelope");
+    assert_eq!(
+        output.stderr,
+        format!(
+            "{E_RUNTIME_CLI_REQUEST_INVALID}: {}\n",
+            strict_refusal_message(command, declared)
+        ),
+        "{command}"
+    );
+    assert!(
+        !output.stderr.contains(STRICT_PROBE_KEY) && !output.stderr.contains(STRICT_PROBE_VALUE),
+        "{command}: neither the caller's key nor its value comes back: {}",
+        output.stderr
+    );
+}
+
+#[test]
+fn run_075_strict_envelopes_all_commands() {
+    let spec = &S1_SMOKE_SPEC;
+    let open = serde_json::to_value(runtime_open_request_from_resolve(&resolved_fixture(spec)))
+        .expect("open request");
+    // The customer's exact probe: `runtime-open` with a
+    // `persistence_root`, which it used to accept and ignore.
+    assert_strict_refusal("runtime-open", declared_fields::<RuntimeOpenRequest>(), open.clone());
+    // The state an open request carries is handed back, not authored, so it
+    // stays tolerant like the snapshot it seeds.
+    let mut tolerant_open = open;
+    tolerant_open["auto_reset_policy"][STRICT_PROBE_KEY] = serde_json::json!(1);
+    let (code, opened) = run_raw_command("runtime-open", &tolerant_open);
+    assert_eq!(code, EXIT_OK, "{opened}");
+    let snapshot = returned_snapshot("runtime-open", &opened);
+
+    let rows = strict_envelope_rows(spec);
+    assert_eq!(rows.len() + 1, 20, "one row per runtime command");
+    for (command, _, declared, fields) in rows {
+        // Declared fields alone reach a verdict, so the refusal that follows is
+        // the undeclared field's and nothing else's. `run_raw_command` fails on
+        // any transport error.
+        let declared_only = raw_request(&snapshot, fields);
+        run_raw_command(command, &declared_only);
+        assert_strict_refusal(command, declared(), declared_only.clone());
+
+        // A field inside the snapshot is the snapshot's, which stays tolerant so
+        // a caller can round-trip one from a newer runtime.
+        let mut tolerant = declared_only;
+        tolerant["runtime_snapshot"][STRICT_PROBE_KEY] = serde_json::json!(1);
+        run_raw_command(command, &tolerant);
+    }
+}
+
+/// Run `request` as `op` on a live C ABI session: the status, and the response
+/// string when one was handed back (taken and freed through the ABI).
+fn c_abi_execute(
+    handle: *mut ConfigFluxRuntimeSessionHandle,
+    op: ConfigFluxRuntimeOperation,
+    request: &serde_json::Value,
+) -> (ConfigFluxRuntimeAbiStatus, Option<String>) {
+    let request = CString::new(request.to_string()).expect("cstring");
+    let mut response: *mut c_char = ptr::null_mut();
+    let status = unsafe {
+        configflux_runtime_session_execute_json(handle, op as u32, request.as_ptr(), &mut response)
+    };
+    (status, (!response.is_null()).then(|| unsafe { take_c_string(response) }))
+}
+
+/// ADR-0066 D4: the C ABI's `execute_json` refuses the same field with the same
+/// code and wording the CLI prints, carried in the response it now returns
+/// alongside `InvalidJson`, and the session stays usable.
+#[test]
+fn run_075_strict_envelopes_c_abi_execute_json() {
+    let spec = &S1_SMOKE_SPEC;
+    let open = serde_json::to_value(runtime_open_request_from_resolve(&resolved_fixture(spec)))
+        .expect("open request");
+
+    // The open entry point refuses the customer's probe too. It reports a
+    // malformed open request by status alone, with no response (REQ-RUN-035).
+    let mut probed = open.clone();
+    probed[STRICT_PROBE_KEY] = serde_json::json!(STRICT_PROBE_VALUE);
+    let probed = CString::new(probed.to_string()).expect("cstring");
+    let mut handle: *mut ConfigFluxRuntimeSessionHandle = ptr::null_mut();
+    let mut response: *mut c_char = ptr::null_mut();
+    let status =
+        unsafe { configflux_runtime_session_open(probed.as_ptr(), &mut handle, &mut response) };
+    assert_eq!(status, ConfigFluxRuntimeAbiStatus::InvalidJson);
+    assert!(handle.is_null() && response.is_null());
+
+    let open = CString::new(open.to_string()).expect("cstring");
+    let status =
+        unsafe { configflux_runtime_session_open(open.as_ptr(), &mut handle, &mut response) };
+    assert_eq!(status, ConfigFluxRuntimeAbiStatus::Ok);
+    assert!(!handle.is_null());
+    unsafe { configflux_runtime_string_free(response) };
+
+    for (command, op, declared, mut request) in strict_envelope_rows(spec) {
+        let Some(op) = op else { continue };
+        request["schema_version"] = serde_json::json!(PRODUCT_SCHEMA_VERSION);
+        request[STRICT_PROBE_KEY] = serde_json::json!(STRICT_PROBE_VALUE);
+        let (status, body) = c_abi_execute(handle, op, &request);
+        assert_eq!(status, ConfigFluxRuntimeAbiStatus::InvalidJson, "{command}");
+        let body = body.unwrap_or_else(|| panic!("{command}: the refusal carries its diagnostic"));
+        assert_eq!(
+            serde_json::from_str::<serde_json::Value>(&body).expect("diagnostic JSON"),
+            serde_json::json!({
+                "status": "error",
+                "code": E_RUNTIME_CLI_REQUEST_INVALID,
+                "message": strict_refusal_message(command, declared()),
+            }),
+            "{command}: the ABI reports what the CLI prints"
+        );
+        assert!(
+            !body.contains(STRICT_PROBE_KEY) && !body.contains(STRICT_PROBE_VALUE),
+            "{command}: {body}"
+        );
+    }
+
+    // A refused request changed nothing: the session still answers.
+    let request = serde_json::json!({ "schema_version": PRODUCT_SCHEMA_VERSION });
+    let (status, _) = c_abi_execute(handle, ConfigFluxRuntimeOperation::GetSyncStatus, &request);
+    assert_eq!(status, ConfigFluxRuntimeAbiStatus::Ok);
+    assert_eq!(
+        unsafe { configflux_runtime_session_close(handle) },
+        ConfigFluxRuntimeAbiStatus::Ok
+    );
+}
+
+#[test]
+fn run_076_open_echoes_effective_policy() {
+    let spec = &S1_SMOKE_SPEC;
+    let open_request = runtime_open_request_from_resolve(&resolved_fixture(spec));
+    let mut request = serde_json::to_value(open_request).expect("open request");
+    let fields = request.as_object_mut().expect("open request object");
+    fields.remove("auto_reset_policy");
+    fields.remove("auto_reset_scheduler");
+
+    // No policy in the request: the echo is the shipped default, auto-reset
+    // enabled with a thirty-second timeout (ADR-0066 D5).
+    let (code, opened) = run_raw_command("runtime-open", &request);
+    assert_eq!(code, EXIT_OK, "{opened}");
+    let echoed = &opened["auto_reset_policy"];
+    assert_eq!(echoed["enabled"], true, "{opened}");
+    assert_eq!(echoed["default_timeout_ms"], 30_000, "{opened}");
+    let default = serde_json::to_value(AutoResetPolicy::default()).expect("default policy");
+    assert_eq!(*echoed, default, "the echo is the shipped default");
+    let session = returned_snapshot("runtime-open", &opened);
+    assert_eq!(*echoed, session["auto_reset_policy"], "the echo is the session's policy");
+
+    // A policy in the request: the echo is that policy, unchanged.
+    let mut overrides = serde_json::Map::new();
+    let path = spec.mutable_path.expect("mutable path");
+    overrides.insert(
+        format!("{}/{}", spec.scope_root, path),
+        serde_json::json!({ "timeout_ms": 5_000 }),
+    );
+    let owned = serde_json::json!({
+        "enabled": false,
+        "default_timeout_ms": 45_000,
+        "per_path_overrides": overrides,
+        "policy_revision": 7,
+    });
+    request["auto_reset_policy"] = owned.clone();
+    let (code, opened) = run_raw_command("runtime-open", &request);
+    assert_eq!(code, EXIT_OK, "{opened}");
+    assert_eq!(opened["auto_reset_policy"], owned, "the echo is the requested policy");
+    let session = returned_snapshot("runtime-open", &opened);
+    assert_eq!(session["auto_reset_policy"], owned, "the session runs under it");
+
+    // A refused open has no session: it echoes the policy it was asked to use.
+    request["scope"] = serde_json::json!("component:missing_scope");
+    let (code, refused) = run_raw_command("runtime-open", &request);
+    assert_eq!(code, EXIT_COMMAND_ERROR, "{refused}");
+    assert!(refused.get("runtime_snapshot").is_none(), "{refused}");
+    assert_eq!(refused["auto_reset_policy"], owned, "{refused}");
+    assert_eq!(refused["applied_resets"], serde_json::json!([]), "{refused}");
+}
+
 #[test]
 fn run_027_audit_pipeline_is_local_first_and_idempotent() {
     let path = S1_SMOKE_SPEC.mutable_path.expect("mutable path");
@@ -2595,6 +3346,36 @@ fn run_034_cli_help_writes_usage_to_stdout() {
     assert!(stdout.contains("get-sync-status"));
 }
 
+/// ADR-0065 D5 (REQ-SEAT-010): a client driving the CLI reads the protocol
+/// `schema_version` its requests must carry, and the C ABI version, from the
+/// binary. The release version stays the second field, where release tooling
+/// reads it, and both interface versions come from their owning constants.
+#[test]
+fn run_cli_version_reports_protocol_versions() {
+    let expected_tail = format!(
+        "(protocol schema_version {PRODUCT_SCHEMA_VERSION}; c_abi \
+         {CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR}.{CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR}.\
+         {CONFIGFLUX_RUNTIME_C_ABI_VERSION_PATCH})"
+    );
+    for flag in ["--version", "-V"] {
+        let output = run_cli(&[flag], b"");
+        assert_eq!(output.exit_code, EXIT_OK, "{flag} must succeed");
+        assert!(output.stderr.is_empty(), "{flag} wrote stderr: {}", output.stderr);
+        let stdout = String::from_utf8(output.stdout).expect("stdout utf8");
+        let line = stdout.strip_suffix('\n').expect("one newline-terminated line");
+        assert!(!line.contains('\n'), "{flag} printed more than one line: {stdout:?}");
+        assert_eq!(
+            line.split_whitespace().nth(1),
+            Some(env!("CARGO_PKG_VERSION")),
+            "{flag}: the release version must stay the second field: {line:?}"
+        );
+        assert!(
+            line.ends_with(&expected_tail),
+            "{flag} printed {line:?}; expected it to end with {expected_tail:?}"
+        );
+    }
+}
+
 #[test]
 fn run_035_cli_invalid_args_fail_closed_with_generic_transport_error() {
     let output = run_cli(&["definitely-not-a-command"], b"");
@@ -2606,9 +3387,9 @@ fn run_035_cli_invalid_args_fail_closed_with_generic_transport_error() {
     assert!(!output.stderr.contains("definitely-not-a-command"));
 }
 
-// configflux-g3f.3 / ADR-0017 (B.1): solver-backed option validation on
+// ADR-0017 (B.1): solver-backed option validation on
 // set_parameter. The runtime CLI loads the real `.ccm` sibling emitted by
-// the product compile path (configflux-9hi2) through
+// the product compile path through
 // `solver::Session::<CuddBackend>`, re-derives the session per ADR-0017 §3,
 // and rejects a constraint-violating selection write with the `E_SELECTION_*`
 // family (ADR-0017 §5) while leaving the snapshot unchanged.
@@ -2705,9 +3486,14 @@ const SOLVER_FIXTURE_UNBOUND_PATH: &str = "component.climate.param.cooling_brand
 
 /// Compile the inline solver fixture, returning a guard that keeps the
 /// emitted CMP package *and* its `.ccm` sibling on disk for the lifetime of
-/// the test. The `.ccm` directory is the `ccm` sibling of the CMP output dir
-/// (configflux-9hi2).
+/// the test. The `.ccm` directory is the `ccm` sibling of the CMP output dir.
 fn emitted_solver_fixture_dir() -> TempDirGuard {
+    emitted_solver_fixture_dir_with_budget(None)
+}
+
+/// The solver fixture compiled under an explicit decision-diagram node budget;
+/// `Some(0)` yields a model served by the SAT engine, which has no diagram.
+fn emitted_solver_fixture_dir_with_budget(bdd_node_budget: Option<usize>) -> TempDirGuard {
     let path = unique_fixture_dir("solver");
 
     let compile_result = compile_model(CompileModelRequest {
@@ -2724,6 +3510,7 @@ fn emitted_solver_fixture_dir() -> TempDirGuard {
         ],
         output_dir: Some(path_display(&path)),
         cluster_size: None,
+        bdd_node_budget,
         budget: None,
         stamp_time: false,
     });
@@ -2799,7 +3586,7 @@ fn run_036_set_parameter_solver_option_validation() {
     assert_eq!(
         snapshot.ccm_ref,
         ccm_ref.to_string_lossy(),
-        "ccm_ref must round-trip onto the snapshot (configflux-9hi2)"
+        "ccm_ref must round-trip onto the snapshot"
     );
 
     // Valid selection: `cooling_brand = hydra` is consistent with the
@@ -2873,7 +3660,7 @@ fn run_036_set_parameter_solver_option_validation() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-3b5y / ADR-0031 D1–D4: runtime `explain-rejection` solver wrapper.
+// ADR-0031 D1–D4: runtime `explain-rejection` solver wrapper.
 //
 // Reuses the `s_solver` fixture from run_036: the `cooling_brand` facet is
 // pinned to `hydra` and excludes `aeroflux` by the `brand_guard` policy, so
@@ -2909,10 +3696,10 @@ fn open_solver_fixture_snapshot(cmp_dir: &TempDirGuard) -> RuntimeSnapshot {
 // wrapper builds a fresh `Session` from the open snapshot's `.ccm`, replays the
 // parameter state, calls `Session::explain_rejection`, and maps the solver's
 // LabeledCore onto the compiler-side `UnsatCore` envelope. This was previously
-// `#[ignore]`'d on configflux-autp, where the solver's BDD falsifying-path
+// `#[ignore]`'d: the solver's BDD falsifying-path
 // walker faulted on every real compiler-emitted `.ccm` because it accepted
 // terminal child refs only in SENTINEL form, not the table-index (0=⊥/1=⊤) form
-// the real oxidd/cudd serializer emits. configflux-autp has landed (the walker
+// the real oxidd/cudd serializer emits. That fix has landed (the walker
 // now resolves index-based terminal refs), so the exit-0/labeled-core contract
 // is active again. (The LabeledCore -> UnsatCore mapping the wrapper delegates
 // to is also proven independently by the unit tests `shared_conversion_*` in
@@ -2996,7 +3783,7 @@ fn run_046_explain_rejection_solver_unsat_core() {
         }
     }
     // Whole-JSON guard: serialize the core and assert no conflicting-constraint
-    // atom is a bare integer (the configflux-osp exit-criterion invariant).
+    // atom is a bare integer (the M4 exit-criterion invariant).
     let core_json = serde_json::to_value(core).expect("serialize core");
     assert_no_bare_integer_atoms(&core_json);
 
@@ -3100,7 +3887,7 @@ fn is_labeled_name(name: &str) -> bool {
 
 /// Walk an `unsat_core` JSON value and assert no `facet`/`option` string in any
 /// `conflicting_constraints[*].facets[*]` (or `rejected`) is a bare integer —
-/// the configflux-osp labeled-MUS exit-criterion invariant (ADR-0031 D3).
+/// the M4 labeled-MUS exit-criterion invariant (ADR-0031 D3).
 fn assert_no_bare_integer_atoms(core_json: &serde_json::Value) {
     let check_atom = |atom: &serde_json::Value| {
         for key in ["facet", "option"] {
@@ -3130,9 +3917,9 @@ fn assert_no_bare_integer_atoms(core_json: &serde_json::Value) {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-vwhj — labeled-MUS exit-criterion E2E (runtime `explain-rejection`).
+// Labeled-MUS exit-criterion E2E (runtime `explain-rejection`).
 //
-// The configflux-osp M4 epic's HARD EXIT CRITERION on the runtime path,
+// The M4 milestone's HARD EXIT CRITERION on the runtime path,
 // parallel to the interpreter `explain` test and the solver-level invariant
 // (//solver:labeled_mus_test). Compiles the committed THREE-facet
 // cross-facet-`requires` fixture (compiler/scenarios/s_labeled_mus/), opens a
@@ -3173,6 +3960,7 @@ fn emitted_labeled_mus_fixture_dir() -> TempDirGuard {
         ],
         output_dir: Some(path_display(&path)),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -3365,7 +4153,7 @@ fn run_048_explain_rejection_labeled_mus_has_no_raw_indices() {
     );
 
     // THE INVARIANT, on the serialized JSON: no bare integer in any facet/option
-    // position anywhere in the unsat_core (the configflux-osp exit criterion).
+    // position anywhere in the unsat_core (the M4 exit criterion).
     let core_json = serde_json::to_value(core).expect("serialize core");
     assert_no_bare_integer_atoms(&core_json);
 
@@ -3419,7 +4207,7 @@ fn run_048_explain_rejection_labeled_mus_has_no_raw_indices() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-ykae — the two explain surfaces must explain one model one way.
+// The two explain surfaces must explain one model one way.
 //
 // `cfx` and the interpreter reach explain through `session_compose::explain`;
 // the runtime binary composes its own {parameter, value} envelope around the
@@ -3544,7 +4332,7 @@ fn run_051_explain_rejection_surfaces_agree_on_the_named_constraint() {
     // The human surface: one text from both cores, naming the constraint once.
     // The "blocked by" label belongs to the renderer, never to the embedded
     // gloss — a gloss that carried its own label printed it twice
-    // (configflux-hdgn, fixed on the `session_compose` side only).
+    // (fixed on the `session_compose` side only).
     let rendered = crate::explain_renderer::render_unsat_core(&runtime_core);
     assert_eq!(
         rendered,
@@ -3564,7 +4352,7 @@ fn run_051_explain_rejection_surfaces_agree_on_the_named_constraint() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-jraj / ADR-0017 amendment (2026-08-03) — write-path enforcement
+// ADR-0017 amendment (2026-08-03) — write-path enforcement
 // over the session's total known assignment.
 //
 // The runtime re-derived its solver session from `snapshot.choices` alone, so a
@@ -4052,7 +4840,7 @@ fn run_059_write_enforcement_unset_facets_stay_free() {
 ///
 /// The collision case this test used to pin (two paths mapping to one facet) is
 /// now a compile-time refusal, asserted by the compiler half's own test
-/// (configflux-tcp5, ADR-0064 D2.4); `run_070` covers the runtime's fail-closed
+/// (ADR-0064 D2.4); `run_070` covers the runtime's fail-closed
 /// response should one reach it anyway.
 #[test]
 fn run_060_write_enforcement_declared_binding_beats_a_shared_name() {
@@ -4154,7 +4942,7 @@ fn with_cooling_twin(
 }
 
 // ---------------------------------------------------------------------------
-// ADR-0030 (configflux-dj7f) D2/D4: runtime-open CCM precondition + fail-closed.
+// ADR-0030 D2/D4: runtime-open CCM precondition + fail-closed.
 //
 // `runtime-open` now enforces that a usable `.ccm` solver model is reachable
 // (new behavior — pre-ADR-0030 it never touched the `.ccm`). When the
@@ -4172,7 +4960,7 @@ fn run_037_runtime_open_fails_closed_without_usable_ccm() {
     let cmp_dir = emitted_solver_fixture_dir();
     let resolve_result = resolve_solver_fixture_base(&cmp_dir);
 
-    for bogus in ["", "/nonexistent/configflux/dj7f/runtime/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/runtime-unavailable/ccm"] {
         let mut open_request = runtime_open_request_from_resolve(&resolve_result);
         open_request.ccm_ref = bogus.to_string();
 
@@ -4233,7 +5021,7 @@ fn run_039_ccm_usable_for_open_predicate() {
     assert!(!ccm_usable_for_open(""), "empty ref is not usable");
     assert!(!ccm_usable_for_open("   "), "whitespace ref is not usable");
     assert!(
-        !ccm_usable_for_open("/nonexistent/configflux/dj7f/ccm"),
+        !ccm_usable_for_open("/nonexistent/configflux/unloadable/ccm"),
         "unloadable path is not usable"
     );
 
@@ -4246,7 +5034,7 @@ fn run_039_ccm_usable_for_open_predicate() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-nnwa: the `.ccm` an open binds must belong to the model the
+// The `.ccm` an open binds must belong to the model the
 // snapshot claims.
 //
 // ADR-0030 D2's precondition asks only whether the artifact LOADS; it never
@@ -4363,7 +5151,7 @@ fn run_071_runtime_open_fails_closed_on_a_ccm_bound_to_another_model() {
     );
 }
 
-/// Determinism guard (configflux-6gzn). The historical flake was a temp-dir
+/// Determinism guard. The historical flake was a temp-dir
 /// collision: `emitted_solver_fixture_dir` named its output `solver-<pid>-<nanos>`
 /// and many `#[test]` threads compile the byte-identical fixture (same file
 /// names). `<pid>` is constant and `<nanos>` repeats under a coarse clock on a
@@ -4458,7 +5246,7 @@ fn run_040_set_parameter_fails_closed_on_solver_load_fault() {
 }
 
 // ---------------------------------------------------------------------------
-// Runtime C ABI (`crate::runtime_c_abi`) — configflux-u32v.
+// Runtime C ABI (`crate::runtime_c_abi`).
 //
 // The C ABI moved out of the compiler crate into the runtime crate so its open
 // entrypoint enforces the ADR-0030 D2 `.ccm` solver-model precondition (the
@@ -4473,15 +5261,24 @@ fn run_040_set_parameter_fails_closed_on_solver_load_fault() {
 // ---------------------------------------------------------------------------
 
 use crate::runtime_c_abi::{
-    configflux_runtime_abi_handshake, configflux_runtime_session_close,
-    configflux_runtime_session_execute_json, configflux_runtime_session_open,
-    configflux_runtime_session_snapshot_json, configflux_runtime_string_free,
-    ConfigFluxRuntimeAbiStatus, ConfigFluxRuntimeAbiVersion, ConfigFluxRuntimeOperation,
-    ConfigFluxRuntimeSessionHandle, CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR,
-    CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR,
+    configflux_runtime_abi_handshake, configflux_runtime_protocol_schema_version,
+    configflux_runtime_session_close, configflux_runtime_session_execute_json,
+    configflux_runtime_session_open, configflux_runtime_session_snapshot_json,
+    configflux_runtime_string_free, ConfigFluxRuntimeAbiStatus, ConfigFluxRuntimeAbiVersion,
+    ConfigFluxRuntimeOperation, ConfigFluxRuntimeSessionHandle,
+    CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR, CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR,
+    CONFIGFLUX_RUNTIME_C_ABI_VERSION_PATCH,
 };
 use std::ffi::{c_char, CStr, CString};
 use std::ptr;
+
+// ADR-0073 D1 and D5 on both transports (REQ-RUN-077, REQ-RUN-078), beside
+// the C ABI handshake's version contract (run_045), whose major D5 moved.
+mod c_abi_snapshot_tests;
+
+// ADR-0074 (REQ-RUN-079): a pull's writes are checked against the declared
+// constraints, on both transports.
+mod pull_write_enforcement_tests;
 
 /// Build a `runtime-open` request JSON for the solver fixture whose `ccm_ref`
 /// points at the real emitted `.ccm` directory (so the ADR-0030 D2 precondition
@@ -4511,7 +5308,7 @@ unsafe fn take_c_string(ptr: *mut c_char) -> String {
     value
 }
 
-/// configflux-u32v / ADR-0030 D2 (the bug this task fixes): an open driven
+/// ADR-0030 D2 (the fail-closed open fix): an open driven
 /// through the C ABI with an empty or unloadable `ccm_ref` must FAIL CLOSED with
 /// `E_RUNTIME_OPEN_SOLVER_MODEL_UNAVAILABLE` and yield NO session handle — the
 /// same fail-closed contract the runtime CLI handler enforces. Before the fix,
@@ -4522,7 +5319,7 @@ fn run_041_ffi_open_fails_closed_without_usable_ccm() {
     let cmp_dir = emitted_solver_fixture_dir();
     let resolve_result = resolve_solver_fixture_base(&cmp_dir);
 
-    for bogus in ["", "/nonexistent/configflux/u32v/runtime/ccm"] {
+    for bogus in ["", "/nonexistent/configflux/runtime-c-abi/ccm"] {
         let mut open_request = runtime_open_request_from_resolve(&resolve_result);
         open_request.ccm_ref = bogus.to_string();
         let request_json =
@@ -4667,76 +5464,7 @@ fn run_044_ffi_invalid_json_is_mapped_deterministically() {
     assert!(response_json.is_null());
 }
 
-/// The handshake rejects a major-version mismatch and reports the current ABI
-/// version (now 1.2 after configflux-tkwt / ADR-0060 D5; 1.1 after
-/// configflux-u32v). Each minor bump keeps existing lower-`expected_minor`
-/// clients compatible (`expected_minor <= ABI minor`). The assertions below are
-/// symbolic and stay green across a bump — the version text is the part that
-/// must not be left stale.
-#[test]
-fn run_045_ffi_handshake_version_contract() {
-    let mut version = ConfigFluxRuntimeAbiVersion {
-        major: 0,
-        minor: 0,
-        patch: 0,
-    };
-    let status = unsafe { configflux_runtime_abi_handshake(99, 0, &mut version) };
-    assert_eq!(status, ConfigFluxRuntimeAbiStatus::VersionMismatch);
-    assert_eq!(version.major, CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR);
-    assert_eq!(version.minor, CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR);
-
-    // ADR-0064 D5.5: the minor moved 2 -> 3 to advertise that a resolved
-    // parameter may carry `facet` and that enforcement follows declared
-    // bindings. The exported symbols and their signatures are unchanged.
-    assert_eq!(
-        CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR, 3,
-        "the declared-binding behaviour is advertised as ABI 1.3"
-    );
-
-    // Every minor up to and including the current one still handshakes Ok, so
-    // no existing client is invalidated by the bump.
-    for expected_minor in 0..=CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR {
-        let mut seen = ConfigFluxRuntimeAbiVersion {
-            major: 0,
-            minor: 0,
-            patch: 0,
-        };
-        let ok = unsafe {
-            configflux_runtime_abi_handshake(
-                CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR,
-                expected_minor,
-                &mut seen,
-            )
-        };
-        assert_eq!(
-            ok,
-            ConfigFluxRuntimeAbiStatus::Ok,
-            "an expected_minor={expected_minor} client must remain compatible with ABI 1.3"
-        );
-        assert_eq!(seen.minor, CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR);
-    }
-
-    // A client expecting a minor this build does not implement is refused.
-    let mut future = ConfigFluxRuntimeAbiVersion {
-        major: 0,
-        minor: 0,
-        patch: 0,
-    };
-    let mismatch = unsafe {
-        configflux_runtime_abi_handshake(
-            CONFIGFLUX_RUNTIME_C_ABI_VERSION_MAJOR,
-            CONFIGFLUX_RUNTIME_C_ABI_VERSION_MINOR + 1,
-            &mut future,
-        )
-    };
-    assert_eq!(
-        mismatch,
-        ConfigFluxRuntimeAbiStatus::VersionMismatch,
-        "expected_minor above the ABI minor must be refused"
-    );
-}
-
-/// configflux-jlrm (cold-eval F4): a request envelope that omits a required
+/// A request envelope that omits a required
 /// field must NAME that field in the transport diagnostic instead of reporting
 /// a generic "malformed envelope". serde reports the first missing struct
 /// field; the CLI surfaces it under `E_RUNTIME_CLI_REQUEST_INVALID`.
@@ -4789,7 +5517,7 @@ fn run_049_transport_request_invalid_names_offending_field() {
     );
 }
 
-/// configflux-jlrm: naming the offending field must not regress the
+/// Naming the offending field must not regress the
 /// no-request-payload-secret-echo transport invariant
 /// (docs/runtime-cli-contract.md §7). A type-mismatched field carries its value
 /// in serde's own message, so the diagnostic must report the failure by
@@ -4812,10 +5540,10 @@ fn run_050_transport_request_invalid_does_not_echo_field_values() {
 }
 
 // ---------------------------------------------------------------------------
-// configflux-tkwt / ADR-0060 — closed-facet domain entailment on the RUNTIME
+// ADR-0060 — closed-facet domain entailment on the RUNTIME
 // explain surface.
 //
-// configflux-pt6v taught attribution to complete a core clause that mentions a
+// Attribution completes a core clause that mentions a
 // closed facet ONLY negatively: `[aeroflux, !hydra, !a9]` over a closed
 // `cooling_model = {a9, x200}` entails `x200`, so `aeroflux_excludes_x200`
 // evaluates genuinely False instead of `Unknown` (ADR-0054 §2 preserved, not
@@ -4827,7 +5555,7 @@ fn run_050_transport_request_invalid_does_not_echo_field_values() {
 // documented projection forwards it, and `runtime_open` copies it onto the
 // snapshot the two rejection sites already hold.
 //
-// The fixture is the pt6v reproduction, driven through the REAL runtime path
+// The fixture is the closed-facet repro, driven through the REAL runtime path
 // (`runtime-open` → `explain-rejection` / `set-parameter`) rather than a
 // compiler-side unit test: `cooling_brand` defaults to `aeroflux`, so the
 // session's baseline assignment pins it without any injected choice, and
@@ -4876,8 +5604,8 @@ const ENTAILMENT_DEFS_CLOSED: &str = r#"{
 }"#;
 
 /// Pin (b): the SAME model with `cooling_model` declared `[x200, a9]`.
-/// configflux-gpwf hypothesised that declared value order rescued attribution;
-/// pt6v refuted that for the shipped build. Pinned here so the runtime surface
+/// It was hypothesised that declared value order rescued attribution;
+/// testing refuted that for the shipped build. Pinned here so the runtime surface
 /// cannot start depending on which value happens to sort first.
 const ENTAILMENT_DEFS_CLOSED_REVERSED: &str = r#"{
     "package": "s_entailment",
@@ -5022,6 +5750,7 @@ fn emitted_entailment_fixture_dir(definitions: &str) -> TempDirGuard {
         ],
         output_dir: Some(path_display(&path)),
         cluster_size: None,
+        bdd_node_budget: None,
         budget: None,
         stamp_time: false,
     });
@@ -5156,8 +5885,8 @@ fn run_061_closed_facet_domain_entailment_names_the_constraint_on_explain() {
     assert_names_entailment_constraint(&core, "closed [a9, x200]");
 }
 
-/// Pin (b). Declared value order must not decide attribution (configflux-gpwf's
-/// hypothesis, refuted by pt6v and pinned here for the runtime surface).
+/// Pin (b). Declared value order must not decide attribution (an earlier
+/// hypothesis, refuted and pinned here for the runtime surface).
 #[test]
 fn run_062_closed_facet_domain_entailment_ignores_declared_value_order() {
     let cmp_dir = emitted_entailment_fixture_dir(ENTAILMENT_DEFS_CLOSED_REVERSED);
@@ -5396,7 +6125,7 @@ fn run_067_closed_facet_domain_unknown_symbol_fails_the_cli_open_closed() {
 /// ADR-0060 acceptance 4 (C ABI) / D6 — the same fail-closed contract on the
 /// SDK entrypoint. Both entrypoints share
 /// `runtime_open_with_solver_validation` precisely so this cannot drift; the
-/// pin exists because configflux-u32v is the regression where it did.
+/// pin exists because it once did.
 #[test]
 fn run_068_closed_facet_domain_unknown_symbol_fails_the_abi_open_closed() {
     let cmp_dir = emitted_entailment_fixture_dir(ENTAILMENT_DEFS_CLOSED);
@@ -5489,7 +6218,7 @@ fn run_069_closed_facet_domain_surfaces_agree_on_the_named_constraint() {
     );
 }
 
-/// configflux-8gah: an expected id aimed at the operation that does not declare
+/// An expected id aimed at the operation that does not declare
 /// it must be REFUSED at the transport, not silently dropped.
 ///
 /// The two compare-and-swap fields are named differently and live on different
@@ -5499,7 +6228,7 @@ fn run_069_closed_facet_domain_surfaces_agree_on_the_named_constraint() {
 /// code. Both directions are therefore driven through the real command with
 /// `--request-file`, the way an integrator sends one.
 ///
-/// configflux-8zcp extends this to the wrong DEPTH as well as the wrong
+/// This extends to the wrong DEPTH as well as the wrong
 /// operation: an expectation nested inside the write entry it is meant to guard
 /// was dropped the same way, and the batch applied with `applied_count` 1 and
 /// status ok. The third case below is that one.
@@ -5509,6 +6238,8 @@ fn run_069_closed_facet_domain_surfaces_agree_on_the_named_constraint() {
 /// never echoes caller-supplied text (`docs/runtime-cli-contract.md` §7). An
 /// unrecognized field is its own category so the operator is not told the value
 /// had the wrong type when the type was fine and the field was the fault.
+/// ADR-0066 D4 adds the fields the refusing struct
+/// declares: compile-time names, so the caller's key still never comes back.
 #[test]
 fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
     let temp = TempDirGuard {
@@ -5539,6 +6270,7 @@ fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
                 "expected_base_configuration_id": digest
             }),
             "expected_base_configuration_id",
+            declared_fields::<SetParametersAtomicallyRequest>(),
         ),
         (
             "commit-configuration",
@@ -5549,8 +6281,9 @@ fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
                 "expected_working_configuration_id": digest
             }),
             "expected_working_configuration_id",
+            declared_fields::<CommitConfigurationRequest>(),
         ),
-        // configflux-8zcp: the operation's OWN expectation, nested inside the
+        // The operation's OWN expectation, nested inside the
         // write entry it is meant to guard. The request's own slot is left empty
         // because that is the caller's belief — the nested copy is the guard.
         (
@@ -5566,10 +6299,12 @@ fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
                 "actor": "operator"
             }),
             "expected_working_configuration_id",
+            // The write entry refuses it, so the list is the entry's fields.
+            declared_fields::<compiler::runtime_api::AtomicParameterWrite>(),
         ),
     ];
 
-    for (command, payload, mis_aimed_field) in cases {
+    for (command, payload, mis_aimed_field, declared) in cases {
         let request_path = temp.path.join(format!("{command}.request.json"));
         std::fs::write(
             &request_path,
@@ -5597,10 +6332,14 @@ fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
             output.stderr
         );
         assert!(
-            output.stderr.contains("unrecognized request field"),
+            output.stderr.contains(&format!(
+                "an unrecognized request field; expected one of: {}",
+                declared.join(", ")
+            )),
             "the diagnostic must name the failure class — the field is not one this operation \
              declares — rather than reporting it as a type or value fault, which would send the \
-             operator to inspect a digest that is perfectly well formed. Got: {}",
+             operator to inspect a digest that is perfectly well formed, and list the fields \
+             that ARE declared. Got: {}",
             output.stderr
         );
         assert!(
@@ -5610,4 +6349,77 @@ fn run_051_transport_refuses_a_mis_aimed_compare_and_swap_expectation() {
             output.stderr
         );
     }
+}
+
+// ADR-0077 D9: the runtime checks constraints only against a decision diagram,
+// so a model whose artifact names the SAT engine is refused with a code of its
+// own instead of failing on the missing diagram.
+const SAT_REFUSAL_CODE: &str = "E_RUNTIME_OPEN_SOLVER_ENGINE_UNSUPPORTED";
+
+/// Opens `budget`'s compile of the solver fixture through `runtime-open`.
+fn open_solver_fixture_with_budget(
+    budget: Option<usize>,
+) -> (TempDirGuard, RunOutput, RuntimeOpenResult) {
+    let cmp_dir = emitted_solver_fixture_dir_with_budget(budget);
+    let resolve_result = resolve_solver_fixture_base(&cmp_dir);
+    let mut open_request = runtime_open_request_from_resolve(&resolve_result);
+    open_request.ccm_ref = cmp_dir.path.join("ccm").to_string_lossy().into_owned();
+    let (output, response) = run_json_command(&["runtime-open"], &open_request);
+    (cmp_dir, output, response)
+}
+
+#[test]
+fn run_080_runtime_open_refuses_a_sat_served_model() {
+    let (_sat_dir, _output, refused) = open_solver_fixture_with_budget(Some(0));
+    assert_eq!(refused.status, OperationStatus::Error);
+    assert!(refused.runtime_snapshot.is_none());
+    let codes: Vec<&str> = refused
+        .diagnostics
+        .diagnostics
+        .iter()
+        .map(|d| d.code.as_str())
+        .collect();
+    assert_eq!(codes, vec![SAT_REFUSAL_CODE]);
+
+    let (_bdd_dir, output, opened) = open_solver_fixture_with_budget(None);
+    assert_eq!(output.exit_code, EXIT_OK);
+    assert_eq!(opened.status, OperationStatus::Ok);
+    assert!(opened.runtime_snapshot.is_some());
+}
+
+#[test]
+fn run_081_write_enforcement_and_rejection_explanation_refuse_a_sat_served_model() {
+    let (_bdd_dir, _output, opened) = open_solver_fixture_with_budget(None);
+    let sat_dir = emitted_solver_fixture_dir_with_budget(Some(0));
+    let mut snapshot = opened.runtime_snapshot.expect("runtime_snapshot");
+    snapshot.ccm_ref = sat_dir.path.join("ccm").to_string_lossy().into_owned();
+
+    let write = SetParameterRequest {
+        schema_version: PRODUCT_SCHEMA_VERSION,
+        runtime_snapshot: snapshot.clone(),
+        path: SOLVER_FIXTURE_WRITE_PATH.to_string(),
+        value: Value::String("hydra".to_string()),
+        intent: compiler::runtime_api::OverrideIntent::default(),
+        actor: None,
+        reason: None,
+    };
+    let (_, written): (RunOutput, SetParameterResult) =
+        run_json_command(&["set-parameter"], &write);
+    assert_eq!(written.status, OperationStatus::Error);
+    assert_eq!(written.diagnostics.diagnostics[0].code, SAT_REFUSAL_CODE);
+    assert!(
+        written.runtime_snapshot.is_none(),
+        "a refused write changes nothing"
+    );
+
+    let explain = RuntimeExplainRejectionRequest {
+        schema_version: PRODUCT_SCHEMA_VERSION,
+        runtime_snapshot: snapshot,
+        path: SOLVER_FIXTURE_WRITE_PATH.to_string(),
+        value: Value::String("aeroflux".to_string()),
+    };
+    let (_, explained): (RunOutput, RuntimeExplainRejectionResult) =
+        run_json_command(&["explain-rejection"], &explain);
+    assert_eq!(explained.status, OperationStatus::Error);
+    assert_eq!(explained.rejection.code, SAT_REFUSAL_CODE);
 }

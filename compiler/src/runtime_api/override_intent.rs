@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-// Override-intent governance axis and lifecycle invariant (configflux-ccql.2,
-// ADR-0037, design doc sec 6).
+// Override-intent governance axis and lifecycle invariant
+// (ADR-0037, design doc sec 6).
 //
 // This is pure data-model + decision logic. The `intent` field it introduces
 // lives on `DirtyEntryMetadata` (defined in `contracts.rs`); the decision
@@ -193,8 +193,8 @@ pub(crate) fn default_override_intent() -> OverrideIntent {
     OverrideIntent::Experimental
 }
 
-/// The terminal event a scheduled bound represents (ADR-0037 Decision 3,
-/// configflux-h6wc). This is the single mapping the active driver uses to
+/// The terminal event a scheduled bound represents (ADR-0037 Decision 3).
+/// This is the single mapping the active driver uses to
 /// SELF-CLASSIFY the due terminal event from a schedule entry's persisted
 /// [`AutoResetDeadlineKind`] — no caller-supplied selector is consulted. The
 /// session-lease bound is an abandoned-experiment-cleanup expiry; the hard-cap
@@ -207,8 +207,8 @@ pub fn terminal_event_for_deadline_kind(kind: AutoResetDeadlineKind) -> Terminal
 }
 
 /// The dual absolute deadlines an override lives under, derived from its
-/// [`OverrideTimeBounds`] measured from `now_unix_ms` (ADR-0037 Decision 3,
-/// configflux-h6wc). This is the wiring point that turns the two relative
+/// [`OverrideTimeBounds`] measured from `now_unix_ms` (ADR-0037 Decision 3).
+/// This is the wiring point that turns the two relative
 /// bounds (`session_lease_ms` + `hard_cap_ms`, the latter already constrained to
 /// `<= HARD_CAP_MAX_MS` by [`OverrideTimeBounds::new`]) into the two persisted
 /// absolute instants [`DirtyEntryMetadata`] carries. Both are finite — there is

@@ -1,0 +1,50 @@
+# ConfigFlux runtime SDK @CONFIGFLUX_RUNTIME_RELEASE@
+
+This archive lets a C++ program link the ConfigFlux runtime through its C ABI
+without building the runtime from source. It holds the runtime C ABI as a
+static library, the three headers that declare it, and a CMake package config
+that exports the imported target `configflux::runtime_c_abi`.
+
+- Release: @CONFIGFLUX_RUNTIME_RELEASE@
+- CMake package version: @CONFIGFLUX_RUNTIME_VERSION@
+- C ABI version: @CONFIGFLUX_RUNTIME_ABI_VERSION@
+- Protocol schema version: @CONFIGFLUX_RUNTIME_PROTOCOL_SCHEMA_VERSION@
+
+## Requirements
+
+- Linux with glibc 2.28 or newer, for example Ubuntu 22.04 or 24.04, or
+  Debian 11 or newer.
+- CMake and a C++17 compiler.
+- The ROS 2 packages at the same release tag build against this archive on
+  ROS 2 Jazzy and Kilted.
+
+## Use it
+
+Unpack the archive and point CMake at it:
+
+```bash
+tar -xzf @CONFIGFLUX_SDK_NAME@.tar.gz -C /opt
+cmake -S . -B build -DCMAKE_PREFIX_PATH=/opt/@CONFIGFLUX_SDK_NAME@
+cmake --build build
+```
+
+In your `CMakeLists.txt`:
+
+```cmake
+find_package(configflux_runtime @CONFIGFLUX_RUNTIME_VERSION@ EXACT CONFIG REQUIRED)
+target_link_libraries(your_program PRIVATE configflux::runtime_c_abi)
+```
+
+The target carries the include directory and every system library the archive
+needs, as listed in `share/configflux_runtime/native-static-libs`, so nothing
+else goes on the link line. The package accepts only a request for its own
+version: pair it with the ConfigFlux binaries and source tree of the same
+release.
+
+CMake versions are numeric, so the package version is
+@CONFIGFLUX_RUNTIME_VERSION@ and the release this archive is,
+@CONFIGFLUX_RUNTIME_RELEASE@, is exported as `CONFIGFLUX_RUNTIME_RELEASE`. A
+beta and the final release of the same version share the package version; the
+release variable tells them apart.
+
+The license terms are in `LICENSE`, `NOTICE` and `LICENSING.md`.

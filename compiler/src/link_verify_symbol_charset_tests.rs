@@ -58,7 +58,7 @@ const SNAKE_ID_REJECTED: &[(&str, &str)] = &[
     ("aB", "an uppercase letter inside the repetition"),
     ("a-b", "`-` is a VALUE token character, never an id one"),
     ("a.b", "`.` likewise"),
-    ("a b", "a space — configflux-7xsy's reproducer, unreachable through CUE"),
+    ("a b", "a space — the original reproducer, unreachable through CUE"),
     ("a;b", "a condition-grammar separator"),
     ("a'b", "the quote character the emitter's literal is delimited by"),
     ("a\"b", "and the one it falls back to"),
@@ -67,11 +67,11 @@ const SNAKE_ID_REJECTED: &[(&str, &str)] = &[
     ("aé", "non-ASCII: every accepted byte is ASCII, so this is refused whole"),
     (
         "environment == 'prod' || replica_class",
-        "configflux-mrm6 case 1: the injected equality disjunction",
+        "grammar-injection case 1: the injected equality disjunction",
     ),
     (
         "environment != 'zz' || replica_class",
-        "configflux-mrm6 case 2: the injected phantom closed-facet value",
+        "grammar-injection case 2: the injected phantom closed-facet value",
     ),
 ];
 
@@ -131,7 +131,7 @@ const SYMBOL_TOKEN_REJECTED: &[(&str, &str)] = &[
     ("a\"b", "the double quote it falls back to"),
     (
         "a'b\" || environment == \"zz",
-        "configflux-mrm6 case 3: BOTH quotes, the class the old hint claimed was refused",
+        "grammar-injection case 3: BOTH quotes, the class the old hint claimed was refused",
     ),
     ("a;b", "a condition-grammar separator"),
     ("a|b", "the disjunction operator the injection is built from"),
@@ -140,7 +140,7 @@ const SYMBOL_TOKEN_REJECTED: &[(&str, &str)] = &[
     ("a\nb", "a control character"),
     ("a\u{1b}b", "the ESC that opens an ANSI sequence"),
     ("aé", "non-ASCII"),
-    ("de bug", "the value cfx's own suite used to declare (configflux-egyj)"),
+    ("de bug", "the value cfx's own suite used to declare"),
 ];
 
 #[test]

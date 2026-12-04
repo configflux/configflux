@@ -1,10 +1,14 @@
 // SPDX-License-Identifier: BUSL-1.1
 
 mod bdd;
-// configflux-vmlb: the rung-3 scope partitioner is now wired into the
+mod cnf;
+mod cnf_bin;
+#[cfg(test)]
+mod cnf_tests;
+// The rung-3 scope partitioner is now wired into the
 // production v2 multi-part emission pipeline below
 // (see `emit_ccm_dir_inner` → `multi_part::emit_multi_part`). The
-// transitional `#[allow(dead_code)]` allowance from configflux-0qo3
+// transitional `#[allow(dead_code)]` allowance from the partitioner change
 // is removed because every public(crate) item is now called from
 // `multi_part.rs`.
 mod multi_part;
@@ -18,10 +22,11 @@ mod partitioner_tests;
 #[cfg(test)]
 mod tests;
 mod timings;
+mod top_level;
 mod var_order;
 
-// configflux-lz70: re-export ConditionExpr at the ccm_emitter boundary so
-// the rung-3 scope partitioner (configflux-0qo3, blocked-by this issue) can
+// Re-export ConditionExpr at the ccm_emitter boundary so
+// the rung-3 scope partitioner, which waits on this re-export, can
 // name the return type of `parse_condition_model` via
 // `ccm_emitter::ConditionExpr` without reaching across into the private
 // `conditions` module. Crate-internal only; not part of the public API.
@@ -29,26 +34,27 @@ pub(crate) use crate::conditions::ConditionExpr;
 use crate::conditions::{
     expand_facet_comparisons, parse_condition_expr, ConditionPredicate, ConditionPredicateOp,
 };
-// configflux-9pjy.3 / ADR-0039 §7: the compile-time progress signal. The
+// ADR-0039 §7: the compile-time progress signal. The
 // in-crate apply loop reports against `ApplyProgress` at the existing
 // `clear_memos` boundary; `emit_ccm_dir_with_progress` threads the
 // `ProgressTracker`. `None`/absent keeps the byte-identical default path.
 use crate::progress::{ApplyProgress, ProgressTracker, PROGRESS_CLAUSE_INTERVAL};
 use anyhow::{bail, Context, Result};
 use bdd::{node_count, sha256, BddBuilder, FALSE_REF, TRUE_REF};
-// configflux-9pjy.4 / ADR-0039 §5: the live adaptive memo-cap shrink
+// ADR-0039 §5: the live adaptive memo-cap shrink
 // record flows up the emit chain so the compile summary can report it.
 pub(crate) use bdd::MemoAdaptation;
-// configflux-9pjy.4: the aggregated soft-budget emit outcome (adaptation +
+// The aggregated soft-budget emit outcome (adaptation +
 // cross-partition advisory) the dir-emit entry points return to
 // `compiler_core` → `product_api` for the compile summary.
 pub(crate) use multi_part::EmitBudgetOutcome;
-// configflux-9pjy.2 / ADR-0039: the soft-budget derivation
+// ADR-0039: the soft-budget derivation
 // (`resource_budget::derive_knobs`) anchors its memo-table byte model to
 // the same default cap the in-crate `BddBuilder` uses, so re-export it at
 // the crate-internal `ccm_emitter` boundary rather than reaching into the
 // private `bdd` submodule from `resource_budget.rs`.
 pub(crate) use bdd::DEFAULT_MEMO_CAP;
+pub(crate) use bdd::DEFAULT_BDD_NODE_BUDGET;
 use serde::Serialize;
 use sha2::{Digest, Sha256};
 use std::collections::BTreeMap;
@@ -58,12 +64,18 @@ use timings::stage;
 pub use timings::StageTimings;
 use var_order::{compute_variable_order, VarOrderHeuristic};
 
-// configflux-vmlb / ADR-0012 §4 + ADR-0005 Amendment 1 §15:
+// ADR-0012 §4 + ADR-0005 Amendment 1 §15:
 // schema version 1 → 2, domain tag v1 → v2. Solver-side bump lands
-// in configflux-mwyp; fixture rotation lands in configflux-4fu0.
-pub(crate) const CCM_SCHEMA_VERSION: u32 = 2;
+// with the multi-part loader; fixture rotation lands separately.
+// ADR-0077 D3: the top-level manifest moves 2 -> 3 and
+// its tag v2 -> v3; the per-partition manifest keeps the former pair.
+pub(crate) const CCM_SCHEMA_VERSION: u32 = 3;
 pub(crate) const CCM_SYMBOLS_SCHEMA_VERSION: u32 = 2;
-pub(crate) const CCM_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v2\n";
+pub(crate) const CCM_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v3\n";
+/// frozen: the per-partition manifest did not move with the top-level manifest (ADR-0077 D3)
+pub(crate) const CCM_PARTITION_SCHEMA_VERSION: u32 = 2;
+/// frozen: the per-partition manifest did not move with the top-level manifest (ADR-0077 D3)
+pub(crate) const CCM_PARTITION_HASH_DOMAIN_TAG: &[u8] = b"configflux.ccm.v2\n";
 /// `partition-manifest.json` schema version. Starts at 2 because the
 /// file did not exist at v1 (ADR-0005 Amendment 1 §13).
 pub(crate) const CCM_PARTITION_MANIFEST_SCHEMA_VERSION: u32 = 2;
@@ -71,7 +83,7 @@ pub(crate) const CCM_PARTITION_MANIFEST_SCHEMA_VERSION: u32 = 2;
 /// The emitter's input: everything that determines the compiled BDD root.
 ///
 /// ADR-0054 §5.1 splits the input by ROLE, and the split is the point. The
-/// defect class configflux-9xxq belongs to happened because a *branch selector*
+/// over-pruning defect class happened because a *branch selector*
 /// reached the BDD root as a *global assertion*. Naming the channels apart is
 /// what makes the invariant reviewable: a future change that wants to assert a
 /// new policy has to add it to a field whose name says `constraints`.
@@ -108,7 +120,7 @@ pub struct ConditionModel {
     /// *model* is over-constrained, not that a user violated a named policy.
     pub cardinality: Vec<String>,
     /// Declared value domains by facet name, in declared order
-    /// (configflux-secb.2, ADR-0057 §D5).
+    /// (ADR-0057 §D5).
     ///
     /// Present because a facet-to-facet comparison (`a == b`) means a pairwise
     /// equivalence over `dom(a) ∪ dom(b)`, and `compile_expr` — whose only
@@ -152,7 +164,7 @@ pub struct CcmEmission {
     pub bdd_bin: Vec<u8>,
 }
 
-/// BDD construction strategy selector — configflux-wbzw / ADR-0011.
+/// BDD construction strategy selector — ADR-0011.
 ///
 /// Default is [`Construction::InCrate`] (the hand-rolled
 /// `compiler::ccm_emitter::bdd::BddBuilder`, tag
@@ -167,7 +179,7 @@ pub struct CcmEmission {
 pub enum Construction {
     /// Hand-rolled in-crate `BddBuilder` (default).
     InCrate,
-    /// CUDD-backed compiler build path (configflux-wbzw).
+    /// CUDD-backed compiler build path.
     Cudd,
 }
 
@@ -190,14 +202,19 @@ fn parse_construction_tag(tag: &str) -> Result<Construction> {
     }
 }
 
-// configflux-4jmc: fail-closed message for the `Construction::Cudd` arm in the
+// Fail-closed message for the `Construction::Cudd` arm in the
 // lean (no-`cudd`-feature) build. The CUDD construction path is gated out, so
 // both dispatch sites bail with this single shared message.
 #[cfg(not(feature = "cudd"))]
 const CUDD_PATH_UNAVAILABLE: &str = "CUDD construction path is unavailable in \
-    this build: the compiler crate was built without the `cudd` feature \
-    (configflux-4jmc). Rebuild against //compiler:compiler_lib_cudd \
+    this build: the compiler crate was built without the `cudd` feature. \
+    Rebuild against //compiler:compiler_lib_cudd \
     (crate_features=[\"cudd\"]) to use --construction=cudd";
+
+/// The refusal of an explicit node budget by the CUDD construction, which
+/// does not count its nodes (ADR-0077 D4).
+const CUDD_NODE_BUDGET_UNSUPPORTED: &str =
+    "--bdd-node-budget is not supported with the CUDD construction";
 
 pub fn build_ccm_artifact(model: &ConditionModel) -> Result<CcmEmission> {
     build_ccm_artifact_inner(
@@ -245,7 +262,7 @@ pub fn build_ccm_artifact_with_heuristic(
 }
 
 /// Build a CCM artifact under the named variable-order heuristic AND
-/// the named construction strategy — configflux-wbzw / ADR-0011.
+/// the named construction strategy — ADR-0011.
 /// `construction_tag` accepts `"in-crate"` or `"cudd"`. Existing
 /// callers stay on [`build_ccm_artifact_with_heuristic`] (which
 /// always uses in-crate) and observe no behaviour change.
@@ -279,9 +296,9 @@ fn build_ccm_artifact_inner(
         // Delegated to the single-importer module per ADR-0011 §2.
         // Note `ccm_emitter` itself never references `cudd_sys` —
         // the LGPL boundary is preserved at the file level.
-        // configflux-4jmc: gated behind the `cudd` feature; the lean default
+        // Gated behind the `cudd` feature; the lean default
         // build fails closed (CUDD_PATH_UNAVAILABLE) instead of linking CUDD.
-        // configflux-xh57: no budget in scope here, so the CUDD cache stays
+        // No budget in scope here, so the CUDD cache stays
         // uncapped (`None`) — byte-identical; bd follow-up tracks budgeting it.
         #[cfg(feature = "cudd")]
         Construction::Cudd => crate::cudd_build::build_bdd_bin_via_cudd(&parsed, &symbols, None),
@@ -323,8 +340,34 @@ pub fn emit_ccm_dir(model: &ConditionModel, dir: impl AsRef<Path>) -> Result<()>
         None,
         None,
         None,
+        None,
     )
     .map(|_| ())
+}
+
+/// Emit `model` under `dir` as a zero-partition artifact: the top-level
+/// files only, no decision diagram, `serving_engine` `"sat"` (ADR-0077 D3;
+/// `docs/design/sat-floor-engine.md`, section 5). The clause section is the
+/// only form of the constraints, so only the SAT engine can serve it.
+pub fn emit_zero_partition_ccm_dir(model: &ConditionModel, dir: impl AsRef<Path>) -> Result<()> {
+    emit_zero_partition_ccm_dir_with(
+        model,
+        dir.as_ref(),
+        VarOrderHeuristic::FacetNameAscending,
+        Construction::InCrate,
+    )
+}
+
+/// [`emit_zero_partition_ccm_dir`] under an explicit heuristic and
+/// construction, which the manifest's `algorithm` and `algorithm_params`
+/// record exactly as a partitioned emission would.
+pub(crate) fn emit_zero_partition_ccm_dir_with(
+    model: &ConditionModel,
+    dir: &Path,
+    heuristic: VarOrderHeuristic,
+    construction: Construction,
+) -> Result<()> {
+    top_level::emit_zero_partition(model, dir, heuristic, construction)
 }
 
 /// Like [`emit_ccm_dir`], but writes the artifact under the named
@@ -344,12 +387,13 @@ pub fn emit_ccm_dir_with_heuristic(
         None,
         None,
         None,
+        None,
     )
     .map(|_| ())
 }
 
 /// Like [`emit_ccm_dir_with_heuristic`], but also selects the BDD
-/// construction strategy — configflux-wbzw / ADR-0011.
+/// construction strategy — ADR-0011.
 /// `construction_tag` accepts `"in-crate"` or `"cudd"`. Existing
 /// callers stay on [`emit_ccm_dir_with_heuristic`] (in-crate) and
 /// observe no behaviour change.
@@ -368,13 +412,14 @@ pub fn emit_ccm_dir_with_construction(
         None,
         None,
         None,
+        None,
     )
     .map(|_| ())
 }
 
 /// Like [`emit_ccm_dir_with_construction`], plus an explicit
 /// `cluster_size` upper bound that feeds the rung-3 scope partitioner
-/// (configflux-vmlb / ADR-0012 §2). `cluster_size = usize::MAX`
+/// (ADR-0012 §2). `cluster_size = usize::MAX`
 /// collapses to a single partition (single-partition v2 layout, no
 /// bridge) — every FAMA fixture trivially takes this branch.
 pub fn emit_ccm_dir_with_cluster_size(
@@ -393,12 +438,13 @@ pub fn emit_ccm_dir_with_cluster_size(
         None,
         None,
         None,
+        None,
     )
     .map(|_| ())
 }
 
 /// Like [`emit_ccm_dir_with_cluster_size`], but also threads a soft
-/// resource budget (configflux-9pjy.2 / ADR-0039). The budget derives
+/// resource budget (ADR-0039). The budget derives
 /// an apply-memo cap (a byte-neutral cache lever) and, when the
 /// projected unique table would exceed the budget, a `cluster_size`.
 /// Per ADR-0012 Amendment 1 the explicit `cluster_size` argument here
@@ -407,12 +453,12 @@ pub fn emit_ccm_dir_with_cluster_size(
 /// resolved effective value. `memo_cap = None` keeps the byte-identical
 /// default apply-memo path; `Some(cap)` bounds the in-crate memos.
 ///
-/// configflux-9pjy.4 / ADR-0039 §5: `rss_budget_kib` (the soft RSS budget
+/// ADR-0039 §5: `rss_budget_kib` (the soft RSS budget
 /// in KiB) drives the live adaptive memo-cap shrink, and the returned
 /// [`EmitBudgetOutcome`] surfaces the adaptation + the cross-partition
 /// advisory for the compile summary. `rss_budget_kib = None` keeps the
 /// byte-identical path and returns the zeroed outcome.
-// configflux-9pjy.4: `pub(crate)` because it returns the crate-internal
+// `pub(crate)` because it returns the crate-internal
 // `EmitBudgetOutcome` and is only consumed by `compiler_core`; the
 // externally-public emit surface stays `emit_ccm_dir*` (which return `()`).
 pub(crate) fn emit_ccm_dir_with_budget(
@@ -423,6 +469,7 @@ pub(crate) fn emit_ccm_dir_with_budget(
     cluster_size: usize,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
 ) -> Result<EmitBudgetOutcome> {
     emit_ccm_dir_inner(
         model,
@@ -432,12 +479,13 @@ pub(crate) fn emit_ccm_dir_with_budget(
         cluster_size,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         None,
     )
 }
 
 /// Like [`emit_ccm_dir_with_budget`], but also threads a compile-time
-/// progress tracker (configflux-9pjy.3 / ADR-0039 §7). The tracker emits
+/// progress tracker (ADR-0039 §7). The tracker emits
 /// the VarOrder → BddApplyLoop band to its sink as the per-partition apply
 /// loops run; the terminal Serialize completion (pct 1.0) is the caller's
 /// responsibility via [`crate::progress::ProgressTracker::finish`].
@@ -445,7 +493,7 @@ pub(crate) fn emit_ccm_dir_with_budget(
 /// (ADR-0005 Amendment 2); passing a [`crate::progress::NullSink`]-backed
 /// tracker is byte-identical to today.
 ///
-/// configflux-9pjy.4: `rss_budget_kib` drives the live memo-cap shrink and
+/// `rss_budget_kib` drives the live memo-cap shrink and
 /// the returned [`EmitBudgetOutcome`] carries the adaptation + advisory.
 /// `pub(crate)` for the same reason as [`emit_ccm_dir_with_budget`] — it
 /// returns the crate-internal outcome and is only consumed by
@@ -458,6 +506,7 @@ pub(crate) fn emit_ccm_dir_with_progress(
     cluster_size: usize,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     progress: &mut ProgressTracker,
 ) -> Result<EmitBudgetOutcome> {
     let dir = dir.as_ref();
@@ -469,9 +518,27 @@ pub(crate) fn emit_ccm_dir_with_progress(
         cluster_size,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         Some(progress),
         None,
     )
+}
+
+/// Emit `model` under the decision-diagram node budget `node_budget`
+/// (`None` = [`DEFAULT_BDD_NODE_BUDGET`]) and return the nodes the emission
+/// allocated (ADR-0077 D4). Test surface for the budget's boundary.
+#[doc(hidden)]
+pub fn emit_ccm_dir_with_node_budget(
+    model: &ConditionModel,
+    dir: impl AsRef<Path>,
+    heuristic_tag: &str,
+    construction_tag: &str,
+    node_budget: Option<usize>,
+) -> Result<usize> {
+    let heuristic = parse_heuristic_tag(heuristic_tag)?;
+    let construction = parse_construction_tag(construction_tag)?;
+    emit_ccm_dir_inner(model, dir, heuristic, construction, usize::MAX, None, None, node_budget, None)
+        .map(|outcome| outcome.allocated_nodes)
 }
 
 /// Profiled variant of [`emit_ccm_dir_with_heuristic`]. Returns the
@@ -492,6 +559,7 @@ pub fn emit_ccm_dir_with_timings(
         usize::MAX,
         None,
         None,
+        None,
         Some(&mut t),
     )?;
     Ok(t)
@@ -506,23 +574,25 @@ fn emit_ccm_dir_inner(
     cluster_size: usize,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     t: Option<&mut StageTimings>,
 ) -> Result<EmitBudgetOutcome> {
     let dir = dir.as_ref();
-    // configflux-vmlb / ADR-0012 §4 + ADR-0005 Amendment 1 §11:
+    // ADR-0012 §4 + ADR-0005 Amendment 1 §11:
     // v2 wire format is ALWAYS multi-part. Single-partition models
     // (cluster_size = usize::MAX or var_count <= cluster_size) still
     // produce one `partition-0000/` subdirectory plus a top-level
-    // `partition-manifest.json`. configflux-mwyp: stage timings now
+    // `partition-manifest.json`. Stage timings now
     // thread end-to-end through `multi_part::emit_multi_part` so the
     // per-stage breakdown matches the in-memory `build_ccm_artifact`
     // shape — `clause_parse`, `var_order`, `bdd_apply_loop`,
     // `manifest_serialize`, `disk_write` all carry nonzero
     // durations on the dir-emit path, restoring the contract the
     // `tools/gen_synthetic --profile` consumer relies on.
-    // configflux-9pjy.4: `rss_budget_kib` threads the soft RSS budget into
+    // `rss_budget_kib` threads the soft RSS budget into
     // the apply loop (live memo-cap shrink) and the returned outcome carries
     // the adaptation + advisory; `None` keeps the byte-identical path.
+    // `node_budget` bounds the diagram (`None` = the default, ADR-0077 D4).
     multi_part::emit_multi_part(
         model,
         dir,
@@ -531,6 +601,7 @@ fn emit_ccm_dir_inner(
         cluster_size,
         memo_cap,
         rss_budget_kib,
+        node_budget,
         t,
     )
 }
@@ -539,7 +610,7 @@ fn parse_heuristic_tag(tag: &str) -> Result<VarOrderHeuristic> {
     match tag {
         "facet-name-ascending" => Ok(VarOrderHeuristic::FacetNameAscending),
         "clause-grouped-dfs" => Ok(VarOrderHeuristic::ClauseGroupedDfs),
-        // configflux-pqi4 (rung 2.5a): FORCE static variable ordering
+        // Rung 2.5a: FORCE static variable ordering
         // per ADR-0005 §2 value-namespace extension. Opt-in only;
         // default remains 'facet-name-ascending'.
         "force" => Ok(VarOrderHeuristic::Force),
@@ -555,9 +626,9 @@ fn parse_heuristic_tag(tag: &str) -> Result<VarOrderHeuristic> {
 /// `Vec<ConditionExpr>` that [`build_ccm_artifact_inner`] would feed
 /// into `compute_variable_order` and the BDD builders.
 ///
-/// configflux-lz70: lifted out of [`build_ccm_artifact_inner`] so the
-/// rung-3 scope partitioner (configflux-0qo3, the next sub-issue in
-/// the keg4 chain) can walk the parsed `ConditionExpr` trees and
+/// Lifted out of [`build_ccm_artifact_inner`] so the
+/// rung-3 scope partitioner can walk the parsed
+/// `ConditionExpr` trees and
 /// build the variable-connectivity bipartite graph WITHOUT paying for
 /// a full BDD construction. Behaviour is byte-identical to the
 /// previous inline path: the full build still calls this function and
@@ -589,7 +660,7 @@ pub(crate) fn parse_condition_model(model: &ConditionModel) -> Result<Vec<Condit
                 .with_context(|| format!("synthesized cardinality clause: {clause}"))?,
         );
     }
-    // configflux-secb.2 / ADR-0057 §D5. Rewrite every facet-to-facet
+    // ADR-0057 §D5. Rewrite every facet-to-facet
     // comparison into the `And`/`Or`/`Not`/`Predicate` fragment, against the
     // declared domains, BEFORE anything downstream looks at the expressions.
     // Doing it here rather than in `compile_expr` is what lets the variable
@@ -619,7 +690,7 @@ fn build_bdd_bin(expressions: &[ConditionExpr], symbols: &[(String, String)]) ->
 }
 
 /// Build the in-crate BDD with an optional apply-memo cap
-/// (configflux-9pjy.2 / ADR-0039). `None` constructs
+/// (ADR-0039). `None` constructs
 /// `BddBuilder::default()` exactly as before — byte-identical to the
 /// unbudgeted path — and `Some(cap)` constructs
 /// `BddBuilder::with_memo_cap(cap)`. The memo cap is a pure cache lever
@@ -635,13 +706,14 @@ fn build_bdd_bin_with_memo_cap(
         Some(cap) => BddBuilder::with_memo_cap(cap),
         None => BddBuilder::default(),
     };
-    build_bdd_bin_with_builder_progress(expressions, symbols, &mut builder, None)
+    build_bdd_bin_with_builder_progress(expressions, symbols, &mut builder, None)?
+        .context("internal: an unbudgeted build abandoned its diagram")
 }
 
 /// As [`build_bdd_bin_with_memo_cap`], plus the optional apply-loop
-/// progress handle (configflux-9pjy.3) and the optional soft RSS budget
-/// that drives the live adaptive memo-cap shrink (configflux-9pjy.4 /
-/// ADR-0039 §5). Returns the emitted bytes plus the post-build
+/// progress handle and the optional soft RSS budget
+/// that drives the live adaptive memo-cap shrink
+/// (ADR-0039 §5). Returns the emitted bytes plus the post-build
 /// [`MemoAdaptation`] (zeroed when no shrink fired). `rss_budget_kib`
 /// is the soft target peak in **KiB** (the `proc_rss` unit); `None`
 /// disables sampling and keeps the byte-identical default path.
@@ -650,8 +722,9 @@ fn build_bdd_bin_with_memo_cap_rss_progress(
     symbols: &[(String, String)],
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     progress: Option<&mut ApplyProgress>,
-) -> Result<(Vec<u8>, MemoAdaptation)> {
+) -> Result<BuiltDiagram> {
     // When neither a cap nor an RSS budget is set, this is exactly the
     // historical `BddBuilder::default()` build (byte-identical). The RSS
     // budget alone (cap `None`) starts from `DEFAULT_MEMO_CAP` and lets
@@ -663,16 +736,29 @@ fn build_bdd_bin_with_memo_cap_rss_progress(
             BddBuilder::with_memo_cap_and_rss_budget(cap.unwrap_or(DEFAULT_MEMO_CAP), budget)
         }
     };
+    builder.set_node_budget(node_budget);
     let bytes = build_bdd_bin_with_builder_progress(expressions, symbols, &mut builder, progress)?;
-    Ok((bytes, builder.adaptation()))
+    Ok(BuiltDiagram {
+        bytes,
+        adaptation: builder.adaptation(),
+        allocated_nodes: builder.allocated_nodes(),
+    })
+}
+
+/// One builder's diagram (ADR-0077 D4): the bytes, or `None` when the node
+/// budget ran out, with its memo adaptation and the nodes it allocated.
+pub(crate) struct BuiltDiagram {
+    pub(crate) bytes: Option<Vec<u8>>,
+    pub(crate) adaptation: MemoAdaptation,
+    pub(crate) allocated_nodes: usize,
 }
 
 /// Run the in-crate apply loop on a borrowed builder and return the
 /// serialized BDD bytes. Borrowing (rather than consuming) the builder
 /// lets callers read its post-build [`BddBuilder::adaptation`] — the live
-/// memo-cap shrink record (configflux-9pjy.4) — after this returns.
+/// memo-cap shrink record — after this returns.
 ///
-/// configflux-9pjy.3 / ADR-0039 §7: the optional progress handle is
+/// ADR-0039 §7: the optional progress handle is
 /// invoked at the **existing** `clear_memos` clause boundary — the single
 /// apply-loop sampling site (no second sampling site is added) — at the
 /// bounded [`PROGRESS_CLAUSE_INTERVAL`] cadence, and again once at the end
@@ -689,7 +775,7 @@ fn build_bdd_bin_with_builder_progress(
     symbols: &[(String, String)],
     builder: &mut BddBuilder,
     mut progress: Option<&mut ApplyProgress>,
-) -> Result<Vec<u8>> {
+) -> Result<Option<Vec<u8>>> {
     let index: BTreeMap<String, u32> = symbols
         .iter()
         .enumerate()
@@ -700,17 +786,21 @@ fn build_bdd_bin_with_builder_progress(
     for (processed, expr) in expressions.iter().enumerate() {
         let clause = compile_expr(builder, expr, &index)?;
         root = builder.and(root, clause);
-        // bd-93oj: drop the apply memos at each clause boundary so the
+        // ADR-0077 D4: past the node budget the diagram is abandoned.
+        if builder.budget_exceeded() {
+            return Ok(None);
+        }
+        // Drop the apply memos at each clause boundary so the
         // 10k+cross-tree workload stays under the 4 GB envelope. Per
         // ADR-0005 §6 byte-stability, the memos are caches (a miss
         // recomputes the same answer through `apply`), so this clear
         // is semantically a no-op on output bytes. The canonical
         // `unique` table is left intact — it MUST persist for ROBDD
-        // canonicity. configflux-9pjy.4: `clear_memos` also samples RSS
+        // canonicity. `clear_memos` also samples RSS
         // and shrinks the live cap when over the soft budget (no-op when
         // unbudgeted) — likewise byte-neutral.
         builder.clear_memos();
-        // configflux-9pjy.3: report progress at this same boundary on the
+        // Report progress at this same boundary on the
         // bounded cadence, and always on the final clause. Observational
         // only — does not perturb the builder or output bytes.
         if let Some(ap) = progress.as_deref_mut() {
@@ -720,11 +810,14 @@ fn build_bdd_bin_with_builder_progress(
             }
         }
     }
-    // configflux-d49v: emit a single BDD-PROFILE block on stderr if
+    // Emit a single BDD-PROFILE block on stderr if
     // CONFIGFLUX_BDD_BUILDER_PROFILE=1. Always called; no-op when
     // the env var is unset, so byte-stable behaviour is unchanged.
     builder.dump_profile();
-    Ok(builder.serialize(root, symbols.len() as u32))
+    if builder.budget_exceeded() {
+        return Ok(None);
+    }
+    Ok(Some(builder.serialize(root, symbols.len() as u32)))
 }
 
 fn compile_expr(
@@ -759,7 +852,7 @@ fn compile_expr(
         // child in ascending `Vec` index order, then fold with `builder.or`
         // strictly left-associatively starting from `c_1` (ADR-0006 §5,
         // the pinned fold direction). For `N = 1` this is `c_1` unchanged.
-        // Empty lists are rejected by the parser (configflux-ccs.3, ADR-0006
+        // Empty lists are rejected by the parser (ADR-0006
         // §2 "N ≥ 1"); the fold below also degrades to terminal-false for an
         // empty `Vec` rather than panicking, but that path is unreachable
         // through the parser.
@@ -778,8 +871,8 @@ fn compile_expr(
         // accumulator shape as `AnyOf` above but folding with `builder.and`:
         // lower each child in ascending `Vec` index order, strictly
         // left-associatively from `c_1` (ADR-0006 §5, pinned fold direction).
-        // `N = 1` yields `c_1`. Empty lists are parser-rejected
-        // (configflux-ccs.3); the `None` fallback degrades to terminal-true
+        // `N = 1` yields `c_1`. Empty lists are parser-rejected;
+        // the `None` fallback degrades to terminal-true
         // (AND identity) and is unreachable through the parser.
         ConditionExpr::AllOf(args) => {
             let mut acc: Option<u32> = None;
@@ -793,7 +886,7 @@ fn compile_expr(
             acc.unwrap_or(TRUE_REF)
         }
         // `exactly_one_of(e_1, …, e_N)` — at-least-one (OR) ∧ pairwise
-        // at-most-one (AMO) (ADR-0006 §4, configflux-ccs.6). Logical meaning:
+        // at-most-one (AMO) (ADR-0006 §4). Logical meaning:
         // exactly one child holds. Lowered as the conjunction of two parts,
         // built in the ADR-0006 §5 pinned order so the emitted `.ccm` bytes
         // stay reproducible across rebuilds and across the two backends:
@@ -823,7 +916,7 @@ fn compile_expr(
         // the encoding still works and stays byte-stable; the warning flags
         // that a larger list almost certainly wants a different modeling
         // primitive (e.g. an enumerated facet). Empty lists are rejected by
-        // the parser (configflux-ccs.3); the `None`/`TRUE_REF` fallbacks below
+        // the parser; the `None`/`TRUE_REF` fallbacks below
         // are unreachable through the parser. This is the last cardinality
         // stub — after this no `ConditionExpr` arm errors in `compile_expr`.
         ConditionExpr::ExactlyOneOf(args) => {
@@ -856,7 +949,7 @@ fn compile_expr(
             let amo = amo.unwrap_or(TRUE_REF);
             builder.and(alo, amo)
         }
-        // configflux-secb.2 / ADR-0057 §D5. A facet-to-facet comparison means
+        // ADR-0057 §D5. A facet-to-facet comparison means
         // a pairwise equivalence over the union of the two DECLARED domains,
         // and this function cannot see domains — its only context is the
         // symbol-name-to-variable-index map. `parse_condition_model` expands
@@ -917,8 +1010,8 @@ pub(crate) fn serialize_symbols(symbols: &[(String, String)]) -> Result<Vec<u8>>
 }
 
 /// Serialise a per-partition `ccm.manifest.json` (the byte-stable v1
-/// recipe, re-tagged under the v2 `CCM_HASH_DOMAIN_TAG` /
-/// `CCM_SCHEMA_VERSION`). Returns canonical JSON bytes plus the raw
+/// recipe, re-tagged under the v2 `CCM_PARTITION_HASH_DOMAIN_TAG` /
+/// `CCM_PARTITION_SCHEMA_VERSION`). Returns canonical JSON bytes plus the raw
 /// 32-byte ccm_hash so the top-level chain in `multi_part.rs` can
 /// fold it in (ADR-0012 §5 Step 1).
 ///
@@ -941,12 +1034,12 @@ pub(crate) fn serialize_per_partition_manifest(
         algorithm_params: &params,
         bound_model_hash,
         node_count,
-        schema_version: CCM_SCHEMA_VERSION,
+        schema_version: CCM_PARTITION_SCHEMA_VERSION,
         var_count,
     };
     let manifest_canon = serde_json::to_vec(&pre)?;
     let mut hasher = Sha256::new();
-    hasher.update(CCM_HASH_DOMAIN_TAG);
+    hasher.update(CCM_PARTITION_HASH_DOMAIN_TAG);
     hasher.update(&manifest_canon);
     hasher.update(b"\n");
     hasher.update(sha256(bdd_bin));
@@ -961,7 +1054,7 @@ pub(crate) fn serialize_per_partition_manifest(
         construction_wall_time_us: 0,
         emitted_at: "1970-01-01T00:00:00Z",
         node_count,
-        schema_version: CCM_SCHEMA_VERSION,
+        schema_version: CCM_PARTITION_SCHEMA_VERSION,
         var_count,
     })?;
     Ok((bytes, raw))
@@ -1026,7 +1119,7 @@ fn algorithm_params(
     heuristic: VarOrderHeuristic,
     construction: Construction,
 ) -> BTreeMap<String, String> {
-    // ADR-0011 Amendment 1 §A1.4 (configflux-ew24, configflux-3t3z):
+    // ADR-0011 Amendment 1 §A1.4:
     // - In-crate path (`robdd-handrolled-v1`) emits
     //   `apply_cache=hashmap-default`, `manager=in-crate-v1`,
     //   `reorder=static`, `threads=1`. `hashmap-default` names the
@@ -1037,12 +1130,12 @@ fn algorithm_params(
     //   names the in-crate `BddBuilder` manager-equivalent (a single
     //   `Vec<RawNode>` + `HashMap` unique table) and is versioned in
     //   the configflux schema rather than against an external library.
-    //   Rotated accurate-values under configflux-3t3z (separate
-    //   audit-clean event after the configflux-ew24 algorithm-tag
-    //   rotation).
+    //   Rotated to accurate values in a separate
+    //   audit-clean event after the earlier algorithm-tag
+    //   rotation.
     // - CUDD path (`robdd-cudd-v1`) emits
     //   `apply_cache=cudd-default`, `manager=cudd-3.0`, `reorder=static`,
-    //   `threads=1` (configflux-wbzw).
+    //   `threads=1`.
     let (apply_cache, manager) = match construction {
         Construction::InCrate => ("hashmap-default", "in-crate-v1"),
         Construction::Cudd => ("cudd-default", "cudd-3.0"),
@@ -1070,10 +1163,10 @@ pub(crate) fn json_line<T: Serialize>(value: &T) -> Result<Vec<u8>> {
 /// supplied clauses and variable order. Used by
 /// `multi_part::emit_multi_part` to build each per-partition BDD.
 ///
-/// Knobs (configflux-9pjy.2 added `memo_cap`; configflux-9pjy.3 added the
-/// optional `progress` handle; configflux-9pjy.4 added `rss_budget_kib`,
+/// Knobs: `memo_cap`; the
+/// optional `progress` handle; and `rss_budget_kib`,
 /// the soft RSS budget in **KiB** that drives the live adaptive memo-cap
-/// shrink, ADR-0039 §5). All three bite only on the in-crate apply loop
+/// shrink (ADR-0039 §5). All three bite only on the in-crate apply loop
 /// (the single-threaded recursion whose `clear_memos` boundary is the
 /// sampling site, ADR-0039 §7); the CUDD path manages its own apply cache
 /// and emits its own env-gated `CUDD-CHECKPOINT:` telemetry, so it ignores
@@ -1089,38 +1182,46 @@ pub(crate) fn build_bdd_bin_via_construction(
     construction: Construction,
     memo_cap: Option<usize>,
     rss_budget_kib: Option<u64>,
+    node_budget: Option<usize>,
     progress: Option<&mut ApplyProgress>,
-) -> Result<(Vec<u8>, MemoAdaptation)> {
+) -> Result<BuiltDiagram> {
     match construction {
-        // configflux-9pjy.2 / ADR-0039: the soft-budget memo cap is an
+        // ADR-0039: the soft-budget memo cap is an
         // in-crate-only lever — it bounds the hand-rolled `BddBuilder`'s
         // apply memos. `None` keeps the byte-identical default path.
-        // configflux-9pjy.3: the apply-loop progress handle threads in on
-        // the same in-crate arm. configflux-9pjy.4: so does the RSS budget
+        // The apply-loop progress handle threads in on
+        // the same in-crate arm. So does the RSS budget
         // that drives the live shrink.
         Construction::InCrate => build_bdd_bin_with_memo_cap_rss_progress(
             expressions,
             symbols,
             memo_cap,
             rss_budget_kib,
+            node_budget,
             progress,
         ),
-        // configflux-4jmc: gated behind the `cudd` feature; lean build fails
-        // closed (CUDD_PATH_UNAVAILABLE). configflux-xh57 / ADR-0039
+        // Gated behind the `cudd` feature; lean build fails
+        // closed (CUDD_PATH_UNAVAILABLE). ADR-0039
         // Amendment 1: the CUDD path runs its OWN computed cache, so
         // `memo_cap` is forwarded to `build_bdd_bin_via_cudd` → a byte-neutral
         // `Cudd_SetMaxCacheHard` bound (`None` = byte-identical default). The
         // RSS shrink (`rss_budget_kib`) and `progress` stay in-crate-only
         // (ADR-0039 §5/§7); the adaptation record here is the zeroed default.
         #[cfg(feature = "cudd")]
+        // ADR-0077 D4: the CUDD path counts no nodes; `emit_multi_part`
+        // refuses an explicit budget for it before any work.
         Construction::Cudd => {
-            let _ = (progress, rss_budget_kib);
+            let _ = (progress, rss_budget_kib, node_budget);
             let bytes = crate::cudd_build::build_bdd_bin_via_cudd(expressions, symbols, memo_cap)?;
-            Ok((bytes, MemoAdaptation::default()))
+            Ok(BuiltDiagram {
+                bytes: Some(bytes),
+                adaptation: MemoAdaptation::default(),
+                allocated_nodes: 0,
+            })
         }
         #[cfg(not(feature = "cudd"))]
         Construction::Cudd => {
-            let _ = (progress, rss_budget_kib);
+            let _ = (progress, rss_budget_kib, node_budget);
             bail!(CUDD_PATH_UNAVAILABLE)
         }
     }
@@ -1134,7 +1235,7 @@ pub(crate) fn node_count_of(bdd_bin: &[u8]) -> Result<u64> {
 }
 
 /// Count the model's distinct `(tag, value)` BDD variables — the
-/// soft-budget `total_vars_hint` (configflux-9pjy.2 / ADR-0039 §3).
+/// soft-budget `total_vars_hint` (ADR-0039 §3).
 ///
 /// Parses the model's clauses (same path the emit chain uses) and counts
 /// the distinct variables the partitioner would see, so the budget's
@@ -1167,7 +1268,7 @@ fn symbol_name(tag: &str, value: &str) -> String {
 
 /// Practical upper bound on the number of children in an
 /// `exactly_one_of(...)` list before the pairwise at-most-one (AMO)
-/// encoding is flagged (configflux-ccs.6, ADR-0006 §4).
+/// encoding is flagged (ADR-0006 §4).
 ///
 /// Pairwise AMO emits `C(N, 2) = N(N−1)/2` mutex clauses with NO
 /// auxiliary variables — the `.ccm` variable space models only real
@@ -1177,7 +1278,7 @@ fn symbol_name(tag: &str, value: &str) -> String {
 /// and a generous ceiling for author-facing cardinality lists (expected
 /// to be a handful of mutually-exclusive variants).
 ///
-/// configflux-ccs.6 surfaces `N > 16` as a compile-time **warning**, not
+/// The `exactly_one_of` lowering surfaces `N > 16` as a compile-time **warning**, not
 /// an error: the pairwise encoding still produces a correct, byte-stable
 /// BDD past 16 children; the warning exists to nudge authors toward a
 /// better-suited primitive (e.g. an enumerated facet) before the O(N²)
@@ -1186,7 +1287,7 @@ pub(crate) const EXACTLY_ONE_OF_PAIRWISE_AMO_BOUND: usize = 16;
 
 /// Emit a single stderr warning when an `exactly_one_of(...)` list has
 /// more than [`EXACTLY_ONE_OF_PAIRWISE_AMO_BOUND`] children
-/// (configflux-ccs.6, ADR-0006 §4). The warning is advisory only — it
+/// (ADR-0006 §4). The warning is advisory only — it
 /// does NOT fail the build and does NOT touch the emitted artifact, so
 /// byte-stability is unaffected (the message goes to stderr, never into
 /// any `ccm.*` file; cf. the ADR-0005 §6 stderr-only profile blocks).

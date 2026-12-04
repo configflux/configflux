@@ -1,7 +1,7 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
 // Constraint attribution for a labeled unsat core — ADR-0054 §5.4, the
-// consumer side of the `.ccm` constraint roster (configflux-p571.8).
+// consumer side of the `.ccm` constraint roster.
 //
 // # The problem
 //
@@ -36,8 +36,8 @@
 // Reconstructing that assignment reads BOTH halves of the clause: an asserted
 // literal pins a facet to one value, and — for a facet the clause mentions
 // negatively — the CLOSED declared domain minus what the clause ruled out is
-// the set of values it may still take (configflux-pt6v, widened from one value
-// to a set by configflux-vfh5). A constraint no value in those sets can satisfy
+// the set of values it may still take (widened from one value
+// to a set). A constraint no value in those sets can satisfy
 // is broken by every configuration the clause forbids. See
 // [`forbidden_candidates`]; the closed domains arrive as [`ClosedFacetDomains`]
 // from the caller, which is why this stays a pure function over plain data.
@@ -88,10 +88,13 @@ pub struct CoreClause {
     /// forbidden assignment took that option, `false` means it ruled it out.
     /// Empty for a `Selection` (its meaning is the atom itself).
     pub forbidden: Vec<(ConstraintFacet, bool)>,
+    /// Roster position of a model rule whose engine knows it (ADR-0077 D7);
+    /// `None` for a clause from the diagram, attributed by `forbidden`.
+    pub roster_index: Option<u32>,
 }
 
 /// The declared value domains of the model's **closed** facets, keyed by
-/// facet name (configflux-pt6v).
+/// facet name.
 ///
 /// A closed facet is one the model synthesizes `exactly_one_of` over
 /// (`compiler_core::synthesize_facet_cardinality`): at-least-one AND
@@ -122,7 +125,7 @@ pub struct CoreClause {
 /// for facets a core clause already mentions, and narrows only to values the
 /// roster it was handed actually declares.
 ///
-/// That bound LOOSENED with configflux-vfh5. While a facet completed only where
+/// That bound LOOSENED with the move to sets. While a facet completed only where
 /// exactly one declared value went un-negated, a truncated or wrongly-open wire
 /// roster could mislead only where it collapsed to that value; over a candidate
 /// SET, every value the roster omits is one a constraint might have been
@@ -147,7 +150,7 @@ pub struct ClosedFacetDomains {
 impl ClosedFacetDomains {
     /// Record one closed facet's declared values. Declaration ORDER is not
     /// carried: entailment is a set operation, and the committed goldens must
-    /// not depend on which value happens to sort first (configflux-gpwf).
+    /// not depend on which value happens to sort first.
     pub(crate) fn insert(&mut self, facet: String, values: BTreeSet<String>) {
         self.by_facet.insert(facet, values);
     }
@@ -195,6 +198,9 @@ pub const MODEL_OVER_CONSTRAINED_SUMMARY: &str =
 ///   distinct constraint**, `root_index` ascending, and the unattributed
 ///   clauses are dropped: they are the model's cardinality bookkeeping, and
 ///   §5.4 forbids naming them.
+/// - A `ModelRule` clause with a `roster_index` (ADR-0077 D7) names that
+///   roster entry; an index outside the roster, or no index and no forbidden
+///   assignment, leaves the clause unattributed.
 /// - When no clause attributes to anything, a single `constraint_id: None`
 ///   entry reports the core as model-over-constrained, carrying the union of
 ///   the unattributed atoms.
@@ -242,9 +248,34 @@ pub fn attribute_core_clauses(
     let mut all_violated: BTreeMap<(u32, String), NamedConstraint> = BTreeMap::new();
     let mut unattributed: BTreeSet<(String, String)> = BTreeSet::new();
     let mut saw_model_clause = false;
+    // What a roster-indexed rule names (ADR-0077 D7): the candidate and the
+    // core's selections, the candidate winning on a shared facet.
+    let mut core_choices: BTreeMap<String, String> = clauses
+        .iter()
+        .filter(|c| c.kind == ConstraintKind::Selection)
+        .flat_map(|c| c.facets.iter())
+        .map(|f| (f.facet.clone(), f.option.clone()))
+        .collect();
+    core_choices.insert(rejected.facet.clone(), rejected.option.clone());
 
     for clause in clauses.iter().filter(|c| c.kind == ConstraintKind::ModelRule) {
         saw_model_clause = true;
+        // The engine named the roster entry; there is nothing to match.
+        match clause.roster_index.map(|i| roster.get(i as usize)) {
+            Some(Some(declaration)) => {
+                record_hit(&mut candidate_relevant, declaration, &core_choices);
+                continue;
+            }
+            Some(None) => {
+                record_unattributed(&clause.facets, &mut unattributed);
+                continue;
+            }
+            None if clause.forbidden.is_empty() => {
+                record_unattributed(&clause.facets, &mut unattributed);
+                continue;
+            }
+            None => {}
+        }
         // A forbidden assignment that takes two values of one facet is an
         // intra-facet at-most-one clause by construction. It cannot be a
         // policy violation — no resolvable configuration looks like that.
@@ -356,9 +387,9 @@ fn to_facet((facet, option): (String, String)) -> ConstraintFacet {
 /// forbids. Naming it is a deduction, not a preference, which is why this
 /// preserves ADR-0054 §2 rather than weakening it.
 ///
-/// Carrying sets rather than single values is configflux-vfh5. The previous
+/// Sets rather than single values are carried on purpose. The previous
 /// form kept only what collapsed to ONE value — an asserted literal, or a
-/// closed facet with every declared value but one negated (configflux-pt6v) —
+/// closed facet with every declared value but one negated —
 /// and a facet with two values left was dropped entirely. A facet-to-facet
 /// equality (ADR-0057 §D5) contributes exactly the clauses that shape cannot
 /// finish: it pins one side and rules a SINGLE value out of the other, so on a

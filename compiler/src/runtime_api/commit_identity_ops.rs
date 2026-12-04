@@ -45,62 +45,61 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
+    // ADR-0066 D3: a refusal from here on does not undo the resets the pass
+    // applied; it returns the snapshot the pass left, so the caller keeps them.
+    let reset_snapshot = (!applied_resets.is_empty()).then(|| snapshot.clone());
+    let refuse = |diagnostic: Diagnostic| {
+        let kept = reset_snapshot.clone().map(|left| (left, applied_resets.clone()));
+        rollback_dirty_refused(model_hash.clone(), resolve_hash.clone(), scope.clone(), kept, diagnostic)
+    };
 
     let selections = match request.mode {
         RollbackMode::All => collect_dirty_path_selections(&snapshot),
         RollbackMode::Subset => {
             if request.paths.is_empty() {
-                return rollback_dirty_failed(
-                    model_hash,
-                    resolve_hash,
-                    scope,
-                    vec![Diagnostic {
-                        code: E_RUNTIME_DIRTY_INVALID.to_string(),
-                        severity: DiagnosticSeverity::Error,
-                        message: "rollback_dirty.paths must be non-empty when mode=subset".to_string(),
-                        source_id: None,
-                        entity_path: Some("request.paths".to_string()),
-                        hint: Some("Provide one or more dirty paths when mode is subset".to_string()),
-                    }],
-                );
+                return refuse(Diagnostic {
+                    code: E_RUNTIME_DIRTY_INVALID.to_string(),
+                    severity: DiagnosticSeverity::Error,
+                    message: "rollback_dirty.paths must be non-empty when mode=subset".to_string(),
+                    source_id: None,
+                    entity_path: Some("request.paths".to_string()),
+                    hint: Some("Provide one or more dirty paths when mode is subset".to_string()),
+                });
             }
             let mut by_path: BTreeMap<String, DirtyPathSelection> = BTreeMap::new();
             for raw_path in request.paths {
-                let resolved =
-                    match resolve_runtime_path(&snapshot, &raw_path, "request.paths") {
-                        Ok(value) => value,
-                        Err(diagnostic) => {
-                            return rollback_dirty_failed(
-                                model_hash,
-                                resolve_hash,
-                                scope,
-                                vec![diagnostic],
-                            );
-                        }
-                    };
-                let Some(dirty_value) =
-                    overlay_value(&snapshot.dirty_overlay, &resolved.scope_root, &resolved.path)
-                else {
-                    return rollback_dirty_failed(
-                        model_hash,
-                        resolve_hash,
-                        scope,
-                        vec![Diagnostic {
-                            code: E_RUNTIME_DIRTY_INVALID.to_string(),
-                            severity: DiagnosticSeverity::Error,
-                            message: format!(
-                                "Path '{}' is not dirty and cannot be rolled back",
-                                resolved.canonical_path
-                            ),
-                            source_id: None,
-                            entity_path: Some("request.paths".to_string()),
-                            hint: Some("Use list_dirty_parameters/get_dirty_metadata before rollback".to_string()),
-                        }],
-                    );
+                let resolved = match resolve_runtime_path(&snapshot, &raw_path, "request.paths") {
+                    Ok(value) => value,
+                    Err(diagnostic) => return refuse(diagnostic),
                 };
+                if overlay_value(&snapshot.dirty_overlay, &resolved.scope_root, &resolved.path)
+                    .is_none()
+                {
+                    // The call's reset pass reverted this path: it is reported in
+                    // `applied_resets`, not refused as never dirty (ADR-0066 D3).
+                    if applied_resets.iter().any(|reset| {
+                        reset.scope_root == resolved.scope_root && reset.path == resolved.path
+                    }) {
+                        continue;
+                    }
+                    return refuse(Diagnostic {
+                        code: E_RUNTIME_DIRTY_INVALID.to_string(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!(
+                            "Path '{}' is not dirty and cannot be rolled back",
+                            resolved.canonical_path
+                        ),
+                        source_id: None,
+                        entity_path: Some("request.paths".to_string()),
+                        hint: Some("Use list_dirty_parameters/get_dirty_metadata before rollback".to_string()),
+                    });
+                }
                 let generation = snapshot
                     .dirty_generations
                     .get(&resolved.scope_root)
@@ -115,25 +114,19 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
                     })
                     .unwrap_or(0);
                 if generation == 0 {
-                    return rollback_dirty_failed(
-                        model_hash,
-                        resolve_hash,
-                        scope,
-                        vec![Diagnostic {
-                            code: E_RUNTIME_DIRTY_INVALID.to_string(),
-                            severity: DiagnosticSeverity::Error,
-                            message: format!(
-                                "Path '{}' has no valid dirty generation",
-                                resolved.canonical_path
-                            ),
-                            source_id: None,
-                            entity_path: Some("runtime_snapshot.dirty_generations".to_string()),
-                            hint: Some("Normalize runtime snapshot before rollback".to_string()),
-                        }],
-                    );
+                    return refuse(Diagnostic {
+                        code: E_RUNTIME_DIRTY_INVALID.to_string(),
+                        severity: DiagnosticSeverity::Error,
+                        message: format!(
+                            "Path '{}' has no valid dirty generation",
+                            resolved.canonical_path
+                        ),
+                        source_id: None,
+                        entity_path: Some("runtime_snapshot.dirty_generations".to_string()),
+                        hint: Some("Normalize runtime snapshot before rollback".to_string()),
+                    });
                 }
 
-                let _ = dirty_value;
                 by_path.insert(
                     resolved.canonical_path.clone(),
                     DirtyPathSelection {
@@ -158,9 +151,7 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
         let baseline_parameter =
             match find_parameter_in_scope(&snapshot, &selection.scope_root, &selection.path) {
                 Ok(parameter) => parameter.clone(),
-                Err(diagnostic) => {
-                    return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-                }
+                Err(diagnostic) => return refuse(diagnostic),
             };
         clear_dirty_entry(
             &mut snapshot,
@@ -230,9 +221,7 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
     if !rolled_back_paths.is_empty() {
         let identity = match compute_configuration_identity(&snapshot) {
             Ok(identity) => identity,
-            Err(diagnostic) => {
-                return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-            }
+            Err(diagnostic) => return refuse(diagnostic),
         };
         append_audit_event(
             &mut snapshot,
@@ -248,7 +237,7 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
     }
 
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
-        return rollback_dirty_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        return refuse(diagnostic);
     }
 
     let remaining_dirty_paths = collect_dirty_path_selections(&snapshot)
@@ -262,6 +251,11 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
         error_count: 0,
         warning_count: 0,
     };
+    let outcome = if rolled_back_paths.is_empty() {
+        ROLLBACK_OUTCOME_NOTHING_DIRTY
+    } else {
+        ROLLBACK_OUTCOME_ROLLED_BACK
+    };
     RollbackDirtyResult {
         schema_version: PRODUCT_SCHEMA_VERSION,
         status: OperationStatus::Ok,
@@ -269,6 +263,8 @@ pub fn rollback_dirty(request: RollbackDirtyRequest) -> RollbackDirtyResult {
         resolve_hash,
         scope,
         runtime_snapshot: Some(snapshot),
+        outcome: outcome.to_string(),
+        applied_resets,
         rolled_back_paths,
         remaining_dirty_paths,
         rollback_event_id,
@@ -324,9 +320,12 @@ pub fn commit_configuration(request: CommitConfigurationRequest) -> CommitConfig
     if let Err(diagnostic) = validate_runtime_snapshot(&snapshot) {
         return commit_configuration_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
     }
-    if let Err(diagnostic) = apply_due_auto_resets(&mut snapshot, now_unix_ms) {
-        return commit_configuration_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
-    }
+    let applied_resets = match apply_due_auto_resets(&mut snapshot, now_unix_ms) {
+        Ok(applied_resets) => applied_resets,
+        Err(diagnostic) => {
+            return commit_configuration_failed(model_hash, resolve_hash, scope, vec![diagnostic]);
+        }
+    };
 
     let base_identity = match compute_configuration_identity(&snapshot) {
         Ok(identity) => identity,
@@ -340,11 +339,11 @@ pub fn commit_configuration(request: CommitConfigurationRequest) -> CommitConfig
         // trim and no blank filter: a blank used to mean "no expectation at all",
         // so a request assembled from an unset variable committed with no
         // compare-and-swap enforced and reported ok, and a padded digest was
-        // trimmed into a match the caller never sent (configflux-8gah). Only an
+        // trimmed into a match the caller never sent. Only an
         // omitted or null field is absent. The gate then runs ahead of the
         // comparison, because an unmatchable value reported as a base mismatch
         // tells the operator the configuration moved under them when the fault
-        // is the value they sent (configflux-11wx).
+        // is the value they sent.
         if !is_sha256_hex(expected_base) {
             return commit_configuration_failed(
                 model_hash,
@@ -612,6 +611,7 @@ pub fn commit_configuration(request: CommitConfigurationRequest) -> CommitConfig
         resolve_hash,
         scope,
         runtime_snapshot: Some(snapshot),
+        applied_resets,
         commit_id: Some(commit_id),
         base_configuration_id: Some(base_configuration_id),
         target_configuration_id: Some(target_configuration_id),

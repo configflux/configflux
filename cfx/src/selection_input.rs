@@ -100,10 +100,10 @@ pub fn read_selection_file(path: &Path) -> Result<SelectionState, PipelineError>
 /// map would have collapsed.
 ///
 /// `label` names the flag in the message so this check can serve any selection
-/// document `cfx` reads. The environment-manifest loader (`crate::manifest`,
-/// configflux-dkmm.4) carries the same `choices`/`context_tags` objects one
+/// document `cfx` reads. The environment-manifest loader (`crate::manifest`)
+/// carries the same `choices`/`context_tags` objects one
 /// level deeper, per environment, and has the same hole; it reuses this
-/// function rather than growing a second copy of the rule (configflux-fs1h).
+/// function rather than growing a second copy of the rule.
 ///
 /// A document that is not valid JSON, or whose two objects are not objects, is
 /// NOT this check's business: it returns `Ok` and lets the typed parse below

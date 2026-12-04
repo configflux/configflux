@@ -56,6 +56,15 @@ AdapterResult RuntimeLifecycleMode::OnConfigure(
   control_node_adapter_->SetLifecyclePolicy(request.inactive_policy);
   control_node_adapter_->SetLifecycleActive(false);
   parameter_node_adapter_->SetMutationsEnabled(false);
+  // The inactive-state pause is enforced inside the set-parameters callback,
+  // so the callback has to be in place from configure on. Registered only at
+  // activate, a write made between configure and activate was accepted by the
+  // node and never reached the runtime.
+  if (parameter_node_adapter_->RegisterSetParametersCallback(
+          callback_actor_, callback_reason_) == nullptr) {
+    control_node_adapter_->StopServers();
+    return BuildLifecycleError("failed to register parameter set callback");
+  }
   state_ = RuntimeLifecycleState::kInactive;
   return AdapterResult{};
 }

@@ -57,7 +57,7 @@ assert_eq() {
 assert_contains() {
     local needle="$1" haystack="$2" label="$3"
     # Here-string, NOT `printf '%s' "${haystack}" | grep -qF`. Under `set -o
-    # pipefail` the piped form is a parallel-load flake (configflux-t04f): grep
+    # pipefail` the piped form is a parallel-load flake: grep
     # -q matches and exits, closing the pipe while printf is still writing;
     # printf takes SIGPIPE (141), pipefail promotes the pipeline to 141, and the
     # `if` wrongly reports a present needle as "not found". The here-string has
@@ -79,7 +79,7 @@ assert_contains() {
 assert_not_contains() {
     local needle="$1" haystack="$2" label="$3"
     # Here-string, NOT `printf '%s' "${haystack}" | grep -qF` (see assert_contains
-    # above): the piped form is a SIGPIPE-under-pipefail flake (configflux-t04f).
+    # above): the piped form is a SIGPIPE-under-pipefail flake.
     # Here the false negative is worse — it would silently mask an unwanted needle
     # that IS present, flipping a real FAIL into a spurious PASS.
     if grep -qF -- "${needle}" <<<"${haystack}"; then
@@ -203,6 +203,144 @@ out_9="$(CHANGELOG_PATH="${FIXTURE}" VERSION_FILE="${tmpdir}/VERSION" "${SCRIPT}
 rc_9=$?
 assert_exit_code 0 "${rc_9}" "case 9: exit 0"
 assert_contains "# v0.1.0 — 2026-04-09" "${out_9}" "case 9: normalized title"
+
+# ---------------------------------------------------------------------------
+# Beta mode (ADR-0069 D6): a beta's notes come from [Unreleased] plus a fixed
+# pre-release banner; a beta with nothing in [Unreleased] is refused (exit 5).
+# Extra fixtures are written into ${tmpdir} so the tracked fixture stays the
+# single sample CHANGELOG.
+# ---------------------------------------------------------------------------
+
+BANNER_0_5_0='This build is a pre-release of 0.5.0, published for evaluation. It carries no compatibility promise: a later beta, or the final 0.5.0 release, may change anything it introduces. Report findings with the "Beta feedback" issue template on the GitHub repository, or email hello@configflux.dev.'
+
+# Case 10: a beta with content renders title, banner, "Changes since" the
+# newest final heading, and the [Unreleased] body verbatim, in that order.
+echo "case 10: beta notes from [Unreleased]"
+set +e
+out_10="$(run 0.5.0-beta.1)"
+rc_10=$?
+set -e
+assert_exit_code 0 "${rc_10}" "case 10: exit 0"
+expected_10="# Release v0.5.0-beta.1
+
+${BANNER_0_5_0}
+
+## Changes since v0.2.0
+
+### Added
+
+- Work-in-progress feature that is not yet released."
+assert_eq "${expected_10}" "${out_10}" "case 10: exact beta notes"
+assert_not_contains "motor-limits" "${out_10}" "case 10: no 0.2.0 body leak"
+assert_not_contains "## [Unreleased]" "${out_10}" "case 10: no raw Unreleased heading"
+
+# Case 11: a v-prefixed beta is accepted and normalized like a final.
+echo "case 11: v-prefixed beta"
+set +e
+out_11="$(run v0.5.0-beta.12)"
+rc_11=$?
+set -e
+assert_exit_code 0 "${rc_11}" "case 11: exit 0"
+assert_contains "# Release v0.5.0-beta.12" "${out_11}" "case 11: title keeps the full string"
+assert_contains "pre-release of 0.5.0," "${out_11}" "case 11: banner names the numeric core"
+assert_contains "## Changes since v0.2.0" "${out_11}" "case 11: since the newest final"
+
+# Case 12: [Unreleased] holds only a sub-heading; the bullets below belong to
+# the next release heading and must not satisfy the beta. Exit 5, no stdout.
+echo "case 12: beta with empty [Unreleased]"
+cat > "${tmpdir}/CHANGELOG.empty.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+### Added
+
+## [0.4.0] - 2026-09-19
+
+### Added
+
+- Shipped in the final release.
+EOF
+set +e
+out_12="$(CHANGELOG_PATH="${tmpdir}/CHANGELOG.empty.md" VERSION_FILE=/nonexistent/VERSION \
+    "${SCRIPT}" 0.5.0-beta.1 2>"${tmpdir}/err_12")"
+rc_12=$?
+set -e
+assert_exit_code 5 "${rc_12}" "case 12: exit 5"
+assert_eq "" "${out_12}" "case 12: no notes on stdout"
+assert_contains "beta requested but [Unreleased] is empty" "$(cat "${tmpdir}/err_12")" \
+    "case 12: error message"
+
+# Case 13: no [Unreleased] heading at all is refused the same way.
+echo "case 13: beta with no [Unreleased] heading"
+cat > "${tmpdir}/CHANGELOG.nounreleased.md" <<'EOF'
+# Changelog
+
+## [0.4.0] - 2026-09-19
+
+### Added
+
+- Shipped in the final release.
+EOF
+set +e
+err_13="$(CHANGELOG_PATH="${tmpdir}/CHANGELOG.nounreleased.md" VERSION_FILE=/nonexistent/VERSION \
+    "${SCRIPT}" 0.5.0-beta.1 2>&1 1>/dev/null)"
+rc_13=$?
+set -e
+assert_exit_code 5 "${rc_13}" "case 13: exit 5"
+assert_contains "beta requested but [Unreleased] is empty" "${err_13}" "case 13: error message"
+
+# Case 14: before any final release there is no baseline, so the section
+# heading is a plain "Changes" with no "since" clause.
+echo "case 14: beta before the first final release"
+cat > "${tmpdir}/CHANGELOG.nofinal.md" <<'EOF'
+# Changelog
+
+## [Unreleased]
+
+- First beta content.
+EOF
+set +e
+out_14="$(CHANGELOG_PATH="${tmpdir}/CHANGELOG.nofinal.md" VERSION_FILE=/nonexistent/VERSION \
+    "${SCRIPT}" 0.1.0-beta.1)"
+rc_14=$?
+set -e
+assert_exit_code 0 "${rc_14}" "case 14: exit 0"
+assert_contains "## Changes" "${out_14}" "case 14: plain Changes heading"
+assert_not_contains "since" "${out_14}" "case 14: no since clause"
+assert_contains "- First beta content." "${out_14}" "case 14: body"
+
+# Case 15: a final is never satisfied by [Unreleased]: the fixture's
+# [Unreleased] is non-empty, yet a final with no heading of its own is exit 4.
+echo "case 15: final ignores [Unreleased]"
+set +e
+out_15="$(run 0.3.0 2>/dev/null)"
+rc_15=$?
+set -e
+assert_exit_code 4 "${rc_15}" "case 15: exit 4"
+assert_eq "" "${out_15}" "case 15: no notes on stdout"
+
+# Case 16: every shape outside the one grammar is exit 1 with the usage line.
+echo "case 16: rejected version shapes"
+for bad in 0.5.0-rc.1 v0.5.0-rc.1 0.5.0-beta.0 0.5.0-beta.01 0.5.0-beta \
+    0.5.0-beta.1+b1 0.5.0+b1 0.5.0-alpha.1 0.5 0.5.0.1; do
+    set +e
+    err_16="$(run "${bad}" 2>&1 1>/dev/null)"
+    rc_16=$?
+    set -e
+    assert_exit_code 1 "${rc_16}" "case 16: ${bad} exit 1"
+    assert_contains "usage:" "${err_16}" "case 16: ${bad} usage message"
+done
+
+# Case 17: a beta read from the VERSION file takes beta mode too.
+echo "case 17: beta from VERSION file"
+printf '0.5.0-beta.3\n' > "${tmpdir}/VERSION"
+set +e
+out_17="$(CHANGELOG_PATH="${FIXTURE}" VERSION_FILE="${tmpdir}/VERSION" "${SCRIPT}")"
+rc_17=$?
+set -e
+assert_exit_code 0 "${rc_17}" "case 17: exit 0"
+assert_contains "# Release v0.5.0-beta.3" "${out_17}" "case 17: title from VERSION file"
 
 # ---------------------------------------------------------------------------
 

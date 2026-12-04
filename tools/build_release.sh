@@ -1,18 +1,20 @@
 #!/usr/bin/env bash
 # tools/build_release.sh
 #
-# Build the static-musl Linux release binaries locally for one or both
-# target platforms. Mirrors the cross-compile step of
-# .github/workflows/release.yml so maintainers can reproduce CI behavior
-# before pushing a v-tag.
+# Build the Linux release tarballs locally for one or both target platforms:
+# the static-musl binaries and the SDK, which is the runtime C ABI as a
+# glibc-2.28 static library with its headers and CMake config (ADR-0065 D1/D2).
+# Mirrors the build steps of .github/workflows/release.yml so maintainers can
+# reproduce CI behavior before pushing a v-tag.
 #
-# This script does NOT sign, checksum, upload, or tag. Its only job is to
-# produce the tarball payload under `dist/` so you can inspect the
-# binaries, run them, and diff them against a CI-built copy.
+# This script does NOT sign, upload, or tag. Its only job is to produce the
+# tarballs (each with a .sha256) under `dist/` so you can inspect the binaries
+# and the SDK, run them, and diff them against a CI-built copy.
 #
 # Requirements:
 #   - rustup with `x86_64-unknown-linux-musl` and/or
-#     `aarch64-unknown-linux-musl` targets installed
+#     `aarch64-unknown-linux-musl` targets installed, plus the matching
+#     `*-unknown-linux-gnu` target for the SDK library
 #   - cargo-zigbuild  (cargo install --locked cargo-zigbuild)
 #   - zig             (pip install ziglang, or a system `zig` on PATH)
 #
@@ -21,14 +23,18 @@
 #   tools/build_release.sh x86_64-linux    # build only one platform
 #   tools/build_release.sh aarch64-linux
 #   tools/build_release.sh --stage-only    # stage layout + license text only,
-#                                          # no cross-compile (binaries stubbed);
-#                                          # used by build_release_test.sh
-#   tools/build_release.sh --root DIR      # read VERSION + license text from DIR
-#                                          # and write dist/ under it
+#                                          # no cross-compile (binaries and the
+#                                          # SDK library stubbed); used by
+#                                          # build_release_test.sh
+#   tools/build_release.sh --root DIR      # read VERSION, license text and the
+#                                          # SDK sources from DIR and write
+#                                          # dist/ under it
 #
 # Output:
 #   dist/configflux-v<version>-<platform>/{compiler,interpreter,runtime,cfx,LICENSE,NOTICE,LICENSING.md}
 #   dist/configflux-v<version>-<platform>.tar.gz
+#   dist/configflux-sdk-v<version>-<platform>/   (staged by tools/stage_sdk_prefix.sh)
+#   dist/configflux-sdk-v<version>-<platform>.tar.gz
 #
 # The three license files ship VERBATIM at the tarball root. LICENSE and NOTICE
 # both cross-reference LICENSING.md by name, and LICENSING.md carries the
@@ -40,10 +46,12 @@
 # Exit codes:
 #   0  success
 #   1  usage error or missing prerequisite
-#   2  build failed, or a required license file (LICENSE, NOTICE, LICENSING.md)
-#      is missing or empty at the repo root
+#   2  build failed, a required license file (LICENSE, NOTICE, LICENSING.md)
+#      is missing or empty at the repo root, or an SDK input (a header, the C
+#      ABI version, the library's link line) is missing or unreadable
 #
-# Reference: docs/adrs/0009-binary-release-packaging.md
+# Reference: docs/adrs/0009-binary-release-packaging.md,
+#            docs/adrs/0065-sdk-distribution-and-customer-seat-conformance.md
 
 set -euo pipefail
 
@@ -55,17 +63,19 @@ usage() {
 Usage: tools/build_release.sh [PLATFORM] [--stage-only] [--root DIR]
 
 PLATFORM is one of:
-  x86_64-linux      Build only x86_64-unknown-linux-musl
-  aarch64-linux     Build only aarch64-unknown-linux-musl
+  x86_64-linux      Build only x86_64 (binaries: musl; SDK library: glibc 2.28)
+  aarch64-linux     Build only aarch64 (binaries: musl; SDK library: glibc 2.28)
   (omitted)         Build both
 
 Options:
-  --stage-only      Assemble the tarball layout + license text WITHOUT cross-
-                    compiling; the four binaries are stubbed. Lets the license
-                    invariant be exercised with no rustup/zig/musl toolchain.
-  --root DIR        Read VERSION and the license text from DIR (and write dist/
-                    under it) instead of this script's own repo. Used by
-                    build_release_test.sh to target a throwaway fixture.
+  --stage-only      Assemble both tarball layouts + license text WITHOUT cross-
+                    compiling; the four binaries and the SDK library are
+                    stubbed. Lets the layout invariants be exercised with no
+                    rustup/zig/musl toolchain.
+  --root DIR        Read VERSION, the license text and the SDK sources from DIR
+                    (and write dist/ under it) instead of this script's own
+                    repo. Used by build_release_test.sh to target a throwaway
+                    fixture.
 
 See docs/adrs/0009-binary-release-packaging.md for the full decision record.
 EOF
@@ -82,6 +92,21 @@ target_for() {
     *) echo "" ;;
   esac
 }
+# The SDK library is built for glibc, because its consumers are glibc
+# processes (ADR-0065 D2); the triple suffix below pins the glibc version
+# cargo-zigbuild compiles against, which is the floor the SDK README states.
+sdk_target_for() {
+  case "$1" in
+    x86_64-linux)  echo "x86_64-unknown-linux-gnu" ;;
+    aarch64-linux) echo "aarch64-unknown-linux-gnu" ;;
+    *) echo "" ;;
+  esac
+}
+SDK_GLIBC_FLOOR="2.28"
+SDK_LIB="libconfigflux_runtime_c_abi.a"
+SDK_HEADER_DIR="sdk/cpp/include/configflux/sdk"
+SDK_HEADERS=(runtime_c_abi.h runtime_linked_c_abi.h protocol_version.h)
+ABI_SOURCE="runtime/src/runtime_c_abi.rs"
 
 # License text shipped verbatim at the tarball root (validated present and
 # non-empty below; the build fails closed if any is absent). All three are
@@ -126,7 +151,8 @@ fi
 # Prerequisite checks
 # ---------------------------------------------------------------------------
 # The cross-compile toolchain is only needed for a real build; --stage-only
-# assembles the tarball layout + license text with no toolchain at all.
+# assembles the tarball layouts + license text with no toolchain at all, and
+# needs only `ar` to write the stub library.
 if [ "${STAGE_ONLY}" -eq 0 ]; then
   if ! command -v cargo-zigbuild >/dev/null 2>&1; then
     echo "error: cargo-zigbuild not found on PATH" >&2
@@ -138,6 +164,9 @@ if [ "${STAGE_ONLY}" -eq 0 ]; then
     echo "error: cargo not found on PATH" >&2
     exit 1
   fi
+elif ! command -v ar >/dev/null 2>&1; then
+  echo "error: ar not found on PATH (--stage-only writes a stub archive with it)" >&2
+  exit 1
 fi
 
 # ---------------------------------------------------------------------------
@@ -154,6 +183,8 @@ fi
 # ---------------------------------------------------------------------------
 cd "${ROOT}"
 mkdir -p dist
+WORK_TMP="$(mktemp -d)"
+trap 'rm -rf "${WORK_TMP}"' EXIT
 
 # ---------------------------------------------------------------------------
 # License-text validation (FAIL CLOSED, up front before the cross-compile).
@@ -164,7 +195,7 @@ mkdir -p dist
 # license file aborts the build here rather than shipping silently (the old code
 # copied NOTICE only `if [ -f NOTICE ]` and never shipped LICENSING.md at all).
 # The check is self-contained (no repo-internal tooling), so it holds identically
-# when this script runs from the published OSS source tree (configflux-mmof).
+# when this script runs from the published OSS source tree.
 # ---------------------------------------------------------------------------
 for l in "${RELEASE_LICENSE_FILES[@]}"; do
   if [ ! -s "${ROOT}/${l}" ]; then
@@ -174,9 +205,31 @@ for l in "${RELEASE_LICENSE_FILES[@]}"; do
   fi
 done
 
+# ---------------------------------------------------------------------------
+# SDK inputs (FAIL CLOSED, up front for the same reason). The SDK tarball ships
+# the three C ABI headers and records the C ABI version runtime_c_abi.rs
+# declares; without either it would not describe the library it carries.
+# ---------------------------------------------------------------------------
+for h in "${SDK_HEADERS[@]}"; do
+  if [ ! -s "${ROOT}/${SDK_HEADER_DIR}/${h}" ]; then
+    echo "error: SDK header '${SDK_HEADER_DIR}/${h}' is missing or empty at ${ROOT}" >&2
+    exit 2
+  fi
+done
+abi_part() {  # <MAJOR|MINOR|PATCH>
+  sed -n "s/^pub const CONFIGFLUX_RUNTIME_C_ABI_VERSION_$1: u32 = \([0-9][0-9]*\);$/\1/p" \
+    "${ROOT}/${ABI_SOURCE}" 2>/dev/null || true
+}
+ABI_VERSION="$(abi_part MAJOR).$(abi_part MINOR).$(abi_part PATCH)"
+if ! [[ "${ABI_VERSION}" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]; then
+  echo "error: cannot read one C ABI version (MAJOR, MINOR, PATCH) from ${ROOT}/${ABI_SOURCE}" >&2
+  exit 2
+fi
+
 for platform in "${PLATFORMS[@]}"; do
   target="$(target_for "${platform}")"
-  if [ -z "${target}" ]; then
+  sdk_target="$(sdk_target_for "${platform}")"
+  if [ -z "${target}" ] || [ -z "${sdk_target}" ]; then
     echo "error: no rust target mapping for platform '${platform}'" >&2
     exit 1
   fi
@@ -189,12 +242,15 @@ for platform in "${PLATFORMS[@]}"; do
       rustup target add "${target}" >/dev/null 2>&1 || true
     fi
 
+    # --bins: the runtime package also has the SDK's staticlib target, which
+    # this musl build must not compile (ADR-0009 Amendment 5).
     cargo zigbuild --release --locked \
       --target "${target}" \
       --package compiler \
       --package interpreter \
       --package runtime \
-      --package cfx
+      --package cfx \
+      --bins
   else
     echo "    (stage-only: skipping cross-compile; binaries will be stubbed)"
   fi
@@ -237,6 +293,67 @@ for platform in "${PLATFORMS[@]}"; do
   )
 
   echo "==> Built dist/${stage_dir}.tar.gz"
+
+  # -------------------------------------------------------------------------
+  # SDK tarball (ADR-0065 D1/D2): the runtime C ABI static library, built for
+  # the SDK_GLIBC_FLOOR glibc, staged with its headers and CMake config.
+  # -------------------------------------------------------------------------
+  echo "==> Building SDK ${platform} (${sdk_target}.${SDK_GLIBC_FLOOR})"
+  sdk_dir="configflux-sdk-v${VERSION}-${platform}"
+  native_args=()
+  if [ "${STAGE_ONLY}" -eq 0 ]; then
+    if command -v rustup >/dev/null 2>&1; then
+      rustup target add "${sdk_target}" >/dev/null 2>&1 || true
+    fi
+    cargo zigbuild --release --locked \
+      --target "${sdk_target}.${SDK_GLIBC_FLOOR}" \
+      --package runtime \
+      --lib
+    # rustc reports the system libraries a consumer must link with the archive
+    # only while compiling it, so a second pass recompiles the one crate with
+    # `--print native-static-libs`. Plain `cargo rustc` cannot resolve the
+    # glibc-suffixed triple, so cargo-zigbuild's rustc subcommand runs it.
+    cargo-zigbuild rustc --release --locked --color never \
+      --target "${sdk_target}.${SDK_GLIBC_FLOOR}" \
+      --package runtime \
+      --lib -- --print native-static-libs 2>&1 | tee "${WORK_TMP}/rustc.log"
+    native_libs="$(sed -n 's/^note: native-static-libs: //p' "${WORK_TMP}/rustc.log" | tail -n 1)"
+    if [ -z "${native_libs}" ]; then
+      echo "error: rustc reported no native-static-libs for ${SDK_LIB}" >&2
+      exit 2
+    fi
+    native_args=(--native-static-libs "${native_libs}")
+    sdk_lib="target/${sdk_target}/release/${SDK_LIB}"
+  else
+    # Stage-only: an archive holding one stub member stands in for the library.
+    echo "    (stage-only: skipping the SDK library build; it will be stubbed)"
+    printf 'stage-only stub: no library was compiled\n' > "${WORK_TMP}/STAGE_ONLY_STUB"
+    sdk_lib="${WORK_TMP}/${SDK_LIB}"
+    rm -f "${sdk_lib}"
+    ar rcs "${sdk_lib}" "${WORK_TMP}/STAGE_ONLY_STUB"
+  fi
+
+  rm -rf "dist/${sdk_dir}"
+  "${SCRIPT_DIR}/stage_sdk_prefix.sh" \
+    --lib "${sdk_lib}" \
+    --headers "${ROOT}/${SDK_HEADER_DIR}" \
+    --version "${VERSION}" \
+    --abi-version "${ABI_VERSION}" \
+    ${native_args[@]+"${native_args[@]}"} \
+    --license-dir "${ROOT}" \
+    --out "dist/${sdk_dir}"
+
+  # File entries only, in sorted order: the archive lists exactly the D1
+  # members below one top-level directory, and `tar -x` creates the parents.
+  (
+    cd dist
+    find "${sdk_dir}" -type f -print | LC_ALL=C sort \
+      | tar --owner=0 --group=0 --numeric-owner --no-recursion \
+          -czf "${sdk_dir}.tar.gz" -T -
+    sha256sum "${sdk_dir}.tar.gz" > "${sdk_dir}.tar.gz.sha256"
+  )
+
+  echo "==> Built dist/${sdk_dir}.tar.gz"
 done
 
 echo

@@ -7,10 +7,10 @@ use std::collections::BTreeMap;
 
 // NOTE: the standalone public `parse_config` (a thin `toml::from_str` wrapper)
 // was retired in L1 phase 8 (ADR 0021) when CUE became the canonical authoring
-// surface. The 22 TOML *scenario chunks* were retired in L2 Track E (ADR 0027,
-// configflux-u40u): CUE-JSON is now the sole authored scenario chunk format.
+// surface. The 22 TOML *scenario chunks* were retired in L2 Track E (ADR 0027):
+// CUE-JSON is now the sole authored scenario chunk format.
 //
-// In B-5 (ADR-0027 Track B, configflux-73fr) the hand-rolled Rust merge/inherit
+// In B-5 (ADR-0027 Track B) the hand-rolled Rust merge/inherit
 // engine was deleted now that CUE owns `inherits` resolution and cross-file
 // unification (proven byte-equal by the B-4 equivalence corpus): this file's
 // `merge_components` (cross-file conflict logic) and `validate_snake_case_ids`
@@ -25,13 +25,12 @@ use std::collections::BTreeMap;
 // whose sole callers were the now-deleted `lib_tests.rs` merge tests — was
 // removed alongside the engine.
 //
-// CONSTRAINED, not deleted (configflux-qofj): authored TOML may no longer carry
+// CONSTRAINED, not deleted: authored TOML may no longer carry
 // `inherits`. `add_chunk_with_source` rejects it at ingest with a deterministic
 // CUE-authoring diagnostic, because the resolve-time inheritance engine is gone
 // and a TOML `inherits` would silently default safety/lifecycle/access at
 // resolve. The retained mutation fixtures are inherits-free, so this guard does
-// not narrow the retention surface. (ADR-0027 Decision 9 erratum is finalized
-// in configflux-07ot.)
+// not narrow the retention surface. (ADR-0027 Decision 9 erratum is finalized.)
 /// One chunk's contribution to the package index: its content address, the
 /// `source_id` the index keeps as provenance (ADR-0056 §5), and the ids it
 /// declares.

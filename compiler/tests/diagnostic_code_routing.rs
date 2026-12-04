@@ -1,10 +1,10 @@
 // SPDX-License-Identifier: BUSL-1.1
 
-//! configflux-py7w: the diagnostic CODE a refusal carries names the RULE that
+//! The diagnostic CODE a refusal carries names the RULE that
 //! refused it, never text the author chose.
 //!
 //! MEASURED before the fix, not reasoned. Four TOML chunks, each carrying the
-//! SAME fault (`value = inf`, the configflux-2yiq non-finite-float refusal) and
+//! SAME fault (`value = inf`, the non-finite-float refusal) and
 //! differing only in the definition id they name, came back with four different
 //! codes through `verify --source`:
 //!
@@ -76,7 +76,7 @@ const DUPLICATE_FACET_HINT: &str =
 /// rule of its own, so every cycle reports it — including the degenerate one.
 const CYCLE_HINT: &str = "Break the cycle so the dependency graph is acyclic";
 
-/// One definition whose value is `inf` — the configflux-2yiq refusal, raised by
+/// One definition whose value is `inf` — the non-finite-float refusal, raised by
 /// `link_verify::validate_parameter_values` and reported through
 /// `map_graph_error`.
 fn non_finite_definition_chunk(id: &str) -> String {
@@ -277,7 +277,7 @@ condition = "region == 'dependency cycle detected'"
 }
 
 /// The SECOND remedy on that same code: a constraint over a facet nothing
-/// declares (configflux-6j91). One code, two rules, two remedies — a fix that
+/// declares. One code, two rules, two remedies — a fix that
 /// derived the remedy from the code alone would lose one of them.
 #[test]
 fn an_undeclared_constraint_facet_keeps_its_own_remedy_on_the_shared_code() {
@@ -340,7 +340,7 @@ default = "eu"
     );
 }
 
-/// configflux-5ge3: the degenerate cycle. A component that names ITSELF in
+/// The degenerate cycle. A component that names ITSELF in
 /// `depends_on` is refused in the edge loop, before `detect_cycle` — the arm
 /// that carries the code — is ever reached, so the refusal used to arrive
 /// uncoded and land in the generic bucket. `docs/diagnostics.md` promises

@@ -172,7 +172,7 @@ fn selection_contract_s1_get_selection_options_envelope_has_required_fields() ->
 
 #[test]
 fn selection_list_selection_facets_returns_sorted_s1_facet_universe() -> Result<()> {
-    // `list_selection_facets` (configflux-2awb.4 / CFX-3) enumerates exactly the
+    // `list_selection_facets` (CFX-3) enumerates exactly the
     // facets `get_selection_options`/`apply_selection` validate against — the S1
     // model's condition facets — in sorted order, so `cfx options` can iterate
     // the per-facet options op deterministically.

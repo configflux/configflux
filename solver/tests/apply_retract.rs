@@ -1,6 +1,6 @@
 // SPDX-License-Identifier: BUSL-1.1
 //
-// `apply` / `retract` round-trip — configflux-8dm.4.
+// `apply` / `retract` round-trip.
 //
 // Hand-crafted three-variable CCM fixture exercising
 // `Session::apply` and `Session::retract` end-to-end over `OxiddBackend`.
@@ -248,7 +248,7 @@ fn unknown_option_returns_typed_error() {
     // — i.e. a symbol that is not in `ccm.symbols.json` — to a typed
     // `Error::UnknownOption`, not `Conflict`. Keeps the error model
     // parallel to `valid_options`'s `UnknownFacet` vs. empty-Vec
-    // distinction (configflux-8dm.3): "I don't know this" and
+    // distinction: "I don't know this" and
     // "this is unsat" are different outcomes.
     let mut session = load_xor_and_auto_session("unknown_option");
     let err = session

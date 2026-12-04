@@ -1,0 +1,16 @@
+<?xml version="1.0"?>
+<package format="3">
+  <name>configflux_sdk_cpp</name>
+  <version>0.5.0</version>
+  <description>ConfigFlux C++ SDK (RuntimeSession over the runtime C ABI), built from sdk/cpp for ROS 2 workspaces.</description>
+  <maintainer email="hello@configflux.dev">ConfigFlux Maintainers</maintainer>
+  <license>BUSL-1.1</license>
+
+  <!-- Supported ROS 2 distributions for the shipped SDK: Jazzy and Kilted. -->
+
+  <buildtool_depend>ament_cmake</buildtool_depend>
+
+  <export>
+    <build_type>ament_cmake</build_type>
+  </export>
+</package>

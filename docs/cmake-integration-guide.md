@@ -1,15 +1,24 @@
 # CMake and Build System Integration Guide
 
+Status: guide
+
 This guide shows how to consume ConfigFlux export artifacts from CMake and
 non-CMake build systems. It covers the three generated files produced by the
 `cpp_early_binding_v1` export profile, the recommended CMake variable
 conventions, a CI shell script example, and a Makefile snippet for projects
 that do not use CMake.
 
+This guide covers the configuration artifacts ConfigFlux generates for your
+build. To link the runtime itself into a C++ program, use the CMake package in
+the release's SDK tarball, whose target is `configflux::runtime_c_abi`, as
+[docs/runtime-c-abi.md §8](runtime-c-abi.md#8-obtaining-the-library) describes.
+To use the C++ SDK on top of it, build `configflux::sdk_cpp` as
+[sdk/cpp/README.md](../sdk/cpp/README.md) shows.
+
 **Prerequisites:** You have already compiled a CMP package with
 `configflux-compiler compile` and run the full interpreter pipeline
 (open, select, resolve, export-resolved) as described in
-`docs/canonical-worked-example.md`.
+[`docs/canonical-worked-example.md`](canonical-worked-example.md).
 
 ## Generated Artifacts
 

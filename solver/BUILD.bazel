@@ -13,6 +13,7 @@ SOLVER_LIB_SRCS = [
     "src/backend_cudd.rs",
     "src/backend_oxidd.rs",
     "src/ccm.rs",
+    "src/ccm_clauses.rs",
     "src/ccm_format.rs",
     "src/ccm_multi_part.rs",
     "src/cudd_translate.rs",
@@ -23,37 +24,40 @@ SOLVER_LIB_SRCS = [
     "src/resolve.rs",
     "src/sat_backend.rs",
     "src/sat_backend_batsat.rs",
+    "src/sat_explain.rs",
+    "src/sat_infer.rs",
+    "src/sat_session.rs",
     "src/session.rs",
     "src/snapshot.rs",
 ]
 
 # `@crates//:oxidd` is the crate_universe target for the oxidd 0.11.0
-# ROBDD library. Wired in by configflux-8dm.1 per ADR-0003 §3 feature
+# ROBDD library. Wired in per ADR-0003 §3 feature
 # hygiene: `default-features = false`, only `bdd`, `manager-index`,
 # `apply-cache-direct-mapped`, `multi-threading` enabled (see the dep
 # entry in `solver/Cargo.toml`). Only `src/backend_oxidd.rs` is
 # permitted to import oxidd types; the public crate surface is
 # isolated via the `SolverBackend` trait in `src/backend.rs`.
 #
-# `@crates//:serde_json` and `@crates//:sha2` wired in by
-# configflux-8dm.2: required by `ccm_format.rs` for ADR-0005 §2-§5
+# `@crates//:serde_json` and `@crates//:sha2` are
+# required by `ccm_format.rs` for ADR-0005 §2-§5
 # three-file CCM parsing and `ccm_hash` pre-image recomputation.
 # `//third_party/cudd-sys:cudd_sys` is the in-tree fork of cudd-sys
-# (MIT-relicensed from upstream CC0-1.0) wired in by configflux-d1cc
-# per ADR-0004 §3 second-pass amendment (configflux-7hn2). The fork
+# (MIT-relicensed from upstream CC0-1.0) wired in
+# per ADR-0004 §3 second-pass amendment. The fork
 # strips the upstream `build.rs` and links via the hand-authored
 # Bazel cc_library at `//third_party/cudd:cudd` (vendored CUDD 3.0.0,
 # BSD-3-Clause). The dep is wired here on the dep-onboarding lane so
 # `bazel build //solver/...` validates the C-source compile and
 # linkage early, even though no `solver/src/*.rs` consumes
 # `cudd_sys` yet — that consumer is `solver/src/backend_cudd.rs`,
-# scoped to configflux-jxk6. Per ADR-0003 §3 / ADR-0004 §3
+# scoped separately. Per ADR-0003 §3 / ADR-0004 §3
 # amendment, only `backend_cudd.rs` will be permitted to import
 # `cudd_sys::*`; the public surface stays bounded by the
 # `SolverBackend` trait at `src/backend.rs`.
 #
 # `@crates//:batsat` is the crate_universe target for batsat 0.6.0, the
-# CDCL SAT solver wired in by configflux-tcjw per ADR-0004 §4 for
+# CDCL SAT solver wired in per ADR-0004 §4 for
 # deletion-based MUS extraction. Feature hygiene (AC-7): the dep entry in
 # `solver/Cargo.toml` pins `= 0.6.0`, `default-features = false`, no
 # features (batsat's defaults are already empty). Only
@@ -84,7 +88,7 @@ rust_test(
     crate = ":solver",
 )
 
-# M0 exit criterion integration test for bd-configflux-6tl.
+# M0 exit criterion integration test (round-trip-empty).
 #
 # Unlike `solver_test` above — which runs the crate's internal
 # `#[cfg(test)] mod` tests — this target compiles `tests/round_trip_empty.rs`
@@ -104,7 +108,7 @@ rust_test(
     deps = [":solver"],
 )
 
-# OxiddBackend parity integration test — configflux-8dm.1.
+# OxiddBackend parity integration test.
 #
 # This target compiles `tests/oxidd_backend_parity.rs` as an external
 # crate that depends only on `:solver` through the public API. It is the
@@ -122,7 +126,7 @@ rust_test(
     deps = [":solver"],
 )
 
-# Hand-crafted CCM fixture round-trip — configflux-8dm.2.
+# Hand-crafted CCM fixture round-trip.
 #
 # Exercises `Session::load_ccm` end-to-end against a three-file CCM
 # directory (ccm.manifest.json, ccm.bdd.bin, ccm.symbols.json) built
@@ -154,7 +158,7 @@ rust_test(
     ],
 )
 
-# `valid_options` over BDD projection — configflux-8dm.3.
+# `valid_options` over BDD projection.
 #
 # Exercises `Session::valid_options` end-to-end on a hand-crafted
 # three-variable CCM fixture built byte-for-byte in a tempdir. The
@@ -184,7 +188,7 @@ rust_test(
     ],
 )
 
-# `apply` / `retract` round-trip — configflux-8dm.4.
+# `apply` / `retract` round-trip.
 #
 # Exercises `Session::apply` and `Session::retract` end-to-end on the
 # same XOR-AND-auto three-variable fixture used by `valid_options_bdd`.
@@ -216,7 +220,47 @@ rust_test(
     ],
 )
 
-# `Session::explain_rejection` labeled-MUS extraction — configflux-kv5d.
+# `SatSession` over a zero-partition artifact's clause section and its
+# learnt-clause budget (ADR-0077 D5, D6).
+rust_test(
+    name = "sat_session_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tests/fixture_v2.rs",
+        "tests/sat_session.rs",
+    ],
+    crate_root = "tests/sat_session.rs",
+    edition = "2021",
+    deps = [
+        ":solver",
+        "@crates//:serde",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+    ],
+)
+
+# `SatSession::explain_rejection`: a minimal labeled core from the clause
+# section (ADR-0077 D7).
+rust_test(
+    name = "sat_explain_test",
+    size = "small",
+    timeout = "short",
+    srcs = [
+        "tests/fixture_v2.rs",
+        "tests/sat_explain.rs",
+    ],
+    crate_root = "tests/sat_explain.rs",
+    edition = "2021",
+    deps = [
+        ":solver",
+        "@crates//:serde",
+        "@crates//:serde_json",
+        "@crates//:sha2",
+    ],
+)
+
+# `Session::explain_rejection` labeled-MUS extraction.
 #
 # Compiles `tests/explain_rejection_mus.rs` as an external crate that
 # depends only on `:solver` through the public API, exercising the real
@@ -252,9 +296,9 @@ rust_test(
     ],
 )
 
-# Regression for the index-based-terminal explain fault — configflux-autp.
+# Regression for the index-based-terminal explain fault.
 #
-# The kv5d suite above uses only hand-rolled BDD fixtures whose non-terminal
+# The MUS suite above uses only hand-rolled BDD fixtures whose non-terminal
 # nodes reference ⊥/⊤ via the sentinel constants. The real oxidd/cudd
 # compiler serializer instead references the terminals BY TABLE INDEX
 # (0 = ⊥, 1 = ⊤ per ADR-0005 §4; see compiler `ccm_emitter/bdd.rs::child_id`),
@@ -282,8 +326,8 @@ rust_test(
     ],
 )
 
-# Labeled-MUS exit-criterion invariant — configflux-vwhj (configflux-osp M4
-# epic's HARD EXIT CRITERION). Compiles `tests/labeled_mus.rs` as an external
+# Labeled-MUS exit-criterion invariant (the M4
+# milestone's HARD EXIT CRITERION). Compiles `tests/labeled_mus.rs` as an external
 # crate over the public `solver` API and asserts `Session::explain_rejection`
 # returns a fully labeled minimal unsatisfiable subset with NO raw BDD
 # variable index in any `conflicting_constraints[*].atoms[*]` (ADR-0031
@@ -310,7 +354,7 @@ rust_test(
 )
 
 # `Session::resolve()` materialized output + deterministic resolve_hash
-# — configflux-i0ne (g3f.2 dual-path-parity blocker).
+# — the prerequisite for dual-path parity.
 #
 # Compiles `tests/resolve_materialized.rs` as an external crate that
 # depends only on `:solver` through the public API. Exercises the real
@@ -327,7 +371,7 @@ rust_test(
 #     stable hash.
 #
 # The adapter rationale (solver owns the selection + hash; the compiler
-# API supplies the component/artifact catalog in g3f.2) is documented on
+# API supplies the component/artifact catalog) is documented on
 # `ResolveResult` / `Session::resolve` in `src/session.rs` per ADR-0017 §3.
 rust_test(
     name = "resolve_materialized_test",
@@ -347,11 +391,11 @@ rust_test(
     ],
 )
 
-# Multi-partition `Session` boolean composition — configflux-0r62.
+# Multi-partition `Session` boolean composition.
 #
 # Builds a 2-partition v2 CCM fixture (one cluster + one bridge, both
 # over the same `[region.a, region.b]` variable order) in a tempdir
-# and exercises the Session-level fan-out wired by 0r62:
+# and exercises the Session-level fan-out the composition wires:
 #   - valid_options intersects per-partition surviving sets
 #     (cluster's XOR-formed {a, b} intersected with bridge's
 #     `b ∧ ¬a` shape's {b} == {b});
@@ -385,11 +429,11 @@ rust_test(
     ],
 )
 
-# CuddBackend parity integration test — configflux-jxk6.
+# CuddBackend parity integration test.
 #
 # Mirrors `oxidd_backend_parity_test` above for the CUDD-backed
 # implementation of `SolverBackend` per ADR-0004 §3 second-pass
-# amendment 2026-05-09 (configflux-dwwv). Compiles `tests/cudd_backend_parity.rs`
+# amendment 2026-05-09. Compiles `tests/cudd_backend_parity.rs`
 # as an external crate that depends only on `:solver` through the
 # public API; if a Session method ever leaked a CUDD type, this file
 # would no longer compile. Also exercises `CuddBackend::deserialize_bdd`,

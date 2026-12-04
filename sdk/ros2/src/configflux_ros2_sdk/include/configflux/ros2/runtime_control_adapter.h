@@ -20,11 +20,6 @@ enum class RuntimeControlOutcome : uint8_t {
   kInvalidResponse = 3,
 };
 
-enum class PullUpdatesSource : uint8_t {
-  kBackend = 0,
-  kDirectPush = 1,
-};
-
 using PullUpdateValue = std::variant<bool, int64_t, double, std::string>;
 
 struct ControlOperationContext {
@@ -39,8 +34,9 @@ struct PullUpdateWrite {
   std::optional<std::string> after_leaf_hash;
 };
 
+// No request carries a runtime snapshot: the session supplies its own, and no
+// caller text reaches a request outside an escaped string value (ADR-0073 D4).
 struct CommitConfigurationServiceRequest {
-  std::string runtime_snapshot_json;
   ControlOperationContext context;
   // Unset means no compare-and-swap guard: the field is omitted from the
   // request. Set -- even to an empty string -- is forwarded to the runtime
@@ -50,43 +46,45 @@ struct CommitConfigurationServiceRequest {
   std::vector<std::string> changed_ros_parameter_hints;
 };
 
+// One write of an atomic set: the runtime's `AtomicParameterWrite`, a path and
+// a value, addressed here by ROS parameter name.
+struct AtomicParameterWrite {
+  std::string ros_parameter_name;
+  PullUpdateValue value;
+};
+
+struct SetParametersAtomicallyServiceRequest {
+  ControlOperationContext context;
+  std::vector<AtomicParameterWrite> writes;
+  // The same presence rule as `expected_base_configuration_id` above, against
+  // the session's working configuration identity: unset sends no guard, and a
+  // set value, blank included, is forwarded exactly as sent.
+  std::optional<std::string> expected_working_configuration_id;
+};
+
 struct RollbackDirtyServiceRequest {
-  std::string runtime_snapshot_json;
   ControlOperationContext context;
   std::vector<std::string> rollback_ros_parameter_names;
 };
 
-struct CheckForUpdatesServiceRequest {
-  std::string runtime_snapshot_json;
-  bool backend_connected = true;
-  std::optional<std::string> pending_update_summary;
-};
-
+// A direct push: the caller names the configuration it pushes, and the adapter
+// always sends backend_connected false and source direct_push, so no write is
+// recorded as coming from the backend (ADR-0073 D3). The runtime still updates
+// the sync status as for every pull: idle, the last successful sync stamped,
+// the summary and the offline warning cleared.
 struct PullUpdatesActionRequest {
-  std::string runtime_snapshot_json;
   ControlOperationContext context;
-  bool backend_connected = true;
-  PullUpdatesSource source = PullUpdatesSource::kBackend;
   std::vector<PullUpdateWrite> writes;
   std::optional<std::string> base_configuration_id;
   bool full_snapshot = false;
-  std::optional<std::string> pending_update_summary;
   std::optional<std::string> target_configuration_id;
 };
 
-struct GetSyncStatusServiceRequest {
-  std::string runtime_snapshot_json;
-};
+struct GetSyncStatusServiceRequest {};
 
+// The one control call whose reply carries audit events (ADR-0073 D6).
 struct ExportPendingSyncBundleServiceRequest {
-  std::string runtime_snapshot_json;
   uint32_t max_audit_events = 256;
-};
-
-struct PushAuditEventsServiceRequest {
-  std::string runtime_snapshot_json;
-  bool backend_connected = true;
-  uint32_t max_events = 256;
 };
 
 struct RuntimeControlResult {
@@ -105,18 +103,16 @@ class RuntimeControlAdapter {
 
   RuntimeControlResult CommitConfiguration(
       const CommitConfigurationServiceRequest& request) const;
+  RuntimeControlResult SetParametersAtomically(
+      const SetParametersAtomicallyServiceRequest& request) const;
   RuntimeControlResult RollbackDirty(
       const RollbackDirtyServiceRequest& request) const;
-  RuntimeControlResult CheckForUpdates(
-      const CheckForUpdatesServiceRequest& request) const;
   RuntimeControlResult PullUpdatesAction(
       const PullUpdatesActionRequest& request) const;
   RuntimeControlResult GetSyncStatus(
       const GetSyncStatusServiceRequest& request) const;
   RuntimeControlResult ExportPendingSyncBundle(
       const ExportPendingSyncBundleServiceRequest& request) const;
-  RuntimeControlResult PushAuditEvents(
-      const PushAuditEventsServiceRequest& request) const;
 
  private:
   using RuntimeCall = sdk::RuntimeCallResult (sdk::RuntimeSession::*)(
@@ -125,12 +121,17 @@ class RuntimeControlAdapter {
   RuntimeControlResult ExecuteMappedCall(std::string request_json, RuntimeCall call,
                                          std::string_view operation_name) const;
 
+  // Appends `{"path":"<runtime path>","value":<value>` for one write and leaves
+  // the object open. False, with *error set and naming `what`, when the name is
+  // not a parameter path or the value is a non-finite double.
+  static bool AppendWritePathAndValue(std::string_view ros_parameter_name,
+                                      const PullUpdateValue& value, std::string_view what,
+                                      std::string* payload, RuntimeControlResult* error);
   static bool ExtractJsonStringField(std::string_view json,
                                      std::string_view field_name, std::string* out);
   static bool ExtractRuntimeCode(std::string_view response_json,
                                  std::string* out_code);
   static std::string PullUpdateValueToJson(const PullUpdateValue& value);
-  static std::string PullUpdatesSourceToJson(PullUpdatesSource source);
   static std::string EscapeJsonString(std::string_view value);
 
   sdk::RuntimeSession* session_ = nullptr;

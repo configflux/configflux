@@ -5,8 +5,12 @@
 #include <cstdlib>
 #include <cstring>
 #include <iostream>
+#include <set>
 #include <string>
+#include <utility>
 #include <vector>
+
+#include "configflux/sdk/protocol_version.h"
 
 namespace {
 
@@ -29,6 +33,8 @@ struct FakeSession {
 struct FakeRuntimeState {
   int next_session_id = 1;
   std::string last_atomic_request;
+  // Every (operation, request body) the fake received, in order.
+  std::vector<std::pair<uint32_t, std::string>> requests;
 } g_state;
 
 char* AllocateAbiString(const std::string& value) {
@@ -40,7 +46,7 @@ char* AllocateAbiString(const std::string& value) {
   return buffer;
 }
 
-RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{1, 0, 0}; }
+RuntimeAbiVersion FakeAbiVersion() { return RuntimeAbiVersion{2, 0, 0}; }
 
 RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_minor,
                                   RuntimeAbiVersion* out_version) {
@@ -48,7 +54,7 @@ RuntimeAbiStatus FakeAbiHandshake(uint32_t expected_major, uint32_t expected_min
     return RuntimeAbiStatus::kNullPointer;
   }
   *out_version = FakeAbiVersion();
-  if (expected_major != 1 || expected_minor > 0) {
+  if (expected_major != 2 || expected_minor > 0) {
     return RuntimeAbiStatus::kVersionMismatch;
   }
   return RuntimeAbiStatus::kOk;
@@ -89,6 +95,7 @@ RuntimeAbiStatus FakeSessionExecuteJson(RuntimeSessionHandle* handle,
   *out_response_json = nullptr;
 
   const std::string request(request_json);
+  g_state.requests.emplace_back(operation, request);
   std::string response;
 
   if (operation == static_cast<uint32_t>(RuntimeOperation::kListParameters)) {
@@ -175,6 +182,7 @@ RuntimeCAbiApi FakeApi() {
 void ResetFakeState() {
   g_state.next_session_id = 1;
   g_state.last_atomic_request.clear();
+  g_state.requests.clear();
 }
 
 #define CHECK_TRUE(expr)                                                        \
@@ -310,6 +318,48 @@ bool TestSetParametersAtomicallySuccess() {
   return true;
 }
 
+// ADR-0065 D5: the parameter adapter, like the control adapter, takes
+// schema_version from configflux/sdk/protocol_version.h on every request it
+// builds -- list, get, set and the atomic batch alike.
+bool TestParameterRequestsCarryProtocolSchemaVersion() {
+  ResetFakeState();
+  RuntimeSession session(FakeApi());
+  CHECK_TRUE(session.Open(R"({"open":"ok"})").ok());
+  RuntimeParameterAdapter adapter(&session);
+
+  std::vector<RuntimeBackedParameter> parameters;
+  CHECK_TRUE(adapter.ReadParameters("component:thermal_control", &parameters).successful);
+  RuntimeBackedParameter parameter;
+  CHECK_TRUE(
+      adapter.SetParameter("thermal_control.max_rpm", ParameterValue{int64_t{4700}}, &parameter)
+          .successful);
+  const std::vector<ParameterWrite> writes = {
+      {"thermal_control.max_rpm", ParameterValue{int64_t{4600}}},
+  };
+  CHECK_TRUE(adapter.SetParametersAtomically(writes, "ros2.set_callback", std::nullopt).successful);
+
+  const std::string expected_prefix =
+      R"({"schema_version":)" + std::to_string(configflux::sdk::kProtocolSchemaVersion) + ",";
+  std::set<uint32_t> operations;
+  for (const auto& [operation, request] : g_state.requests) {
+    operations.insert(operation);
+    if (request.rfind(expected_prefix, 0) != 0) {
+      std::cerr << "operation " << operation << " sent " << request << std::endl;
+      return false;
+    }
+  }
+  const std::set<uint32_t> expected_operations = {
+      static_cast<uint32_t>(RuntimeOperation::kListParameters),
+      static_cast<uint32_t>(RuntimeOperation::kGetParameter),
+      static_cast<uint32_t>(RuntimeOperation::kSetParameter),
+      static_cast<uint32_t>(RuntimeOperation::kSetParametersAtomically),
+  };
+  CHECK_TRUE(operations == expected_operations);
+
+  CHECK_EQ(session.Close(), configflux::sdk::RuntimeSdkStatus::kOk);
+  return true;
+}
+
 }  // namespace
 
 int main() {
@@ -326,6 +376,9 @@ int main() {
     return 1;
   }
   if (!TestSetParametersAtomicallySuccess()) {
+    return 1;
+  }
+  if (!TestParameterRequestsCarryProtocolSchemaVersion()) {
     return 1;
   }
   std::cout << "runtime_parameter_adapter_test passed" << std::endl;

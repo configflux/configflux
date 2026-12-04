@@ -1,0 +1,19 @@
+{
+  "constraints": {
+    "root_on": {
+      "condition": "root == 'on'"
+    }
+  },
+  "facets": {
+    "root": {
+      "default": "off",
+      "doc": "Root",
+      "values": [
+        "off",
+        "on"
+      ]
+    }
+  },
+  "package": "my_shop",
+  "version": "0.0.0"
+}

@@ -3,9 +3,11 @@
 #include "configflux/sdk/runtime_session.h"
 
 #include <atomic>
+#include <string>
 #include <thread>
 #include <vector>
 
+#include "configflux/sdk/protocol_version.h"
 #include "support/fake_runtime_c_abi.h"
 #include "support/test_checks.h"
 #include "support/test_harness.h"
@@ -26,15 +28,16 @@ bool TestThreadSafeExecuteSerialization() {
   CHECK_TRUE(open_result.ok());
   CHECK_TRUE(session.is_open());
 
+  const std::string request = R"({"schema_version":)" +
+                              std::to_string(configflux::sdk::kProtocolSchemaVersion) +
+                              R"(,"scope":"component:thermal_control"})";
   std::atomic<bool> saw_error{false};
   std::vector<std::thread> threads;
   threads.reserve(8);
   for (int thread_index = 0; thread_index < 8; ++thread_index) {
-    threads.emplace_back([&session, &saw_error]() {
+    threads.emplace_back([&session, &saw_error, &request]() {
       for (int i = 0; i < 16; ++i) {
-        auto result =
-            session.Execute(RuntimeOperation::kListParameters,
-                            R"({"schema_version":2,"scope":"component:thermal_control"})");
+        auto result = session.Execute(RuntimeOperation::kListParameters, request);
         if (!result.ok()) {
           saw_error.store(true);
           return;

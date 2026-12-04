@@ -5,9 +5,9 @@
 // Per ADR-0003 Section 4 and ADR-0005 Sections 4 and 9, `Ccm` is the
 // value `Session::new` is bound to.
 //
-// # State as of configflux-8dm.2
+// # Loader state
 //
-// This task turns the M0 stub into a real three-file loader per ADR-0005:
+// The M0 stub is now a real three-file loader per ADR-0005:
 //
 //   - `Ccm::load_from_cmp(path)` now parses `ccm.manifest.json`,
 //     `ccm.symbols.json`, and `ccm.bdd.bin` when the given path resolves
@@ -16,17 +16,17 @@
 //
 //   - When the path does NOT resolve to a real CCM directory, the loader
 //     falls back to the M0 empty-Ccm stub. This preserves the
-//     round-trip-empty integration test (configflux-6tl) which calls
+//     round-trip-empty integration test which calls
 //     `load_ccm("unused/round_trip_empty.ccm")`. That test pins the
 //     ADR-0003 §4 API shape against an empty CCM; replacing its fixture
-//     path is a separate task (tracked downstream). For 8dm.2 the rule
+//     path is a separate task (tracked downstream). For now the rule
 //     is: "path doesn't exist -> return Ccm::empty()".
 //
 //   - The struct now carries `bound_model_hash`, `symbols`, and the
 //     parsed `BddPayload` in `Option` slots. They are `None` for the
 //     empty stub path and `Some(...)` for a real load. `Session::new`
 //     reads these to seed the backend; downstream tasks
-//     (configflux-8dm.3 valid_options, .4 apply) will add accessors.
+//     (`valid_options`, `apply`) will add accessors.
 //
 // The solver never parses `.cmp` chunks — that is the compiler's job per
 // ADR-0003 Section 2 dependency direction. This file only ever reads
@@ -36,8 +36,16 @@
 use core::fmt;
 use std::path::Path;
 
-use crate::ccm_format::{self, ParseError};
+use crate::ccm_clauses::ClauseSection;
+use crate::ccm_format::{self, ParseError, ServingEngine};
 use crate::ccm_multi_part::{self, MultiPartCcm, PartitionCcm};
+
+/// What [`Ccm::clause_section`] returns for the empty stub.
+static EMPTY_CLAUSE_SECTION: ClauseSection = ClauseSection {
+    symbol_count: 0,
+    aux_count: 0,
+    groups: Vec::new(),
+};
 
 /// Schema version the scaffolding stub reports for any `.ccm` it
 /// "loads". Matches the v1 value defined in ADR-0005 Section 2 and is
@@ -144,14 +152,14 @@ impl From<ParseError> for CcmError {
 /// carry the real-load payload (§2-§4 contents) and stay `None` for the
 /// empty-Ccm fallback used by the round-trip-empty smoke test.
 ///
-/// Configflux-mwyp / ADR-0012: `Ccm` now wraps the v2 multi-part
+/// ADR-0012: `Ccm` now wraps the v2 multi-part
 /// payload internally via `MultiPartCcm`. The public surface
 /// (`ccm_hash`, `symbols`, `bdd`, `bound_model_hash`) is unchanged
 /// by design (the bd issue's hard ADR-0003 constraint). For a
 /// single-partition v2 CCM (the only shape the existing test fixtures
 /// produce after rotation), `symbols()` and `bdd()` return partition
 /// 0's values; for multi-partition CCMs the multi-partition fan-out
-/// stays internal and lights up in configflux-0r62 (next sub-issue).
+/// stays internal and lights up with the per-partition composition.
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub struct Ccm {
     /// Top-level content-address of the loaded artifact per ADR-0012 §5.
@@ -160,7 +168,7 @@ pub struct Ccm {
     /// covers all partitions plus the bridge.
     ccm_hash: [u8; 32],
     /// Top-level schema version from `ccm.manifest.json.schema_version`.
-    /// Currently `2` for any real v2 load; the empty-Ccm stub still
+    /// Currently `3` for any real load; the empty-Ccm stub still
     /// reports `CCM_SCHEMA_VERSION_V1 = 1` to preserve the M0
     /// round-trip-empty contract that pins
     /// `Ccm::empty().schema_version() == CCM_SCHEMA_VERSION_V1`.
@@ -171,20 +179,23 @@ pub struct Ccm {
     /// The v2 multi-part payload. `None` for the empty stub; `Some(_)`
     /// after a real load. Crate-private projection; the public
     /// `Ccm::symbols()` / `Ccm::bdd()` accessors below shim onto
-    /// partition 0 for the single-partition case (mwyp's scope).
+    /// partition 0 for the single-partition case (the multi-part loader's scope).
     /// Multi-partition fan-out reaches in here from `Session::new`
-    /// once `configflux-0r62` lands.
+    /// once the per-partition composition lands.
     payload: Option<MultiPartCcm>,
     /// Cached projection of partition 0's symbols for `Ccm::symbols()`.
-    /// `None` when payload is empty or when N > 1 (the bd issue allows
-    /// stubbing the multi-partition Session surface in mwyp; 0r62
-    /// wires the cross-partition union). For N == 1, this carries
+    /// `None` when payload is empty or when N > 1 (the multi-part loader
+    /// allowed stubbing the multi-partition Session surface; the per-partition
+    /// composition wires the cross-partition union). For N == 1, this carries
     /// partition 0's symbols so existing single-partition tests keep
     /// loading identically.
     symbols: Option<Symbols>,
     /// Cached projection of partition 0's BDD for `Ccm::bdd()`. Same
     /// rules as `symbols` above.
     bdd: Option<Bdd>,
+    /// Projection of the top-level `ccm.symbols.json` for
+    /// `Ccm::top_symbols()` (ADR-0077 D3). Empty for the empty stub.
+    top_symbols: Symbols,
 }
 
 /// Public projection of `ccm.symbols.json` per ADR-0005 §3. Kept `pub`
@@ -201,6 +212,14 @@ pub struct Symbols {
 }
 
 impl Symbols {
+    /// The public projection of a parsed `ccm.symbols.json`.
+    fn from_parsed(parsed: &ccm_format::Symbols) -> Self {
+        Self {
+            variable_order: parsed.variable_order.clone(),
+            var_to_label: parsed.var_to_label.clone(),
+        }
+    }
+
     /// Number of Boolean variables in the symbols table. Always equals
     /// `variable_order.len()` and `var_to_label.len()` post-parse.
     pub fn var_count(&self) -> usize {
@@ -297,6 +316,10 @@ impl Ccm {
             payload: None,
             symbols: None,
             bdd: None,
+            top_symbols: Symbols {
+                variable_order: Vec::new(),
+                var_to_label: Vec::new(),
+            },
         }
     }
 
@@ -311,7 +334,7 @@ impl Ccm {
     ///   - a non-existent path (returns the empty-Ccm stub, preserving
     ///     the round-trip-empty smoke test path).
     ///
-    /// configflux-mwyp / ADR-0012: under the v2 wire format every real
+    /// ADR-0012: under the v2 wire format every real
     /// CCM directory is multi-part. The single-partition case (N=1,
     /// no bridge) still uses the multi-part layout — `partition-0000/`
     /// holds a self-contained per-partition triple. v0.3.0 no-backcompat:
@@ -321,7 +344,7 @@ impl Ccm {
         let Some(dir) = ccm_format::resolve_ccm_dir(path) else {
             // Preserve the M0 empty-stub path: a non-existent or
             // non-manifest path resolves to an empty Ccm so that the
-            // round-trip-empty integration test (`configflux-6tl`)
+            // round-trip-empty integration test
             // continues to call `load_ccm("unused/...").expect(...)`
             // without touching the filesystem.
             return Ok(Self::empty());
@@ -351,17 +374,14 @@ impl Ccm {
         //
         // For N > 1 (multi-cluster or bridge present) the caches stay
         // `None` for now: `Session::valid_options` etc. on the
-        // multi-partition path is configflux-0r62's territory and
-        // mwyp explicitly allows the multi-partition Session surface
-        // to be stubbed (per the bd issue scope point 6 caveat).
+        // multi-partition path is the per-partition composition's territory, and
+        // the multi-part loader explicitly allows the multi-partition Session surface
+        // to be stubbed.
         let single = payload.bridge.is_none() && payload.clusters.len() == 1;
         let (symbols, bdd) = if single {
             let p0 = &payload.clusters[0];
             (
-                Some(Symbols {
-                    variable_order: p0.symbols.variable_order.clone(),
-                    var_to_label: p0.symbols.var_to_label.clone(),
-                }),
+                Some(Symbols::from_parsed(&p0.symbols)),
                 Some(Bdd {
                     var_count: p0.bdd.var_count,
                     node_count: p0.bdd.node_count,
@@ -378,14 +398,15 @@ impl Ccm {
             bound_model_hash: payload.bound_model_hash,
             symbols,
             bdd,
+            top_symbols: Symbols::from_parsed(&payload.top_symbols),
             payload: Some(payload),
         }
     }
 
     /// Crate-internal accessor for the multi-partition payload.
-    /// Returned `None` for empty Ccms. The mwyp scope keeps this
-    /// `pub(crate)` per ADR-0003 §1; 0r62 will reach in to instantiate
-    /// per-partition backends inside `Session::new`.
+    /// Returned `None` for empty Ccms. The multi-part loader keeps this
+    /// `pub(crate)` per ADR-0003 §1; the per-partition composition will
+    /// reach in to instantiate per-partition backends inside `Session::new`.
     #[allow(dead_code)]
     pub(crate) fn multi_part(&self) -> Option<&MultiPartCcm> {
         self.payload.as_ref()
@@ -464,6 +485,31 @@ impl Ccm {
     pub fn bdd(&self) -> Option<&Bdd> {
         self.bdd.as_ref()
     }
+
+    /// The engine the artifact names for serving its model (ADR-0077 D1).
+    /// The empty stub reports [`ServingEngine::Bdd`], the engine every
+    /// session serves it with.
+    pub fn serving_engine(&self) -> ServingEngine {
+        self.payload
+            .as_ref()
+            .map_or(ServingEngine::Bdd, |p| p.serving_engine)
+    }
+
+    /// The clause section of the artifact (ADR-0077 D3), over the
+    /// [`Ccm::top_symbols`] table. Empty for the empty stub.
+    pub fn clause_section(&self) -> &ClauseSection {
+        self.payload
+            .as_ref()
+            .map_or(&EMPTY_CLAUSE_SECTION, |p| &p.clause_section)
+    }
+
+    /// The top-level symbol table: every symbol of the model, sorted, the
+    /// table the clause section is indexed by. For a single-partition
+    /// artifact it holds the symbols of [`Ccm::symbols`]. Empty for the
+    /// empty stub.
+    pub fn top_symbols(&self) -> &Symbols {
+        &self.top_symbols
+    }
 }
 
 impl Default for Ccm {
@@ -485,6 +531,9 @@ mod tests {
         assert_eq!(ccm.schema_version(), 1);
         assert!(ccm.symbols().is_none());
         assert!(ccm.bdd().is_none());
+        assert_eq!(ccm.serving_engine(), ServingEngine::Bdd);
+        assert_eq!(ccm.clause_section(), &ClauseSection::default());
+        assert_eq!(ccm.top_symbols().var_count(), 0);
     }
 
     #[test]
