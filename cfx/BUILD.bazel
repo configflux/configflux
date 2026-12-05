@@ -91,7 +91,7 @@ rust_binary(
     # ADR-0002 §5: feeds CARGO_PKG_VERSION so `#[command(version)]` resolves
     # `--version` to the workspace release version. Mirror /VERSION
     # (lint_repo.py enforces this).
-    version = "0.5.0-beta.1",
+    version = "0.5.0-beta.2",
     deps = CFX_DEPS,
 )
 

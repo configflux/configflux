@@ -77,7 +77,7 @@ $ configflux-compiler compile --source compiler/scenarios/s1_water_pump/smoke/cu
       "warning_count": 0
     }
   },
-  "tool_version": "0.5.0-beta.1"
+  "tool_version": "0.5.0-beta.2"
 }
 ```
 

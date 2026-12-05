@@ -41,6 +41,7 @@ For commercial licensing, contact:
 | 0.3.0 | 2026-08-06 | 2030-08-06 |
 | 0.4.0 | 2026-09-19 | 2030-09-19 |
 | 0.5.0-beta.1 | 2026-12-04 | 2030-12-04 |
+| 0.5.0-beta.2 | 2026-12-05 | 2030-12-05 |
 
 This table is updated as part of each release.
 

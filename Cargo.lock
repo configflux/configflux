@@ -118,7 +118,7 @@ checksum = "9330f8b2ff13f34540b44e946ef35111825727b38d33286ef986142615121801"
 
 [[package]]
 name = "cfx"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "clap",
  "compiler",
@@ -176,7 +176,7 @@ checksum = "b05b61dc5112cbb17e4b6cd61790d9845d13888356391624cbe7e41efeac1e75"
 
 [[package]]
 name = "compiler"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "anyhow",
  "clap",
@@ -376,7 +376,7 @@ dependencies = [
 
 [[package]]
 name = "interpreter"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "clap",
  "compiler",
@@ -700,7 +700,7 @@ dependencies = [
 
 [[package]]
 name = "runtime"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "clap",
  "compiler",
@@ -776,7 +776,7 @@ dependencies = [
 
 [[package]]
 name = "session_compose"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "compiler",
  "solver",
@@ -813,7 +813,7 @@ checksum = "67b1b7a3b5fe4f1376887184045fcf45c69e92af734b7aaddc05fb777b6fbd03"
 
 [[package]]
 name = "solver"
-version = "0.5.0-beta.1"
+version = "0.5.0-beta.2"
 dependencies = [
  "batsat",
  "cudd-sys",

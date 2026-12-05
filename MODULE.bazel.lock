@@ -2868,8 +2868,8 @@
         "bzlTransitiveDigest": "yLQC4s7E0lCvrKWrwJ1Gn2ajuS28CleI0FcmxlTvAuQ=",
         "usagesDigest": "PNmMA4yk8p1o/7qWK9rHMb6graE/k9VKKspBFM+Y1tg=",
         "recordedFileInputs": {
-          "@@//Cargo.lock": "150845fd77c053f36ee3f8a09f6c20cf6cf21943e2248a37d349cd054c966428",
-          "@@//Cargo.toml": "675528a7b2461be233c08ad6700115bb8bced74848c4ae3bbdcd70fc9193c21c",
+          "@@//Cargo.lock": "44c51dc80399e2fd88854c643407f6505f1bf306db3f3e54ec578dc610f69d51",
+          "@@//Cargo.toml": "8eb8fcc2402fce2c56ce1fc1dd138abe5488c950acb050d8c1d9a521c92f6284",
           "@@//cfx/Cargo.toml": "7d262d686f2b05bd5b9dc30aff2e35cd30d8ece7aa13bf655c95243fa5740655",
           "@@//compiler/Cargo.toml": "c9b1bfc0c5ef8dd3d3449154cf9f6f9dc78852aadad3c4490de844a973f16016",
           "@@//interpreter/Cargo.toml": "6532b6cbb2ac47c9a063d805d018fbf0f48349d189ff81db57035183432756a0",
